@@ -1949,3 +1949,6 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .bugopen,.card.game.bug:hover .bugopen{text-decoration:none}
 .bf-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bf-vid{font-size:10.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:#ff8a8a;padding:2px 7px;border-radius:999px;background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.3)}
+/* Game of the Week / title game cards: the card clips its edges, so the ribbon hangs inside from the top edge */
+.card.game.bug.gotw{padding-top:22px;margin-top:12px}
+.card.game.bug.gotw .ribbon{top:0;border-radius:0 0 8px 8px;padding:4px 12px 3px;line-height:1.2}
