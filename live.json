@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "NlaNi9fIxcY",
- "url": "https://www.youtube.com/watch?v=NlaNi9fIxcY",
- "title": "LA Tech @ FIU",
- "streams": [
-  {
-   "videoId": "NlaNi9fIxcY",
-   "url": "https://www.youtube.com/watch?v=NlaNi9fIxcY",
-   "title": "LA Tech @ FIU"
-  }
- ],
+ "live": false,
  "notified": "NlaNi9fIxcY",
  "notifiedIds": [
   "OkBtvgGP_44",
@@ -22,6 +12,5 @@
   "4oO3fcQVaUY",
   "KlItECjecV4",
   "NlaNi9fIxcY"
- ],
- "checkedAt": 1796006694705
+ ]
 }
