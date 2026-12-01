@@ -5,9 +5,9 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, passStart, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=124';
-import { lookupStadium, lookupProgram } from './programs.js?v=4';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
+} from './core.js?v=125';
+import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
 // Main tabs (floating bar): five hubs, each holding the pages that belong to it as gold-underline sub-tabs.
@@ -197,7 +197,7 @@ function featureCard(g, { ribbon, note = '' } = {}) {
 // Away/home label for a team in a matchup (left of the plate in score bugs, above the name on side-by-side layouts).
 // Neutral-site games get none.
 const sideLbl = (g, side) => g.neutral ? '' : `<span class="sidelbl ${side}">${side === 'home' ? 'HOME' : 'AWAY'}</span>`;
-const teamPlate = (t, cls = '') => `<i class="plate ${cls}" style="background:${esc(teamColor(t))};color:${plateInk(teamColor(t))}">${esc(t.abbr || (t.name || '').slice(0, 4).toUpperCase())}</i>`;
+const teamPlate = (t, cls = '') => `<i class="plate ${cls}" style="${plateCss(t)}">${esc(t.abbr || (t.name || '').slice(0, 4).toUpperCase())}</i>`;
 // "Last meeting" flashback on upcoming game cards: the score of the last time these two teams played.
 function lastMeetLine(g) {
   const x = lastMeeting(g); if (!x) return '';
@@ -1131,11 +1131,12 @@ function cvChyron(x, t, X, Y, size = 30, align = 'left', col = CV.RED) {
 }
 // Jersey plate: team color, abbreviation in its readable ink.
 function cvPlate(x, t, X, Y, w, h) {
-  const c = teamColor(t); cvRound(x, X, Y, w, h, h * 0.2); x.fillStyle = c; x.fill();
+  const P = plateColors(t), c = P.bg; cvRound(x, X, Y, w, h, h * 0.2); x.fillStyle = c; x.fill();
+  x.save(); cvRound(x, X, Y, w, h, h * 0.2); x.clip(); x.fillStyle = P.stripe; x.fillRect(X, Y + h * 0.84, w, h * 0.16 + 1); x.restore();
   x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 3; cvRound(x, X + 1.5, Y + 1.5, w - 3, h - 3, h * 0.18); x.stroke();
   const ab = String(t.abbr || t.name || '').slice(0, 5).toUpperCase(); let z = h * 0.56;
   x.font = `800 ${z}px ${CV.F}`; while (x.measureText(ab).width > w - 14 && z > 12) { z -= 2; x.font = `800 ${z}px ${CV.F}`; }
-  x.fillStyle = plateInk(c); x.textAlign = 'center'; x.fillText(ab, X + w / 2, Y + h / 2 + z * 0.36); x.textAlign = 'left';
+  x.fillStyle = P.ink; x.textAlign = 'center'; x.fillText(ab, X + w / 2 - 0, Y + h * 0.42 + z * 0.36); x.textAlign = 'left';
 }
 async function drawSlip(w) {
   await canvasFonts();
@@ -2040,7 +2041,7 @@ function picksSection(s, me, canVote) {
 function myTeamCard(me, T) {
   const L = D.league, s = S(), R = records(s)[T.id] || { w: 0, l: 0 }, bal = bankroll(me.id).balance, rk = rankOf(T.id);
   const g = nextGameOf(T.id), myCoach = canonCoach(T.coach || '');
-  const head = `<div class="mt-head"><i class="plate big" style="background:${esc(teamColor(T))};color:${plateInk(teamColor(T))}">${esc(T.abbr || T.name)}</i>
+  const head = `<div class="mt-head"><i class="plate big" style="${plateCss(T)}">${esc(T.abbr || T.name)}</i>
     <div class="mt-name"><a href="#team/${esc(T.id)}">${rk ? `<span class="rk">#${rk}</span> ` : ''}${esc(T.name)}</a><span>Coach ${esc(T.coach)} · ${R.w}-${R.l}${T.ovr ? ` · ${T.ovr} OVR` : ''}</span></div>
     <div class="mt-bal"><b>${bal.toLocaleString()}</b><span>Crackers</span></div></div>`;
   let next = '';

@@ -1,14 +1,14 @@
 import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
-  team, teamColor, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
+  team, teamColor, teamColor2, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
   orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked
 , loadAI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=124';
+} from './core.js?v=125';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
-import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=4';
+import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
 
 // Tabs: the weekly job lives on "This Week"; everything else is occasional. Awards only shows when it matters.
 const TABS = () => [['advance', 'This Week'], ['games', 'Scores & Schedule'], ['betting', 'Sportsbook'], ['pass', 'Cracker Pass'], ['teams', 'Teams & Coaches'],
@@ -451,7 +451,7 @@ const views = {
         <div><label>Conference format</label><select id="psFormat"><option value="div" ${oneConference(lg.season) ? '' : 'selected'}>Divisions (each team's Div)</option><option value="one" ${oneConference(lg.season) ? 'selected' : ''}>One conference, no divisions</option></select></div></div>
         <p class="muted small" style="margin:8px 0 0">Set every season. <b>One conference:</b> one standings table, one race, and the top two teams play for the title. <b>Divisions:</b> uses the Div column below; division winners meet in the title game. Past seasons keep the format they were played in.</p></div>
       <details class="card" data-keepopen="psTeams" ${kOpen('psTeams', lg.phase === PHASES.PRE)}><summary><b>Teams, coaches & ratings</b> <span class="muted small">(${ts.filter(t => t.conf === lg.conference).length} in the ${esc(lg.conference)} · ${ts.length} total)</span></summary><p class="muted small">Every user team belongs in the league conference (${esc(lg.conference)}). Add any non-conference opponents as "Non-Conf" so they can be scheduled. OVR/OFF/DEF drive the odds. Division is optional (e.g. East/West).</p>
-        <div class="tablewrap"><table id="teamTbl" class="stack-sm"><tr><th>Team</th><th>Abbr</th><th>Conf</th><th>Div</th><th>Coach</th><th>Account</th><th>Color</th><th>OVR</th><th>OFF</th><th>DEF</th><th></th></tr>
+        <div class="tablewrap"><table id="teamTbl" class="stack-sm"><tr><th>Team</th><th>Abbr</th><th>Conf</th><th>Div</th><th>Coach</th><th>Account</th><th>Colors</th><th>OVR</th><th>OFF</th><th>DEF</th><th></th></tr>
         ${ts.map(t => teamRow(t)).join('')}</table></div>
         <div class="row" style="margin-top:10px">${programSelect('id="newTeam" style="max-width:190px"', '', usedNames())}<button class="ghost sm" data-act="addTeam">+ Add team</button><button data-act="saveTeams">Save teams</button><button class="ghost sm" data-act="seedRatings">Apply ratings from league-data.json</button></div></details>
       <details class="card" data-keepopen="psSched" ${kOpen('psSched', lg.phase === PHASES.PRE)}><summary><b>${next} schedule</b> <span class="muted small">(${sg.length} games)</span></summary><p class="muted small">Add user-vs-user games and each user team's games vs CPU teams.</p>${(() => { const n = schedDupes(sg).length; return n ? `<div class="notice">${n} duplicate game${n === 1 ? '' : 's'} (same week and matchup entered twice). <button class="sm" data-act="dedupeSched">Remove duplicates</button></div>` : ''; })()}
@@ -697,7 +697,7 @@ function teamRow(t) {
     <td data-l="Conf"><select data-k="conf"><option ${t.conf === lg.conference ? 'selected' : ''}>${esc(lg.conference)}</option><option value="Non-Conf" ${t.conf !== lg.conference ? 'selected' : ''}>Non-Conf</option></select></td>
     <td data-l="Div"><input data-k="div" value="${esc(t.div || '')}" style="width:70px"></td><td data-l="Coach"><input data-k="coach" value="${esc(t.coach || '')}" placeholder="CPU" style="width:110px"></td>
     <td data-l="Account"><select data-k="uid"><option value="">—</option>${D.users.map(u => `<option value="${esc(u.id)}" ${u.id === t.uid ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></td>
-    <td data-l="Color"><input data-k="color" type="color" value="${esc(teamColor(t))}" style="width:46px;padding:2px"></td>
+    <td data-l="Colors"><input data-k="color" type="color" value="${esc(teamColor(t))}" style="width:46px;padding:2px" title="Main color"><input data-k="color2" type="color" value="${esc(teamColor2(t))}" style="width:46px;padding:2px;margin-left:4px" title="Second color (lettering and stripe)"></td>
     ${['ovr', 'off', 'def'].map(k => `<td data-l="${k.toUpperCase()}"><input data-k="${k}" type="number" inputmode="numeric" min="40" max="99" value="${t[k] ?? ''}" style="width:62px"></td>`).join('')}
     <td data-l=""><button class="sm danger" data-delteam="${esc(t.id)}">✕ Remove</button></td></tr>`;
 }
@@ -995,7 +995,7 @@ const ACT = {
     for (const tr of $$('[data-team]')) {
       const id = tr.dataset.team, v = k => tr.querySelector(`[data-k="${k}"]`).value;
       const uid = v('uid'), u = D.users.find(x => x.id === uid);
-      const data = { name: v('name').trim(), abbr: v('abbr').trim().toUpperCase(), conf: v('conf') === 'Non-Conf' ? 'Non-Conf' : conf, div: v('div').trim(), coach: v('coach').trim() || (u ? u.name : ''), uid, color: v('color'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null };
+      const data = { name: v('name').trim(), abbr: v('abbr').trim().toUpperCase(), conf: v('conf') === 'Non-Conf' ? 'Non-Conf' : conf, div: v('div').trim(), coach: v('coach').trim() || (u ? u.name : ''), uid, color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null };
       if (!data.name) return alert('Every team needs a name.');
       const orig = progOfId(id);
       if (orig && data.name !== orig.name && hasPast(id) && !confirm(`Rename ${orig.name} to ${data.name}?\n\nThis renames the team in every past season too, so ${orig.name}'s history would show as ${data.name}.\n\nMoving a coach to a new school? Tap Cancel, put ${orig.name}'s name back, and add ${data.name} as its own team.`)) return;
@@ -1294,7 +1294,7 @@ function syncTeams() {
   $$('[data-team]').forEach(tr => {
     const t = D.teams.find(x => x.id === tr.dataset.team); if (!t) return;
     const v = k => tr.querySelector(`[data-k="${k}"]`).value;
-    Object.assign(t, { name: v('name'), abbr: v('abbr'), conf: v('conf') === 'Non-Conf' ? 'Non-Conf' : L().conference, div: v('div'), coach: v('coach'), uid: v('uid'), color: v('color'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null });
+    Object.assign(t, { name: v('name'), abbr: v('abbr'), conf: v('conf') === 'Non-Conf' ? 'Non-Conf' : L().conference, div: v('div'), coach: v('coach'), uid: v('uid'), color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null });
   });
 }
 const KEEP = ['deskText', 'psSeason', 'psFinal', 'psConf', 'sNotes'];
@@ -1357,7 +1357,7 @@ document.addEventListener('change', e => {
     const sel = e.target, tr = sel.closest('tr');
     if (sel.value === '__other') { const n = (prompt('Team name') || '').trim(); if (!n) { sel.selectedIndex = 0; return; } sel.insertAdjacentHTML('afterbegin', `<option selected>${esc(n)}</option>`); sel.value = n; }
     const p = lookupProgram(sel.value);   // picking a school fills in its abbreviation and color
-    if (p) { tr.querySelector('[data-k=abbr]').value = p.abbr; tr.querySelector('[data-k=color]').value = p.color; }
+    if (p) { tr.querySelector('[data-k=abbr]').value = p.abbr; tr.querySelector('[data-k=color]').value = p.color; const c2 = tr.querySelector('[data-k=color2]'); if (c2 && p.color2) c2.value = p.color2; }
   }
   if (e.target.id === 'ocTeam') { const ab = lookupAbbr(e.target.value); if (ab) $('#ocAbbr').value = ab; }
 });

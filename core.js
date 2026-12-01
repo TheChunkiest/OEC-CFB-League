@@ -1,7 +1,7 @@
 // Shared data layer + league math for the OEC CFB League Hub.
 import { firebaseConfig } from './firebase-config.js';
-import { lookupColor } from './programs.js?v=4';
-import { lookupProgram, lookupAbbr } from './programs.js?v=4';
+import { lookupColor, lookupColor2 } from './programs.js?v=5';
+import { lookupProgram, lookupAbbr } from './programs.js?v=5';
 
 export const $ = s => document.querySelector(s);
 export const $$ = s => [...document.querySelectorAll(s)];
@@ -376,6 +376,13 @@ export function vary(text, state) {
 // Black or white lettering, whichever reads better on a team color.
 export function plateInk(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return '#fff'; const n = parseInt(m[1], 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#000' : '#fff'; }
 export const teamColor = t => (t && (t.color || lookupColor(t.name))) || '#6b6b6b';
+// Two-tone plates: the second school color letters the plate and runs a stripe along its bottom. The lettering falls
+// back to plain black or white when the two colors are too close to read (e.g. two dark blues).
+export const teamColor2 = t => (t && (t.color2 || lookupColor2(t.name))) || plateInk(teamColor(t));
+const lum = hex => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return 0; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
+export const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+export function plateColors(t) { const c = teamColor(t), c2 = teamColor2(t); return { bg: c, ink: contrast(c, c2) >= 2.4 ? c2 : plateInk(c), stripe: c2 }; }
+export function plateCss(t) { const p = plateColors(t); return `background-color:${esc(p.bg)};color:${esc(p.ink)};--p2:${esc(p.stripe)}`; }
 export const isUserTeam = t => !!(t && t.coach && t.coach.trim() && t.coach.trim().toUpperCase() !== 'CPU');
 export const leagueTeams = () => D.teams.filter(t => t.conf === D.league.conference);
 export const userTeams = () => leagueTeams().filter(isUserTeam);
@@ -465,8 +472,8 @@ export function chip(id, opts = {}) {
   // A past-season context links to that season's version of the team page (#team/<id>/<season>).
   const hs = opts.season != null && +opts.season !== +D.league.season ? '/' + opts.season : '';
   // Jersey plate: the team's color with its abbreviation; in abbreviation mode the plate is the label.
-  const c = teamColor(t), ab = t.abbr || (t.name || '').slice(0, 4).toUpperCase();
-  const plate = `<i class="plate" style="background:${esc(c)};color:${plateInk(c)}">${esc(ab)}</i>`;
+  const ab = t.abbr || (t.name || '').slice(0, 4).toUpperCase();
+  const plate = `<i class="plate" style="${plateCss(t)}">${esc(ab)}</i>`;
   return `<a class="chip${opts.abbr ? ' abbr' : ''}" href="${esc(opts.href || '#team/' + t.id + hs)}" ${opts.abbr ? `aria-label="${esc(t.name)}"` : ''}>${plate}${r ? `<span class="rk">#${r}</span>` : ''}${opts.abbr ? '' : esc(t.name)}</a>`;
 }
 
