@@ -3171,9 +3171,10 @@ function runItBack(label = 'INSTANT REPLAY', after = 'BACK FROM THE REPLAY') {
   if (document.getElementById('replay')) return;
   try { sessionStorage.setItem('oecReplay', after); } catch (e) { }
   const r = document.createElement('div'); r.id = 'replay'; r.setAttribute('aria-hidden', 'true');
-  r.innerHTML = `<div class="rp-wipe"></div><div class="rp-in"><img src="logo.png" alt=""><div class="rp-tag"><span class="rp-rw">◀◀</span>${esc(label)}</div></div>`;
+  // Just the red-and-gold wipe across the screen, then the normal loading screen.
+  r.innerHTML = '<div class="rp-wipe"></div>';
   document.body.appendChild(r);
-  setTimeout(() => location.reload(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 900);
+  setTimeout(() => location.reload(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 520);
 }
 window.runItBack = runItBack;
 // Pull down to refresh: Home Screen apps on iPhone don't have it, so pulling down at the top of a page reloads.
