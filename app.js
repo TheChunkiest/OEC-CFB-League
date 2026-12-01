@@ -1597,7 +1597,7 @@ async function checkVersion() {
     const mine = new URL(import.meta.url).searchParams.get('v');
     const html = await (await fetch('index.html?t=' + Date.now(), { cache: 'no-store' })).text();
     const live = (/app\.js\?v=(\d+)/.exec(html) || [])[1];
-    if (live && mine && live !== mine && sessionStorage.getItem('oecReloaded') !== live) { sessionStorage.setItem('oecReloaded', live); location.reload(); }
+    if (live && mine && live !== mine && sessionStorage.getItem('oecReloaded') !== live) { sessionStorage.setItem('oecReloaded', live); runItBack('NEW PLAYBOOK INSTALLED', 'NEW PLAYBOOK INSTALLED'); }
   } catch (e) { }
 }
 async function placeBet() {
@@ -3035,15 +3035,26 @@ function searchResults(q) {
     return `<a class="qs-it" href="#game/${esc(g.id)}"><span class="qs-wk">${g.season !== L.season ? `S${seasonNum(g.season)}<br>` : ''}${esc(g.type === 'reg' || !g.type ? 'Wk ' + g.week : gWeek(g))}</span><span><b>${esc(A.abbr || A.name)}${done ? ' ' + g.awayScore : ''} @ ${esc(H.abbr || H.name)}${done ? ' ' + g.homeScore : ''}</b><small>${done ? (g.forfeit ? 'Final · forfeit' : 'Final') : 'Upcoming'}${g.season !== L.season ? ' · ' + g.season : ''}</small></span></a>`; }).join('');
   return html || `<p class="muted" style="padding:6px 4px">Nothing matches "${esc(q)}". Try a team, coach or abbreviation, like "Purdue vs FIU" or "week 3".</p>`;
 }
+// Reloading on purpose (pull to refresh, Try again, a stalled load, a new version) plays a quick broadcast
+// "instant replay" wipe first, and the loading screen that follows says it's back from the replay.
+function runItBack(label = 'INSTANT REPLAY', after = 'BACK FROM THE REPLAY') {
+  if (document.getElementById('replay')) return;
+  try { sessionStorage.setItem('oecReplay', after); } catch (e) { }
+  const r = document.createElement('div'); r.id = 'replay'; r.setAttribute('aria-hidden', 'true');
+  r.innerHTML = `<div class="rp-wipe"></div><div class="rp-in"><img src="logo.png" alt=""><div class="rp-tag"><span class="rp-rw">◀◀</span>${esc(label)}</div></div>`;
+  document.body.appendChild(r);
+  setTimeout(() => location.reload(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 900);
+}
+window.runItBack = runItBack;
 // Pull down to refresh: Home Screen apps on iPhone don't have it, so pulling down at the top of a page reloads.
 function pullToRefresh() {
   if (pullToRefresh.on || !(isStandalone() || window.__forcePTR)) return; pullToRefresh.on = true;
-  const ind = document.createElement('div'); ind.id = 'ptr'; ind.innerHTML = '<span class="ptr-ic" aria-hidden="true">↻</span><span class="ptr-t">Pull to refresh</span>'; document.body.appendChild(ind);
+  const ind = document.createElement('div'); ind.id = 'ptr'; ind.innerHTML = '<span class="ptr-ic" aria-hidden="true">🏈</span><span class="ptr-t">Pull to refresh</span>'; document.body.appendChild(ind);
   let y0 = null, dy = 0;
   addEventListener('touchstart', e => { y0 = scrollY <= 0 && !$('#modal .modal') && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
   addEventListener('touchmove', e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (scrollY > 0) { dy = 0; y0 = null; }
-    const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Release to refresh' : 'Pull to refresh'; }, { passive: true });
-  addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Refreshing…'; setTimeout(() => location.reload(), 150); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
+    const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Release for a fresh snap' : 'Pull to refresh'; ind.querySelector('.ptr-ic').style.transform = `rotate(${Math.min(dy, 120) * 3}deg)`; }, { passive: true });
+  addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Running it back…'; setTimeout(() => runItBack('INSTANT REPLAY', 'BACK FROM THE REPLAY'), 120); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
 }
 document.addEventListener('click', e => { route.leaveY = scrollY; if (e.target.closest('[data-search]')) { e.preventDefault(); openSearch(); } else if (e.target.closest('.qs-it')) setTimeout(() => { $('#modal').innerHTML = ''; }, 0); }, true);
 async function reload() { await loadAll(); refreshProfile(); if (D.league.awards?.open && auth.user) await loadBallots(false); if (picksOpen() && auth.user) await loadPicks(); route(); }
@@ -3110,7 +3121,7 @@ document.addEventListener('click', async e => {
   else if (t.dataset.act === 'place') placeBet();
   else if (t.dataset.act === 'saveSlip') saveSlip();
   else if (t.dataset.act === 'copyTail') copyTail();
-  else if (t.dataset.act === 'hardReload') { sessionStorage.removeItem('oecReloaded'); location.reload(); }
+  else if (t.dataset.act === 'hardReload') { sessionStorage.removeItem('oecReloaded'); runItBack('RUNNING IT BACK', 'BACK FROM THE REPLAY'); }
   else if (t.dataset.act === 'cheat') showCheat();
   else if (t.dataset.pname) {
     const [tid, cur] = t.dataset.pname.split('|');
@@ -3239,8 +3250,8 @@ document.addEventListener('toggle', e => { const d = e.target; if (d && d.datase
 let loadWatch = setTimeout(function stuck() {
   hideSplash();
   let last = 0; try { last = +sessionStorage.getItem('oecStuck') || 0; } catch (e) { }
-  if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } location.reload(); return; }
-  $('#view').innerHTML = `<div class="card" style="text-align:center"><b>Still loading…</b><p class="muted">Your connection may be slow right now.</p><button onclick="location.reload()">Try again</button><p class="muted small" style="margin-bottom:0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
+  if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } runItBack('RESETTING THE CLOCK', 'SECOND SNAP'); return; }
+  $('#view').innerHTML = `<div class="card review"><div class="rv-ball" aria-hidden="true">🏈</div><div class="rv-tag">UNDER REVIEW</div><p>The connection is slow right now. The officials are still looking at it.</p><button onclick="runItBack('RUNNING IT BACK', 'BACK FROM THE REVIEW')">Run it back</button><p class="muted small" style="margin:10px 0 0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
 }, 12000);
 (async function init() {
   try {
