@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=127';
+} from './core.js?v=128';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -1280,14 +1280,14 @@ async function copyTail() {
 }
 function tailBet(id) {
   const w = D.wagers.find(x => x.id === id), me = auth.profile; if (!w) return;
-  const legs = (w.market === 'parlay' ? w.legs : [w]).map(l => legFor(l.gameId || '', l.market, l.pick, l.team)).filter(Boolean);
+  const legs = (w.market === 'parlay' ? w.legs : [w]).map(l => legFor(l.gameId || '', l.market, l.pick, l.team, l.alt ? l.line : undefined)).filter(Boolean);
   const ok = legs.filter(l => !ownLeg(l, me)), dropped = legs.length - ok.length;
   if (!ok.length) return alert(dropped ? OWN_BET_MSG : 'This bet can\'t be tailed anymore: its games have started or its lines are off the board.');
   location.hash = '#betting';
   setTimeout(() => {
     if (ok.length === 1 && w.market !== 'parlay') {
       const l = ok[0]; UI.mode = 'single'; route();
-      if (l.market === 'future') showFutureSlip(l.pick); else if (l.market === 'wins') showWinsSlip(l.team, l.pick); else showSlip(l.gameId, l.market, l.pick);
+      if (l.market === 'future') showFutureSlip(l.pick); else if (l.market === 'wins') showWinsSlip(l.team, l.pick); else showSlip(l.gameId, l.market, l.pick, l.alt ? { line: l.line, odds: l.odds } : undefined);
     } else { UI.mode = 'parlay'; UI.legs = ok.slice(0, MAX_LEGS); route(); }
     const moved = (w.market === 'parlay' ? w.legs : [w]).some(o => { const n = ok.find(x => x.gameId === (o.gameId || '') && x.market === o.market && x.pick === o.pick); return n && (n.odds !== o.odds || (n.line ?? null) !== (o.line ?? null)); });
     if (dropped || moved || ok.length < legs.length) setTimeout(() => alert([dropped ? `${dropped} pick${dropped === 1 ? '' : 's'} on your own team's games ${dropped === 1 ? 'was' : 'were'} left out.` : '', moved ? 'Some lines have moved since it was placed; your slip uses today\'s prices.' : ''].filter(Boolean).join(' ')), 300);
@@ -1680,13 +1680,13 @@ async function placeBet() {
       if (l.market === 'wins') return !(futuresOpen() && winsPosted()); const g = D.games.find(x => x.id === l.gameId); return !g || played(g) || g.locked || g.week < L.week || g.season !== L.season; });
     if (bad || UI.legs.length < 2) return $('#smsg').textContent = 'One of these games is locked. Remove it and try again.';
     try {
-      const legs = UI.legs.map(l => ({ gameId: l.gameId, market: l.market, pick: l.pick, line: l.line, odds: l.odds, ...(l.team ? { team: l.team } : {}) }));
+      const legs = UI.legs.map(l => ({ gameId: l.gameId, market: l.market, pick: l.pick, line: l.line, odds: l.odds, ...(l.team ? { team: l.team } : {}), ...(l.alt ? { alt: true } : {}) }));
       await placeWager({ uid: me.id, coach: me.name, season: L.season, week: L.week, gameId: '', market: 'parlay', pick: '', line: null, odds: parlayOdds(legs), legs, stake, status: 'open', payout: 0, ts: Date.now() });
       UI.legs = []; await reload(); showPlacedSlip();
     } catch (e) { await lineMoved(e); }
     return;
   }
-  if (!UI.slip.parlay && alreadyHolding(UI.slip.wins ? UI.slip : UI.slip.future ? { market: 'future', pick } : { market, gameId: g.id, pick, line }))
+  if (!UI.slip.parlay && alreadyHolding(UI.slip.wins ? UI.slip : UI.slip.future ? { market: 'future', pick } : { market, gameId: g.id, pick, line, alt: UI.slip.alt }))
     return $('#smsg').textContent = 'You already have this exact bet open. Add to it in a parlay instead, or cancel the first one.';
   if (UI.slip.wins) {
     if (!(futuresOpen() && winsPosted())) return $('#smsg').textContent = 'Win totals are locked.';
@@ -1706,7 +1706,7 @@ async function placeBet() {
   }
   if (!L.bettingOpen || played(g) || g.locked || g.week < L.week || g.season !== L.season) return $('#smsg').textContent = 'This game is locked.';
   try {
-    await placeWager({ uid: me.id, coach: me.name, season: L.season, week: L.week, gameId: g.id, market, pick, line, odds, stake, status: 'open', payout: 0, ts: Date.now() });
+    await placeWager({ uid: me.id, coach: me.name, season: L.season, week: L.week, gameId: g.id, market, pick, line, odds, stake, status: 'open', payout: 0, ts: Date.now(), ...(UI.slip.alt ? { alt: true } : {}) });
     await reload(); showPlacedSlip();
   } catch (e) { await lineMoved(e); }
 }

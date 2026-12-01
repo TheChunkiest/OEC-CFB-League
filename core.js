@@ -668,7 +668,9 @@ export function altOdds(l, pick, line) {
   const v = (l.alt[pick] || [])[k + ALT_STEPS]; return v == null ? null : v;
 }
 // A spread bet on a line other than the game's posted one.
-export const isAlt = x => x && x.market === 'spread' && x.gameId && x.line != null && (() => { const g = D.games.find(y => y.id === x.gameId); return !!(g && g.lines && g.lines.spread != null && x.line !== g.lines.spread); })();
+// Alt spread bets carry alt: true (saved on the bet or parlay leg). Not inferred from the posted line: main lines
+// move during the week, and an older main-line bet must not turn into an "alt" one.
+export const isAlt = x => !!(x && x.market === 'spread' && x.alt === true);
 const altWanted = (g, week) => g.type === 'ccg' || g.type === 'bowl' || g.week === week;
 // Payout for a spread/total pick (older posted lines without juice fields pay -110).
 export function juiceOf(l, market, pick) {
