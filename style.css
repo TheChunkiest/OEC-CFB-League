@@ -2182,3 +2182,56 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .bgh .altbtn,.bgh-alt .altbtn{min-height:0;height:15px;line-height:13px;padding-top:0;padding-bottom:0;position:relative;overflow:visible}
 .bgh .altbtn::before{content:'';position:absolute;inset:-12px -8px}
 .bgh-alt{height:1.5em}
+/* Alt sheet: one-line note; the slider track runs from the picked team's color to the opponent's */
+.altnote{min-height:0;height:1.45em;line-height:1.45em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.altrange input::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--c1,#888),var(--c2,#f5b82e));box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}
+.altrange input::-moz-range-track{background:linear-gradient(90deg,var(--c1,#888),var(--c2,#f5b82e));box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}
+.altrange input::-webkit-slider-thumb{background:#fff;border-color:#1a1214;box-shadow:0 0 0 2px #f5b82e}
+.altrange input::-moz-range-thumb{background:#fff}
+
+/* Bet slips (straight, parlay, futures, win totals): same look as the alt sheet */
+.slipcard{max-width:440px;width:100%}
+.slip-picks{display:grid;gap:8px;margin-top:6px}
+.slip-pick{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);min-width:0}
+.slip-pick .plate{flex:none;width:44px;height:30px;border-radius:6px;font-size:14px;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.5)}
+.slip-pick .plate.slip-ou{background:#2a2224;color:#f0e9ea}
+.slip-pick .sp-txt{flex:1;min-width:0;display:flex;flex-direction:column}
+.slip-pick .sp-txt b{font:italic 800 21px/1.1 var(--cond);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slip-pick .sp-txt small{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.slip-pick .sp-odds{flex:none;font:italic 800 22px/1 var(--cond);color:var(--gold)}
+.slip-pick.big{padding:12px 14px;border-color:rgba(225,29,42,.55);background:rgba(225,29,42,.1)}
+.slip-pick.big .plate{width:52px;height:36px;font-size:16px}
+.slip-pick.big .sp-txt b{font-size:32px}
+.slip-pick.big .sp-odds{font-size:34px}
+.slip-total{display:flex;justify-content:space-between;align-items:baseline;margin:10px 2px 0;padding-top:10px;border-top:1px dashed rgba(255,255,255,.14)}
+.slip-total span{font-weight:800;text-transform:uppercase;letter-spacing:.8px;font-size:12px;color:var(--muted)}
+.slip-total b{font:italic 800 34px/1 var(--cond);color:var(--gold)}
+.slipcard .boostpill{margin:10px 0 0}
+.slip-extra{margin:8px 2px 0}
+.slip-stake{margin-top:14px}
+.ss-top{display:flex;justify-content:space-between;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;margin:0 2px 6px}
+.ss-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ss-row input{flex:1 1 90px;min-width:0;max-width:140px;font-size:18px;font-weight:800}
+.ss-row button.sm{flex:none;min-width:46px}
+.slip-win{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.slip-win>div{padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.slip-win span{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.7px;color:var(--muted)}
+.slip-win b{font:italic 800 28px/1.1 var(--cond)}
+.slip-win>div:first-child b{color:var(--green,#43c97e)}
+.slip-go{display:flex;gap:8px;margin-top:14px}
+.slip-go button.gold{flex:1}
+@media (max-width:359px){.altnote{font-size:12px}}
+.slip-pick.big .sp-txt small{white-space:normal;line-height:1.3}
+/* Slip rows as a grid: plate | pick | price, with the bet type and game on the line underneath */
+.slip-pick{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"pl mn od" "pl sb sb";column-gap:10px;row-gap:1px;align-items:center}
+.slip-pick .plate{grid-area:pl}
+.slip-pick .sp-main{grid-area:mn;min-width:0;font:italic 800 21px/1.1 var(--cond);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slip-pick .sp-odds{grid-area:od}
+.slip-pick .sp-sub{grid-area:sb;min-width:0;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slip-pick.big{grid-template-areas:"pl mn od" "sb sb sb";row-gap:6px}
+.slip-pick.big .sp-main{font-size:clamp(24px,7.5vw,32px)}
+.slip-pick.big .sp-odds{font-size:clamp(26px,8vw,34px)}
+.slip-pick.big .sp-sub{white-space:normal;line-height:1.3}
+.ss-row{flex-wrap:nowrap;gap:5px}
+.ss-row input{flex:0 0 88px;max-width:none}
+.ss-row button.sm{flex:1 1 0;min-width:0;padding-left:0;padding-right:0}

@@ -1477,17 +1477,41 @@ async function saveCanvas(c, name, title) {
   } catch (e) { if (e && e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
 }
+// What a pick is, for the bet slips: the team plate (when there is one), the pick in big type, what kind of bet it
+// is, and the game. One look for every slip (straight bets, parlays, futures, win totals), matching the alt sheet.
+function pickInfo(l) {
+  if (l.market === 'future') { const r = futuresBoard().find(x => x.id === l.pick); return { t: team(l.pick), main: 'Champion', kind: `Season ${seasonNum()} title`, ctx: `${team(l.pick).name}${r ? ` · model chance ${pctStr(r.p)}` : ''}` }; }
+  if (l.market === 'wins') { const r = winsBoard().find(x => x.id === l.team); return { t: team(l.team), main: `${l.pick === 'over' ? 'Over' : 'Under'} ${l.line}`, kind: 'Season win total', ctx: r ? `${team(l.team).name} · projected ${r.proj.toFixed(1)} wins` : team(l.team).name }; }
+  const g = D.games.find(x => x.id === l.gameId) || {}, side = l.pick === 'home' ? g.home : g.away, ctx = `${team(g.away).abbr || team(g.away).name} @ ${team(g.home).abbr || team(g.home).name} · ${g.home ? wkOf(g) : ''}`;
+  if (l.market === 'spread') return { t: team(side), main: `${team(side).abbr || team(side).name} ${fmtLine(l.pick === 'home' ? l.line : -l.line)}`, kind: isAlt(l) || l.alt ? 'Alt spread' : 'Spread', ctx };
+  if (l.market === 'ml') return { t: team(side), main: `${team(side).abbr || team(side).name} to win`, kind: 'Moneyline', ctx };
+  if (l.market === 'tth' || l.market === 'tta') { const t = team(l.market === 'tth' ? g.home : g.away); return { t, main: `${l.pick === 'over' ? 'Over' : 'Under'} ${l.line}`, kind: `${t.abbr || t.name} team total`, ctx }; }
+  return { t: null, main: `${l.pick === 'over' ? 'Over' : 'Under'} ${l.line}`, kind: 'Game total', ctx };
+}
+function slipModal({ title, picks, odds, boost, stake, place, extra = '' }) {
+  const me = auth.profile, bal = bankroll(me.id).balance, big = picks.length === 1;
+  const plate = t => t ? teamPlate(t) : '<i class="plate slip-ou">O/U</i>';
+  const row = (l, i) => { const x = pickInfo(l);
+    return `<div class="slip-pick${big ? ' big' : ''}">${plate(x.t)}<b class="sp-main">${esc(x.main)}</b><b class="sp-odds">${fmtOdds(l.odds)}</b><small class="sp-sub">${esc(x.kind)} · ${esc(x.ctx)}</small></div>`; };
+  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card slipcard">
+    <h2>${title}</h2>
+    <div class="slip-picks">${picks.map(row).join('')}</div>
+    ${big ? '' : `<div class="slip-total"><span>${picks.length}-leg parlay</span><b>${fmtOdds(odds)}</b></div>`}
+    ${boost ? boostNote(boost) : ''}${extra}
+    <div class="slip-stake"><div class="ss-top"><span>Stake</span><span class="muted">Balance ${bal.toLocaleString()}</span></div>
+      <div class="ss-row"><input id="stake" type="number" min="1" max="${bal}" step="1" value="${Math.min(stake, bal)}" inputmode="numeric" aria-label="Stake">
+      ${(big ? [25, 50, 100, 250] : [10, 25, 50, 100]).filter(v => v <= bal).map(v => `<button class="sm ghost" data-stake="${v}">${v}</button>`).join('')}</div></div>
+    <div class="slip-win"><div><span>To win</span><b id="towin">–</b></div><div><span>Returns</span><b id="toret">–</b></div></div>
+    <div class="slip-go"><button class="gold" data-act="place">${place}</button><button class="ghost" data-close="1">Cancel</button></div>
+    <p id="smsg" class="err small" style="margin:8px 0 0"></p></div></div>`;
+  updToWin();
+}
 function showWinsSlip(tid, pick) {
   const me = auth.profile;
   if (!me) { location.hash = '#account'; return; }
   const leg = legFor('', 'wins', pick, tid); if (!leg) return;
   UI.slip = { wins: true, ...leg };
-  const bal = bankroll(me.id).balance;
-  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card"><h2>Bet Slip</h2><p><b>${esc(wagerLabel(leg))}</b></p><p class="muted small">Season ${seasonNum()} regular-season wins · projected ${winsBoard().find(r => r.id === tid).proj.toFixed(1)}</p>
-    <label>Stake (balance ${bal.toLocaleString()})</label><div class="row"><input id="stake" type="number" min="1" max="${bal}" step="1" value="${Math.min(50, bal)}" inputmode="numeric" style="width:120px">
-    ${[25, 50, 100, 250].map(v => `<button class="sm ghost" data-stake="${v}">${v}</button>`).join('')}</div>
-    <p>To win: <b id="towin"></b></p><div class="row"><button data-act="place">Place wager</button><button class="ghost" data-close="1">Cancel</button><span id="smsg" class="err"></span></div></div></div>`;
-  updToWin();
+  slipModal({ title: 'Bet Slip', picks: [leg], stake: 50, place: 'Place bet' });
 }
 function showFutureSlip(tid) {
   const me = auth.profile;
@@ -1495,12 +1519,7 @@ function showFutureSlip(tid) {
   if (ownLeg({ market: 'future', pick: tid })) return;
   const r = futuresBoard().find(x => x.id === tid); if (!r || r.odds == null) return;
   UI.slip = { future: true, pick: tid, odds: r.odds, line: null, market: 'future' };
-  const bal = bankroll(me.id).balance;
-  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card"><h2>Bet Slip</h2><p><b>${esc(team(tid).name)} to win the Season ${seasonNum()} title</b></p><p class="muted small">Futures · ${fmtOdds(r.odds)} · model title chance ${pctStr(r.p)}</p>
-    <label>Stake (balance ${bal.toLocaleString()})</label><div class="row"><input id="stake" type="number" min="1" max="${bal}" step="1" value="${Math.min(50, bal)}" inputmode="numeric" style="width:120px">
-    ${[25, 50, 100, 250].map(v => `<button class="sm ghost" data-stake="${v}">${v}</button>`).join('')}</div>
-    <p>To win: <b id="towin"></b></p><div class="row"><button data-act="place">Place wager</button><button class="ghost" data-close="1">Cancel</button><span id="smsg" class="err"></span></div></div></div>`;
-  updToWin();
+  slipModal({ title: 'Bet Slip', picks: [UI.slip], stake: 50, place: 'Place bet' });
 }
 // One pick per market per game (spread, moneyline, O/U); one title pick; one win-total pick per team.
 // Same-game parlay rules (how standard sportsbooks handle related outcomes without same-game pricing):
@@ -1567,11 +1586,11 @@ function showAlt(gid, pick, line) {
     <div class="altread"><div><span class="altteam">${esc(t.abbr || t.name)}</span> <b id="altLine"></b></div><b id="altOdds" class="gold"></b></div>
     <p id="altNote" class="muted small altnote"></p>
     <div class="altslide"><button class="altstep" data-altstep="-1" aria-label="Fewer points">−</button>
-      <div class="altrange"><i class="altmain" style="left:calc(${mainPct.toFixed(2)}% + ${(13 - mainPct * 0.26).toFixed(1)}px)" title="Main line"></i>
+      <div class="altrange" style="--c1:${esc(teamColor(t))};--c2:${esc(teamColor(o))}"><i class="altmain" style="left:calc(${mainPct.toFixed(2)}% + ${(13 - mainPct * 0.26).toFixed(1)}px)" title="Main line"></i>
         <input id="altRange" type="range" min="0" max="${st.length - 1}" step="1" value="${i}" aria-label="Spread for ${esc(t.name)}"></div>
       <button class="altstep" data-altstep="1" aria-label="More points">+</button></div>
     <div class="altends muted small"><span>${esc(t.abbr)} ${fmtLine(st[0].mine)} · ${fmtOdds(st[0].odds)}</span><span>Main ${fmtLine(st[main]?.mine)}</span><span>${esc(t.abbr)} ${fmtLine(st[st.length - 1].mine)} · ${fmtOdds(st[st.length - 1].odds)}</span></div>
-    <div class="row" style="margin-top:14px"><button class="gold" data-altgo="1">${UI.mode === 'parlay' ? 'Add to parlay' : 'Bet this line'}</button><button class="ghost" data-close="1">Close</button></div>
+    <div class="slip-go"><button class="gold" data-altgo="1">${UI.mode === 'parlay' ? 'Add to parlay' : 'Bet this line'}</button><button class="ghost" data-close="1">Close</button></div>
   </div></div>`;
   altShow(i);
 }
@@ -1580,7 +1599,9 @@ function altShow(i) {
   const g = D.games.find(y => y.id === A.gid), o = team(A.pick === 'home' ? g.away : g.home), n = Math.abs(x.mine);
   $('#altLine').textContent = fmtLine(x.mine); $('#altOdds').textContent = fmtOdds(x.odds);
   const p = x.odds < 0 ? -x.odds / (100 - x.odds) : 100 / (x.odds + 100), win = x.odds > 0 ? x.odds : Math.round(10000 / -x.odds);
-  $('#altNote').textContent = `${x.mine < 0 ? `Win by ${Math.floor(n) + 1} or more` : x.mine === 0 ? 'Win the game (a tie pushes)' : Number.isInteger(n) ? `Win, or lose by ${n - 1} or less` : `Win, or lose by ${Math.floor(n)} or less`}${Number.isInteger(n) && n ? ` (${n} is a push)` : ''} vs ${o.abbr || o.name} · 100 wins ${win} · ${Math.round(p * 100)}% implied${x.k === 0 ? ' · main line' : ''}`;
+  // One line, always: what has to happen, where it pushes, and the implied chance.
+  const need = x.mine < 0 ? `Win by ${Math.floor(n) + 1}+` : x.mine === 0 || n === 1 ? 'Win outright' : `Win or lose by ≤${Number.isInteger(n) ? n - 1 : Math.floor(n)}`;
+  $('#altNote').textContent = `${need}${Number.isInteger(n) && n ? ` · push at ${n}` : ''} · ${Math.round(p * 100)}% chance`;
   $('#altRange').value = i; A.i = i;
 }
 function altGo() {
@@ -1598,14 +1619,9 @@ function showParlaySlip() {
   if (!me) { location.hash = '#account'; return; }
   if (UI.legs.some(ownLeg)) { UI.legs = UI.legs.filter(l => !ownLeg(l)); if (UI.legs.length < 2) { route(); return; } }
   UI.legs = UI.legs.map(l => legFor(l.gameId, l.market, l.pick, l.team, l.alt ? l.line : undefined)).filter(Boolean);
-  const odds = parlayOdds(UI.legs), bal = bankroll(me.id).balance, boost = boostFor(UI.legs);
+  const odds = parlayOdds(UI.legs), boost = boostFor(UI.legs);
   UI.slip = { parlay: true, odds, boost };
-  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card"><h2>Parlay Slip</h2><p><b>${UI.legs.length}-leg parlay ${fmtOdds(odds)}</b></p>${boost ? boostNote(boost) : ''}
-    <div class="small" style="margin-bottom:8px">${UI.legs.map(l => `• ${legWeek(l)}: ${esc(wagerLabel(l))}`).join('<br>')}</div>
-    <label>Stake (balance ${bal.toLocaleString()})</label><div class="row"><input id="stake" type="number" min="1" max="${bal}" step="1" value="${Math.min(25, bal)}" inputmode="numeric" style="width:120px">
-    ${[10, 25, 50, 100].map(v => `<button class="sm ghost" data-stake="${v}">${v}</button>`).join('')}</div>
-    <p>To win: <b id="towin"></b></p><div class="row"><button data-act="place">Place parlay</button><button class="ghost" data-close="1">Cancel</button><span id="smsg" class="err"></span></div></div></div>`;
-  updToWin();
+  slipModal({ title: 'Parlay Slip', picks: UI.legs, odds, boost, stake: 25, place: 'Place parlay' });
 }
 const boostNote = b => `<div class="boostpill">⚡ ${boostName(b)} · +${Math.round((b - 1) * 100)}% profit boost applied</div>`;
 function showSlip(gid, market, pick, alt) {
@@ -1617,16 +1633,13 @@ function showSlip(gid, market, pick, alt) {
   const line = alt ? alt.line : lineVal(l, market);
   const boost = boostFor([{ gameId: gid, market }]);
   UI.slip = { g, market, pick, odds, line, boost, alt: !!alt };
-  const bal = bankroll(me.id).balance;
-  const label = wagerLabel({ gameId: gid, market, pick, odds, line });
-  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card"><h2>Bet Slip</h2><p><b>${esc(label)}</b></p><p class="muted small">${esc(team(g.away).name)} @ ${esc(team(g.home).name)} · ${wkOf(g)}</p>${boost ? boostNote(boost) : ''}
-    <label>Stake (balance ${bal.toLocaleString()})</label><div class="row"><input id="stake" type="number" min="1" max="${bal}" step="1" value="${Math.min(100, bal)}" inputmode="numeric" style="width:120px">
-    ${[25, 50, 100, 250].map(v => `<button class="sm ghost" data-stake="${v}">${v}</button>`).join('')}</div>
-    <p>To win: <b id="towin"></b></p><div class="row"><button data-act="place">Place wager</button><button class="ghost" data-close="1">Cancel</button><span id="smsg" class="err"></span></div></div></div>`;
-  updToWin();
+  slipModal({ title: 'Bet Slip', picks: [{ gameId: gid, market, pick, odds, line, alt: !!alt }], boost, stake: 100, place: 'Place bet' });
 }
-function updToWin() { const s = Math.floor(+$('#stake').value || 0), o = UI.slip.odds;
-  if (UI.slip.parlay) { const p = Math.round(parlayProfit(s, UI.legs) * (UI.slip.boost || 1)); $('#towin').textContent = s > 0 ? p + ' (returns ' + (s + p) + ')' : '–'; return; } $('#towin').textContent = s > 0 ? Math.round(Math.round(o > 0 ? s * o / 100 : s * 100 / -o) * (UI.slip.boost || 1)) + ' (returns ' + (s + Math.round(Math.round(o > 0 ? s * o / 100 : s * 100 / -o) * (UI.slip.boost || 1))) + ')' : '–'; }
+function updToWin() {
+  const s = Math.floor(+$('#stake').value || 0), o = UI.slip.odds, bst = UI.slip.boost || 1;
+  const p = s > 0 ? (UI.slip.parlay ? Math.round(parlayProfit(s, UI.legs) * bst) : Math.round(Math.round(o > 0 ? s * o / 100 : s * 100 / -o) * bst)) : null;
+  $('#towin').textContent = p == null ? '–' : p.toLocaleString(); const r = $('#toret'); if (r) r.textContent = p == null ? '–' : (s + p).toLocaleString();
+}
 // If the database rejects a bet, the usual reason is that the line just moved. Reload and tell the coach.
 // Only blame a line move when a line really changed; otherwise say so (usually an outdated copy of the site).
 async function lineMoved(e) {
