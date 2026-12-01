@@ -1965,3 +1965,7 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .kslot .kx{grid-column:1/-1}
 .kslot .kx[hidden]{display:none}
 .snick{color:var(--gold);font-style:italic;font-weight:600}
+/* Commissioner kickoff: day + time of day (or an exact time) */
+.kickset input[type=date],.kickset select,.kickset input[type=time]{flex:1 1 120px;min-width:0;width:auto;padding:4px 8px;font-size:14px;min-height:34px!important}
+.kickset>span:first-child{flex:1 1 100%}
+.kickset input[hidden]{display:none}

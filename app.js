@@ -2566,6 +2566,17 @@ PAGES.game = function (id) {
     const o = team(x.home === t.id ? x.away : x.home); if (!divOf(t, s) || divOf(o, s) !== divOf(t, s) || o.conf !== t.conf) return; const won = (x.home === t.id) === (+x.homeScore > +x.awayScore); won ? w++ : l++; }); return `${w}-${l}`; };
   const recTxt = t => { const r = recs[t.id]; if (t.conf !== L.conference) return `${r.w}-${r.l}`; return `${r.cw}-${r.cl} ${L.conference}${divOf(t, s) ? `, ${divRec(t)} ${divOf(t, s)}` : ''}`; };
   const cTxt = c => c && c !== 'CPU' ? `${possN(c)} ` : '';
+  // ----- voice: what each team is about, from its playbook and its season so far -----
+  // Playbooks give the scheme ("Air Raid", "Spread Option", "3-3-5 Tite"); scoring gives the identity. Lines built
+  // from these are hedged ("by the look of the scoreboard") because box scores aren't tracked, only final scores.
+  const pbOf = t => (t === A ? pbA : pbH) || {};
+  const sch = t => String(pbOf(t).off || '').trim(), dsch = t => { const d = String(pbOf(t).def || '').trim(); return /^multiple$/i.test(d) ? '' : d; };
+  const styleOf = t => { const o = sch(t).toLowerCase(); if (!o) return null; if (/option|flexbone|wing|power|i-form|pistol|ground|smash|run(?!\s*(and|&|n')\s*shoot)/.test(o)) return 'ground'; if (/air|shoot|west coast|spread|pass|pro/.test(o)) return 'air'; return 'bal'; };
+  const cName = t => hasCoach(t) ? coachOfT(t) : null;
+  const theirO = t => sch(t) ? `${cName(t) ? possN(cName(t)) : possN(t.name)} ${sch(t)}` : `the ${t.name} offense`;
+  const theirD = t => dsch(t) ? `${possN(t.name)} ${dsch(t)} defense` : `the ${t.name} defense`;
+  const idOf = (t, P) => { if (!P || !P.gp) return null; const ppg = P.pf / P.gp, pag = P.pa / P.gp;
+    return { ppg, pag, o: ppg >= 40 || ppgRank[t.id] === 1 ? 'elite' : ppg >= 31 ? 'good' : ppg <= 20 ? 'weak' : 'avg', d: pag <= 17 || papgRank[t.id] === 1 ? 'elite' : pag <= 23 ? 'good' : pag >= 34 ? 'leaky' : 'avg' }; };
 
   if (done && g.forfeit) {
     const w = +g.homeScore > +g.awayScore ? H : A, lo = w === H ? A : H;
@@ -2591,16 +2602,35 @@ PAGES.game = function (id) {
     if (ls === 0) lead.push(`${Cap(who(w))} didn't give up a single point. ${pick([`The final read ${ws}-0`, `${ws}-0, and it was never in doubt`, `${lo.name} left ${wkOf(g)} without a point on the board`])}.`);
     else if (mar <= 3) lead.push(pick([`This one came down to the last possession. ${Cap(who(w))} held on to beat ${who(lo)} ${ws}-${ls} in ${wkOf(g)}.`, `${Cap(who(w))} and ${who(lo)} traded punches all night, and when it was over ${w.name} had it, ${ws}-${ls}.`, `Three points or fewer decided it: ${who(w)} ${ws}, ${who(lo)} ${ls}.`]));
     else if (mar >= 28) lead.push(pick([`It got out of hand quickly. ${Cap(who(w))} beat ${who(lo)} ${ws}-${ls}.`, `${Cap(who(w))} put up ${ws} and won by ${mar}, leaving ${who(lo)} with nothing to show for ${wkOf(g)}.`, `${ws}-${ls}. ${Cap(who(w))} made a statement against ${who(lo)}.`]));
-    else lead.push(pick([`${Cap(who(w))} beat ${who(lo)} ${ws}-${ls} in ${wkOf(g)}.`, `${wkOf(g)} went to ${who(w)}, ${ws}-${ls} over ${who(lo)}.`, `${Cap(who(w))} took care of ${who(lo)}, ${ws}-${ls}.`]));
+    else lead.push(pick([`${Cap(who(w))} beat ${who(lo)} ${ws}-${ls} in ${wkOf(g)}.`, `${wkOf(g)} went to ${who(w)}, ${ws}-${ls} over ${who(lo)}.`, `${Cap(who(w))} took care of ${who(lo)}, ${ws}-${ls}.`,
+      `${Cap(who(w))} handled its business, ${ws}-${ls} over ${who(lo)}.`, `Final from ${wkOf(g)}: ${w.name} ${ws}, ${lo.name} ${ls}.${cw !== 'CPU' ? ` ${cw} will take it.` : ''}`, `${Cap(who(w))} got the job done against ${who(lo)}, ${ws}-${ls}.`]));
     if (g.type === 'ccg') lead.push(`That makes ${w.name} the Season ${seasonNum(s)} league champion${cw !== 'CPU' ? ` and puts ${cw} in the record books` : ''}.`);
     if (upset) lead.push(pick([`The model gave ${w.name} just a ${pw}% chance before kickoff.`, `Going in, ${w.name} had a ${pw}% shot according to the model. So much for that.`, `Only ${pw}% of simulations had ${w.name} winning this one.`]));
+    // Color: what the score says about how it went, in the voice of someone who watched the scoreboard all night.
+    {
+      const sw_ = styleOf(w), cwN = cName(w), clN = cName(lo);
+      let c = '';
+      if (ws >= 42 && ls > 0) c = sw_ === 'air' ? pick([`${Cap(theirO(w))} was dialed in. You don't hang ${ws} by accident, and ${nick(lo)} spent most of the night chasing receivers.`, `By the look of the scoreboard, ${lo.name} never found an answer for ${theirO(w)}. ${ws} points is a long day for any secondary.`, `${Cap(theirO(w))} did exactly what it was built to do: spread ${lo.name} out and make it pay, ${ws} points' worth.`])
+        : sw_ === 'ground' ? pick([`${Cap(nick(w))} leaned on ${theirO(w)} and ${lo.name} couldn't get off the field. ${ws} points later, it's safe to say the trenches belonged to ${w.name}.`, `You don't score ${ws} out of ${theirO(w)} unless you're moving people up front. ${lo.name} is going to feel this one tomorrow.`, `${Cap(theirO(w))} kept pounding, and eventually ${lo.name} stopped being able to do anything about it.`])
+        : pick([`${ws} points tells you most of what you need to know: ${lo.name} just couldn't get stops.`, `${w.name} scored seemingly whenever it wanted to, ${ws} in all.`, `The ${w.name} offense was rolling from start to finish.`]);
+      else if (ls <= 10 && ls > 0) c = pick([`${Cap(theirD(w))} set the tone all night, holding ${lo.name} to ${ls}.`, `${lo.name} managed just ${ls} points${clN ? `, and ${clN} is going to have some tough questions for that offense this week` : ''}.`, `Points were hard to find for ${lo.name}. ${Cap(theirD(w))} made sure of that.`]);
+      else if (tot >= 80) c = pick([`Defense was optional in this one. ${tot} combined points, and the scoreboard operator earned some overtime.`, `If you like offense, this was your game: ${tot} points between them.`, `Both defenses would probably like to burn this film. ${tot} points went up.`]);
+      else if (tot <= 30) c = pick([`This one was a rock fight. ${tot} total points, and every yard was earned.`, `Old-school football: ${tot} combined points and plenty of punting.`, `Nobody's putting this one on a highlight reel, but ${w.name} won't care.`]);
+      else if (ws >= 28 && mar >= 8) c = sw_ === 'air' ? pick([`${Cap(theirO(w))} made enough plays to keep ${lo.name} at arm's length.`, `${Cap(theirO(w))} did its thing, and ${nick(lo)} never quite caught up.`, `${Cap(theirO(w))} kept stretching the field, and ${lo.name} kept running out of answers.`])
+        : sw_ === 'ground' ? pick([`${Cap(theirO(w))} kept the chains moving and the clock running, exactly how it's drawn up.`, `${Cap(theirO(w))} wore ${lo.name} down. Not flashy, just effective.`])
+        : pick([`It was a steady, professional win for ${w.name}.`, `${w.name} never really let ${lo.name} get comfortable.`, `Solid all around for ${w.name}: score when you need to, get stops when it counts.`]);
+      else if (mar <= 7 && clN) c = pick([`${clN} was one play away. That's the kind of loss that keeps a coach up at night.`, `${Cap(who(lo))} had its chances. It just couldn't close.`]);
+      if (c) lead.push(c);
+    }
     paras.push(lead.join(' '));
     // Everything else true about this game, scored by how interesting it is; a random handful makes the cut.
     const F = [];
     if (l) {
       const m = +g.homeScore - +g.awayScore + l.spread, cov = m === 0 ? null : (m > 0 ? H : A), favWon = fav && fav === w;
-      const ats = m === 0 ? `The spread pushed right on ${fmtLine(-Math.abs(l.spread))}.` : !fav ? `It closed as a pick'em, so ${w.name} cashed for anyone holding it.` : favWon && cov === fav ? pick([`${fav.name} covered the ${Math.abs(l.spread)} points comfortably.`, `Anyone laying ${Math.abs(l.spread)} with ${fav.name} got paid.`]) : favWon ? pick([`${fav.name} won but didn't cover the ${Math.abs(l.spread)}, a frustrating finish for anyone laying the points.`, `The ${dog.name} backers got the last laugh: ${fav.name} won, but not by ${Math.abs(l.spread)}.`]) : `${dog.name} didn't just cover as a ${Math.abs(l.spread)}-point underdog, it won outright.`;
-      const ou = tot === l.total ? `The total landed exactly on ${l.total}.` : tot > l.total ? pick([`The ${tot} combined points flew over the ${l.total} total.`, `Over bettors had an easy night: ${tot} points against a total of ${l.total}.`]) : pick([`The under (${l.total}) never felt in danger with only ${tot} points scored.`, `Just ${tot} points went up, well under the ${l.total} total.`]);
+      const ats = m === 0 ? `The spread pushed right on ${fmtLine(-Math.abs(l.spread))}.` : !fav ? `It closed as a pick'em, so ${w.name} cashed for anyone holding it.` : favWon && cov === fav ? (Math.abs(m) <= 3 ? pick([`${fav.name} covered the ${Math.abs(l.spread)}, barely. Anyone laying the points can exhale now.`, `${fav.name} squeaked past the ${Math.abs(l.spread)}-point spread.`]) : pick([`${fav.name} covered the ${Math.abs(l.spread)} points comfortably.`, `Anyone laying ${Math.abs(l.spread)} with ${fav.name} got paid.`])) : favWon ? pick([`${fav.name} won but didn't cover the ${Math.abs(l.spread)}, a frustrating finish for anyone laying the points.`, `The ${dog.name} backers got the last laugh: ${fav.name} won, but not by ${Math.abs(l.spread)}.`]) : `${dog.name} didn't just cover as a ${Math.abs(l.spread)}-point underdog, it won outright.`;
+      const od = Math.abs(tot - l.total);
+      const ou = tot === l.total ? `The total landed exactly on ${l.total}.` : od <= 3.5 ? (tot > l.total ? pick([`The over squeaked home: ${tot} points against a ${l.total} total.`, `Over bettors were sweating until the end, but ${tot} points just cleared the ${l.total}.`]) : pick([`The under (${l.total}) survived by a whisker with ${tot} points scored.`, `Under bettors held their breath: ${tot} points, just under the ${l.total}.`]))
+        : tot > l.total ? pick([`The ${tot} combined points flew over the ${l.total} total.`, `Over bettors had an easy night: ${tot} points against a total of ${l.total}.`]) : pick([`The under (${l.total}) never felt in danger with only ${tot} points scored.`, `Just ${tot} points went up, well under the ${l.total} total.`]);
       F.push([40 + rng() * 30, ats + ' ' + ou]);
     }
     const sw = streak(records(s, g.week + 1)[w.id]), sl0 = streak(records(s, g.week)[lo.id]), sw0 = streak(records(s, g.week)[w.id]), sl = streak(records(s, g.week + 1)[lo.id]);
@@ -2617,6 +2647,13 @@ PAGES.game = function (id) {
     if (rk(lo) && !rk(w)) F.push([60, `${w.name} took down a ranked opponent in #${rk(lo)} ${lo.name}.`]);
     if (cw !== 'CPU') { const n = careerWins(cw, true) + 1; if (n && (n % 5 === 0 || n === 1)) F.push([50, `It's career win No. ${n} for ${cw} in the league.`]); }
     if (same && lastPlayedWeek(s) === g.week) { const ord2 = orderGroup(leagueTeams().filter(t => divOf(t, s) === dA).map(t => t.id), s); const pos = ord2.indexOf(w.id) + 1; if (pos) F.push([48, pos === 1 ? `${w.name} sits atop the ${dA} after this one.` : `${w.name} is ${ord(pos)} in the ${dA} now.`]); }
+    // A little personality: the two coaches, the rosters on paper.
+    if (cw !== 'CPU' && cl !== 'CPU') F.push([52 + rng() * 20, mar >= 21 ? pick([`${cw} gets the bragging rights in the group chat this week, and it isn't close.`, `Somebody check on ${cl}. That one's going to sting for a few days.`, `${cl} will be studying the film and the schedule, probably in that order.`])
+      : mar <= 7 ? pick([`${cw} survives, ${cl} stews. Expect this one to come up again.`, `${cw} gets to talk a little trash this week. ${cl} gets to plan the rematch.`, `Tip of the cap to both coaches. ${cw} just made one more play than ${cl}.`])
+      : pick([`Tip of the cap to ${cw}, who had ${w.name} ready to go.`, `${cw} earned the right to talk a little trash this week. Don't be surprised if it shows up in the group chat.`, `${cl} will want this one back.`])]);
+    else if (cw !== 'CPU') F.push([40 + rng() * 15, pick([`Not a bad day at the office for ${cw}.`, `${cw} will take that and move on.`, `Business handled for ${cw}.`])]);
+    else if (cl !== 'CPU') F.push([45 + rng() * 15, pick([`Tough one for ${cl}. The computer doesn't care about feelings.`, `${cl} lost to the CPU, and the group chat will not let that go quietly.`])]);
+    if (w.ovr && lo.ovr && lo.ovr - w.ovr >= 3) F.push([50, pick([`On paper, ${lo.name} had the better roster (${lo.ovr} overall to ${w.ovr}). Games aren't played on paper.`, `${w.name} won with less talent on paper, ${w.ovr} overall against ${possN(lo.name)} ${lo.ovr}. That's coaching.`])]);
     // Always-true background facts so every recap has some depth.
     const rAfter = records(s, g.week + 1), rw = rAfter[w.id], rl = rAfter[lo.id];
     const recLine = (t, r) => t.conf === L.conference && (r.cw !== r.w || r.cl !== r.l) ? `${r.w}-${r.l} (${r.cw}-${r.cl} ${L.conference})` : `${r.w}-${r.l}`;
@@ -2680,6 +2717,30 @@ PAGES.game = function (id) {
       if (dog === t && P.dog[0] + P.dog[1] >= 2) F.push([45, `As an underdog, ${t.name} is ${P.dog[0]}-${P.dog[1]} straight up this season.`]);
       if (hasCoach(t)) { const n = careerWins(coachOfT(t), true); if (n >= 5) F.push([28, `${coachOfT(t)} has ${n} career wins in the league${(n + 1) % 5 === 0 ? `, so a win here would be No. ${n + 1}` : ''}.`]); }
     });
+    // What each team is about: the scheme, how the season has gone, and how the two fit together.
+    const IA = idOf(A, PA), IH = idOf(H, PH);
+    [[A, IA], [H, IH]].forEach(([t, I]) => {
+      const o = t === A ? H : A, st = styleOf(t), cN = cName(t);
+      if (I && I.o === 'elite') F.push([62 + rng() * 15, st === 'air' ? pick([`${Cap(theirO(t))} has been lighting up scoreboards at ${I.ppg.toFixed(1)} points a game. Expect the ball in the air early and often.`, `Nobody wants to see ${theirO(t)} right now: ${I.ppg.toFixed(1)} points a game, and it isn't slowing down.`])
+        : st === 'ground' ? pick([`${Cap(theirO(t))} is grinding out ${I.ppg.toFixed(1)} points a game. The longer the drives, the shorter the night for ${o.name}.`, `${t.name} wants to lean on people, and it's working: ${theirO(t)} is putting up ${I.ppg.toFixed(1)} a game.`])
+        : pick([`${t.name} can flat-out score: ${I.ppg.toFixed(1)} points a game.`, `The ${t.name} offense is humming at ${I.ppg.toFixed(1)} points a game.`])]);
+      else if (I && I.o === 'weak') F.push([48 + rng() * 15, pick([`Points have been hard to come by for ${t.name} (${I.ppg.toFixed(1)} a game). ${cN ? `${cN} might need to dig deep into the playbook.` : 'Something has to give.'}`, `${t.name} is averaging just ${I.ppg.toFixed(1)} points, so ${cN ? `${cN} is probably drawing up something new this week` : 'the offense needs a spark'}.`])]);
+      if (I && I.d === 'elite') F.push([58 + rng() * 15, pick([`Good luck scoring on ${t.name}: ${theirD(t)} is allowing just ${I.pag.toFixed(1)} a game.`, `${Cap(theirD(t))} has been the real story, giving up only ${I.pag.toFixed(1)} points a game.`])]);
+      else if (I && I.d === 'leaky') F.push([46 + rng() * 15, pick([`${Cap(theirD(t))} has been giving up ${I.pag.toFixed(1)} a game. Somebody on that staff isn't sleeping much.`, `${t.name} is allowing ${I.pag.toFixed(1)} points a game, which is an open invitation for ${o.name}.`])]);
+      if (!I && t.off && o.def && sch(t)) F.push([44 + rng() * 15, `On paper, ${theirO(t)} brings ${an(t.off)} ${t.off}-rated offense into this one against ${possN(o.name)} ${o.def}-rated defense.`]);
+    });
+    {
+      const sa_ = styleOf(A), sh_ = styleOf(H);
+      let gs = '';
+      if (sa_ && sh_ && sa_ !== sh_ && sa_ !== 'bal' && sh_ !== 'bal') { const G = sa_ === 'ground' ? A : H, Ai = G === A ? H : A; gs = pick([`Classic contrast in styles: ${theirO(G)} wants to shorten the game and keep ${theirO(Ai)} on the sideline. Whoever controls the clock probably controls the game.`, `It's ground against air. ${Cap(theirO(G))} will try to keep the ball away from ${theirO(Ai)}, and ${Ai.name} will try to make it a track meet.`]); }
+      else if (sa_ === 'air' && sh_ === 'air' && l && l.total >= 58) gs = pick([`Two spread-'em-out offenses and a total of ${l.total}. Bring snacks, this could be a track meet.`, `Both of these teams like to throw it around, and the ${l.total} total says the books expect fireworks.`]);
+      else if (sa_ === 'ground' && sh_ === 'ground') gs = pick([`Expect the clock to run. Both teams like to keep it on the ground, so every possession will matter.`, `Two run-first teams means shorter games and fewer chances. Don't fall behind early.`]);
+      else if (l && l.total >= 64) gs = pick([`The books set the total at ${l.total}, which tells you they expect points. Lots of them.`, `A ${l.total} total? The books are bracing for a shootout.`]);
+      else if (l && l.total && l.total <= 46) gs = pick([`A total of just ${l.total} says the books expect a grind. Points will be precious.`, `With the total at ${l.total}, this one could turn into a rock fight.`]);
+      if (gs) F.push([66 + rng() * 15, gs]);
+      if (l && fav && Math.abs(l.spread) >= 4) { const ds = styleOf(dog); F.push([52 + rng() * 15, `For ${dog.name} to pull this off, it probably needs to ${ds === 'ground' ? `run the ball, eat the clock and keep ${theirO(fav)} on the bench` : ds === 'air' ? 'hit some big plays early and turn this into a shootout' : 'win the turnover battle and hang around into the fourth quarter'}.`]); }
+      if (hasCoach(A) && hasCoach(H)) F.push([42 + rng() * 20, pick([`${coachA} and ${coachH} both know the group chat will be watching this one.`, `Bragging rights are on the line, and neither ${coachA} nor ${coachH} wants to hear about this one all week.`, `Somebody is going to be talking trash after this. ${coachA} and ${coachH} would both prefer it be them.`])]);
+    }
     // Both teams' last results in one sentence.
     const lastTxt = t => { const lg = lastGame(t); if (!lg) return null; const my = scoreOf(lg, t), th = oppScore(lg, t), op = team(lg.home === t.id ? lg.away : lg.home); return { won: my > th, txt: my > th ? `${my}-${th} win over ${op.name}` : `${th}-${my} loss to ${op.name}` }; };
     const la = lastTxt(A), lh = lastTxt(H);
@@ -2695,6 +2756,15 @@ PAGES.game = function (id) {
     const half = Math.ceil(picked.length / 2);
     if (picked.length) { paras.push(picked.slice(0, half).join(' ')); if (picked.length > half) paras.push(picked.slice(half).join(' ')); }
     const pw = playersToWatch(A, H, s); if (pw) paras.push(pw);
+    // The Hub's take: a light, clearly-opinion pick based on the line, with a little personality.
+    if (l && p && l.total) {
+      const hs = Math.round((l.total - l.spread) / 2), as = Math.round((l.total + l.spread) / 2), sp = Math.abs(l.spread);
+      const fs = fav ? (fav === H ? hs : as) : Math.max(hs, as), ds = fav ? (fav === H ? as : hs) : Math.min(hs, as), dc = dog && cName(dog);
+      const t2 = !fav || sp <= 3 ? pick([`Coin flip. If you need a tiebreaker, ${g.neutral ? 'flip an actual coin' : `${H.name} has home field`}.`, `Too close to call, so go with whoever makes fewer mistakes. ${p.h >= p.a ? H.name : A.name} by a field goal, maybe.`, `Honestly? Grab some snacks and enjoy it. Lean ${p.h >= p.a ? H.name : A.name}, but not with any confidence.`])
+        : sp >= 17 ? pick([`${fav.name} should roll, but ${sp} is a lot of points to lay. ${fav.name}, ${fs}-${ds}.`, `This has blowout written all over it. ${fav.name} ${fs}, ${dog.name} ${ds}${dc ? `, and ${dc} would love to prove us wrong` : ''}.`])
+        : pick([`${fav.name} should get this done, ${fs}-${ds}, but ${dog.name}${dc ? ` and ${dc}` : ''} ${dc ? 'have' : 'has'} enough to make it uncomfortable.`, `${fav.name}, ${fs}-${ds}. ${dog.name} hangs around longer than people think.`, `We like ${fav.name} here, something like ${fs}-${ds}. Just don't be shocked if ${dog.name} makes it interesting.`]);
+      paras.push(`The Hub's take: ${t2}`);
+    }
   }
   // Series history between the two coaches, worded a few ways.
   if (coachA !== 'CPU' && coachH !== 'CPU') {

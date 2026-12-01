@@ -2,7 +2,7 @@ import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
   team, teamColor, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
   orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked
-, loadAI, kickoffOf, fmtKick
+, loadAI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 } from './core.js?v=124';
@@ -194,7 +194,12 @@ function scoreRows(games, dr) {
       <input class="score" type="number" inputmode="numeric" min="0" data-sc="${esc(g.id)}" data-side="${side}" value="${esc(v)}" placeholder="–"></div>`; };
     // Kickoff: the commissioner can set one agreed outside the site (unplayed games only).
     const ko = kickoffOf(g), dl = x => { const d = new Date(x - new Date(x).getTimezoneOffset() * 6e4); return d.toISOString().slice(0, 16); };
-    const kick = played(g) ? '' : `<div class="kickrow"><span class="muted small">🕗 Kickoff</span><input type="datetime-local" data-kick="${esc(g.id)}" value="${ko ? dl(ko) : ''}">
+    // A date plus Morning / Afternoon / Evening / Night (like the coaches' invites), or an exact time.
+    const kw = ko && kickWindow(ko), kday = ko ? dl(ko).slice(0, 10) : '', kclock = ko && !kw ? dl(ko).slice(11, 16) : '';
+    const kick = played(g) ? '' : `<div class="kickrow kickset" data-kickrow="${esc(g.id)}"><span class="muted small">🕗 Kickoff</span>
+      <input type="date" data-kday="${esc(g.id)}" value="${kday}" aria-label="Kickoff day">
+      <select data-kwin="${esc(g.id)}" aria-label="Time of day">${KICK_WINDOWS.map(w => `<option value="${w[0]}"${(kw ? kw[0] : ko ? '' : 'night') === w[0] ? ' selected' : ''}>${w[1]}</option>`).join('')}<option value="exact"${ko && !kw ? ' selected' : ''}>Exact time…</option></select>
+      <input type="time" data-kclock="${esc(g.id)}" value="${kclock}" aria-label="Exact time"${ko && !kw ? '' : ' hidden'}>
       <button class="sm" data-act="setKick" data-g="${esc(g.id)}">${ko ? 'Update' : 'Set'}</button>${ko ? `<button class="sm ghost" data-act="clearKick" data-g="${esc(g.id)}">Clear</button>` : ''}</div>`;
     // Per-game bet lock: e.g. lock a game once it kicks off while the rest of the board (the title game) stays open.
     const lock = played(g) ? '' : `<div class="kickrow"><span class="muted small">${g.locked ? '🔒 Bets on this game are locked' : '🎟️ Bets on this game are open'}</span><button class="sm ${g.locked ? '' : 'ghost'}" data-act="gameLock" data-g="${esc(g.id)}">${g.locked ? 'Unlock' : 'Lock bets'}</button></div>`;
@@ -1179,9 +1184,10 @@ const ACT = {
   async vidRestore(t) { await put('meta', 'league', { vidIgnore: (L().vidIgnore || []).filter(x => x !== t.dataset.vid) }); stay('Back in the "Not linked" list.'); },
   wfilter(t) { ST.wf = t.dataset.f; render(); },
   async setKick(t) {
-    const g = D.games.find(x => x.id === t.dataset.g), v = $(`[data-kick="${g.id}"]`)?.value;
-    if (!v) return alert('Pick a date and time first.');
-    const time = new Date(v).getTime(), now = Date.now(), H = team(g.home), A = team(g.away);
+    const g = D.games.find(x => x.id === t.dataset.g), day = $(`[data-kday="${g.id}"]`)?.value, w = $(`[data-kwin="${g.id}"]`)?.value, clock = $(`[data-kclock="${g.id}"]`)?.value;
+    if (!day) return alert('Pick a day first.');
+    if (w === 'exact' && !clock) return alert('Pick the exact time, or choose a time of day instead.');
+    const time = w === 'exact' ? new Date(`${day}T${clock}:00`).getTime() : windowTs(day, w), now = Date.now(), H = team(g.home), A = team(g.away);
     // Close any open invites for this game, then record the agreed time as an accepted invite (that's what the site reads).
     const ops = D.invites.filter(i => i.gameId === g.id && (i.status === 'pending' || i.status === 'accepted'))
       .map(i => ({ op: 'set', col: 'invites', id: i.id, data: { status: i.status === 'accepted' ? 'cancelled' : 'declined', respondedAt: now - 1, quiet: true } }));
@@ -1341,6 +1347,7 @@ document.addEventListener('click', async e => {
   } catch (err) { console.error(err); alert('Error: ' + err.message); render(); }
 });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-kwin]')) { const c = $(`[data-kclock="${e.target.dataset.kwin}"]`); if (c) { c.hidden = e.target.value !== 'exact'; if (!c.hidden) c.focus(); } return; }
   if (e.target.id === 'gwSel') { ST.gamesWeek = +e.target.value; render(); }
   if (e.target.id === 'pollWkSel') { ST.pollWk = +e.target.value; render(); }
   if (e.target.id === 'booksSel') { ST.booksSeason = e.target.value; render(); }
