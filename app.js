@@ -3177,6 +3177,41 @@ function runItBack(label = 'INSTANT REPLAY', after = 'BACK FROM THE REPLAY') {
   setTimeout(() => location.reload(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 520);
 }
 window.runItBack = runItBack;
+// Bottom sheets (every pop-up on phones): drag the grab bar, or anywhere once the sheet is scrolled to its top, down
+// to dismiss. A short drag springs back. Sliders and text boxes keep their own touches.
+(function sheetSwipe() {
+  let card = null, y0 = 0, x0 = 0, t0 = 0, dy = 0, mode = 0, vert = false;   // mode: 0 undecided, 1 dragging, -1 not ours
+  const reset = c => { c.style.transition = 'transform .22s ease'; c.style.transform = ''; const m = c.closest('.modal'); if (m) { m.style.transition = 'background-color .22s'; m.style.backgroundColor = ''; } setTimeout(() => { c.style.transition = ''; }, 240); };
+  addEventListener('touchstart', e => {
+    const c = e.target.closest('#modal .modal > .card'); card = null; mode = 0; vert = false;
+    if (!c || e.touches.length !== 1 || innerWidth > 767 || e.target.closest('input,select,textarea,[contenteditable]')) return;
+    card = c; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; t0 = Date.now(); dy = 0;
+    mode = y0 - c.getBoundingClientRect().top < 48 ? 1 : 0;   // the grab bar area always drags
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    // The dimmed area around a pop-up never scrolls the page behind it.
+    if (e.target.classList && e.target.classList.contains('modal') && e.cancelable) { e.preventDefault(); return; }
+    // Inside a sheet that has nothing to scroll, don't let the drag pass through to the page either.
+    const c0 = e.target.closest && e.target.closest('#modal .modal > .card');
+    const stuck = () => { if (c0 && c0.scrollHeight <= c0.clientHeight + 1 && e.cancelable && !e.target.closest('input[type=range]')) e.preventDefault(); };
+    if (!card) { if (vert) stuck(); return; }
+    const ny = e.touches[0].clientY - y0, nx = e.touches[0].clientX - x0;
+    if (mode === 0) { if (Math.abs(ny) < 8 && Math.abs(nx) < 8) return; vert = Math.abs(ny) > Math.abs(nx); mode = ny > 0 && vert && card.scrollTop <= 0 ? 1 : -1; }
+    if (mode < 0) { if (vert) stuck(); return; }
+    dy = Math.max(0, ny); e.preventDefault();
+    card.style.transition = 'none'; card.style.transform = `translateY(${dy}px)`;
+    const m = card.closest('.modal'); if (m) m.style.backgroundColor = `rgba(6,4,5,${(0.74 * Math.max(0, 1 - dy / 400)).toFixed(3)})`;
+  }, { passive: false });
+  addEventListener('touchend', () => {
+    if (!card || mode !== 1) { card = null; return; }
+    const c = card, v = dy / Math.max(1, Date.now() - t0); card = null;
+    if (dy > 110 || (dy > 40 && v > 0.6)) {
+      c.style.transition = 'transform .2s ease-in'; c.style.transform = 'translateY(105%)';
+      setTimeout(() => { if (c.isConnected) $('#modal').innerHTML = ''; }, 190);
+    } else if (dy > 0) reset(c);
+  });
+  addEventListener('touchcancel', () => { if (card) reset(card); card = null; });
+})();
 // Pull down to refresh: Home Screen apps on iPhone don't have it, so pulling down at the top of a page reloads.
 function pullToRefresh() {
   if (pullToRefresh.on || !(isStandalone() || window.__forcePTR)) return; pullToRefresh.on = true;

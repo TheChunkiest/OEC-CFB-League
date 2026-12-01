@@ -2235,3 +2235,9 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .ss-row{flex-wrap:nowrap;gap:5px}
 .ss-row input{flex:0 0 88px;max-width:none}
 .ss-row button.sm{flex:1 1 0;min-width:0;padding-left:0;padding-right:0}
+/* Pop-ups: the page behind doesn't move while one is open; the sheet scrolls on its own */
+html:has(#modal .modal){overflow:hidden}
+.modal{overscroll-behavior:contain}
+.modal .card{overscroll-behavior:contain}
+.modal .card input[type=range]{touch-action:pan-x}
+@media (max-width:767px){.modal .card::before{width:44px;height:5px;margin-left:-22px;top:9px}}
