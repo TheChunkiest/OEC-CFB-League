@@ -500,10 +500,26 @@ jobs:
                                     return hit[0] if len(hit) == 1 else None
                                 P1 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s*[:\-–]?\s*(\d{1,3})\b")
                                 P2 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s+(?:over|beat|beats|def\.?|defeats|tops)\s+([A-Za-z][A-Za-z.&' ]*?)\s+(\d{1,3})\s*[-–]\s*(\d{1,3})\b", re.I)
+                                P3 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s+(?:fw|ff|force[ds]?\s*win|forfeit\s*win|wins?\s+(?:by|via|on)\s+(?:a\s+)?(?:forfeit|force\s*win|ff|fw))\b", re.I)
                                 commish = None
                                 for m in msgs:
                                     found, unsure = [], False
                                     for line in (m.get('content') or '').splitlines():
+                                        fw = P3.search(line)
+                                        if fw:   # "PUR FW", "PUR force win", "PUR wins by forfeit": that team's open game, won by forfeit
+                                            t = who(fw.group(1))
+                                            mine = sorted([g for g in gs if t and t in (g.get('home'), g.get('away'))], key=lambda g: (g.get('homeScore') is not None, abs(int(g.get('week') or 0) - int(lg.get('week') or 0))))
+                                            g = mine[0] if mine else None
+                                            if not g: unsure = True; continue
+                                            side = 'home' if g.get('home') == t else 'away'
+                                            if g.get('homeScore') is not None:
+                                                if g.get('forfeit') and int(g.get(side + 'Score') or 0) > int(g.get(('away' if side == 'home' else 'home') + 'Score') or 0): found.append(None)
+                                                else: unsure = True
+                                                continue
+                                            au = m.get('author') or {}; by = au.get('global_name') or au.get('username') or ''
+                                            call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported", {'fields': {'reported': {'mapValue': {'fields': {
+                                                'ff': {'stringValue': side}, 'by': {'stringValue': by[:40]}, 'msg': {'stringValue': m['id']}, 'at': {'integerValue': str(int(now))}}}}}}, method='PATCH')
+                                            found.append((g, None, side, by)); continue
                                         x = P2.search(line)
                                         pr = [(x.group(1), x.group(3)), (x.group(2), x.group(4))] if x else [(n, v) for n, v in P1.findall(line) if who(n)][:2]
                                         if len(pr) < 2:   # chatter is ignored; a line naming one league team with a number gets a ❓
@@ -529,7 +545,7 @@ jobs:
                                     for f in [f for f in found if f]:
                                         g, h, a, by = f
                                         if commish is None: commish = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
-                                        to('reports', '💬 Score posted in Discord', f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}" + (f' (from {by})' if by else '') + '. Tap to fill it in.',
+                                        to('reports', '💬 Score posted in Discord', (f"{ab(g.get(a))} force win over {ab(g.get('away' if a == 'home' else 'home'))}" if h is None else f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}") + (f' (from {by})' if by else '') + '. Tap to fill it in.',
                                            link.replace('index.html', '') + 'admin.html', uids=commish, tag='rep' + g['id'], default=True)
                     except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('discord results skipped:', repr(e)[:200])
