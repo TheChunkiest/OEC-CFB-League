@@ -282,13 +282,20 @@ jobs:
               posted = set()
               def feed(title, body, url):
                   # League-wide notifications are also posted to the Discord feed channel, once each.
-                  if not (DTOK and DFEED) or (title, body) in posted: return
+                  if not (DTOK and DFEED) or (title, body) in posted: return False
                   posted.add((title, body))
                   em = {'title': title[:256], 'description': (body or '')[:4000], 'color': 0xF5B82E}
                   if str(url).startswith('http'): em['url'] = url
-                  try: dcall(f'/channels/{DFEED}/messages', {'embeds': [em], 'allowed_mentions': {'parse': []}}); time.sleep(1.1)
-                  except urllib.error.HTTPError as e: print('discord feed failed', e.code, e.read().decode(errors='ignore')[:200])
-                  except Exception as e: print('discord feed failed', repr(e)[:200])
+                  try: dcall(f'/channels/{DFEED}/messages', {'embeds': [em], 'allowed_mentions': {'parse': []}}); time.sleep(1.1); return True
+                  except urllib.error.HTTPError as e:
+                      err = e.read().decode(errors='ignore')
+                      print('DISCORD FEED FAILED', e.code, err[:200], {401: '(the bot token is wrong)', 403: '(the bot is missing a permission in the feed channel)', 404: '(DISCORD_FEED is not a channel the bot can see)'}.get(e.code, ''))
+                  except Exception as e: print('DISCORD FEED FAILED', repr(e)[:200])
+                  return False
+              # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
+              if DTOK and DFEED and not st.get('feedOk'):
+                  if feed('✅ OEC Hub Bot is connected', "League news will post here: advances, final scores, commissioner announcements, awards, broken records and kickoffs. Post scores in the Results thread (like `PUR 31 UNC 24` or `PUR FW`).", link + '#home'):
+                      st['feedOk'] = 1
               def to(pref, title, body, url, uids=None, skip=(), tag=None, default=False):
                   if uids is None: feed(title, body, url)   # everyone's news goes to Discord too; personal alerts don't
                   for d in devs():
