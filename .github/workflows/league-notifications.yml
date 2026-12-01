@@ -322,103 +322,12 @@ jobs:
                   rq = urllib.request.Request(f'https://discord.com/api/v10/channels/{chan}/messages', data=body, method='POST',
                       headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': f'multipart/form-data; boundary={bnd}', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
                   with urllib.request.urlopen(rq, timeout=30) as r: r.read()
-              def weekly_card(oldkey):
-                  # Draws the week that just ended (scores, then standings) in the site's broadcast style and posts it.
+              def post_card(kind, S, W=0, ph='', results=None):
+                  # Image recaps for the Discord feed, all in the site's broadcast style: 'week' (scores + standings),
+                  # 'season' (champion, awards, leaders) and 'preview' (the field, odds and the opener before Week 1).
                   from PIL import Image, ImageDraw, ImageFont
                   import io
-                  parts = oldkey.split('|'); S = int(parts[0] or 0); W = int(parts[1] or 0); ph = parts[2] if len(parts) > 2 else ''
-                  if not S or ph not in ('Regular Season', 'Conference Championship', 'Postseason'): return
-                  gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
-                  pick = (lambda g: (g.get('type') or 'reg') == 'reg' and int(g.get('week') or -1) == W) if ph == 'Regular Season' else (lambda g: g.get('type') == 'ccg') if ph == 'Conference Championship' else (lambda g: g.get('type') == 'bowl')
-                  wk = [g for g in gs if pick(g) and g.get('homeScore') is not None and g.get('awayScore') is not None]
-                  if not wk: return
-                  T = {t['id']: t for t in docs('teams')}
-                  try: C2 = json.loads(re.search(r'const COLOR2 = (\{.*?\});', open('programs.js').read()).group(1))
-                  except Exception: C2 = {}
-                  try: C1 = {k: c for k, c in re.findall(r"'([^']+)': \{ name: \"[^\"]+\",(?: alias: true,)? color: '(#[0-9a-fA-F]{6})'", open('programs.js').read())}
-                  except Exception: C1 = {}
-                  def hexrgb(h, d=(110, 110, 110)):
-                      h = str(h or '').lstrip('#'); return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) if len(h) == 6 else d
-                  def lum(c):
-                      f = [v / 255 for v in c]; f = [v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4 for v in f]; return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]
-                  def contrast(a, b): x, y = lum(a), lum(b); return (max(x, y) + .05) / (min(x, y) + .05)
-                  def colors(tid):
-                      t = T.get(tid, {}); c1 = hexrgb(t.get('color') or C1.get(str(t.get('name', '')).lower())); c2 = hexrgb(t.get('color2') or C2.get(str(t.get('name', '')).lower()), None)
-                      plain = (0, 0, 0) if (.299 * c1[0] + .587 * c1[1] + .114 * c1[2]) > 150 else (255, 255, 255)
-                      c2 = c2 or plain; return c1, (c2 if contrast(c1, c2) >= 2.4 else plain), c2
-                  def font(bold_italic, size):
-                      for f in (['/tmp/oecfont-bi.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-BoldOblique.ttf'] if bold_italic else ['/tmp/oecfont-b.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf']):
-                          try: return ImageFont.truetype(f, size)
-                          except Exception: pass
-                      return ImageFont.load_default()
-                  # Standings: conference record, then overall, over the season's regular-season games so far.
-                  conf = LG.get('conference') or ''
-                  rec = {}
-                  for g in gs:
-                      if (g.get('type') or 'reg') != 'reg' or g.get('homeScore') is None: continue
-                      if ph == 'Regular Season' and int(g.get('week') or 0) > W: continue
-                      hw = int(g['homeScore']) > int(g['awayScore'])
-                      for tid, won, opp in ((g['home'], hw, g['away']), (g['away'], not hw, g['home'])):
-                          r = rec.setdefault(tid, [0, 0, 0, 0, 0])   # conf W, conf L, W, L, point diff
-                          r[2 if won else 3] += 1; r[4] += (1 if tid == g['home'] else -1) * (int(g['homeScore']) - int(g['awayScore']))
-                          if T.get(tid, {}).get('conf') == conf and T.get(opp, {}).get('conf') == conf: r[0 if won else 1] += 1
-                  lt = [tid for tid, t in T.items() if t.get('conf') == conf and not t.get('deleted')]
-                  lt.sort(key=lambda t: (-(rec.get(t, [0] * 5)[0] / max(1, sum(rec.get(t, [0] * 5)[:2]))), -rec.get(t, [0] * 5)[0], -rec.get(t, [0] * 5)[4], T[t].get('name', '')))
-                  Wd, pad = 1080, 48
-                  rows_h = 92 * len(wk); st_h = 54 * len(lt) + 80
-                  H = 250 + rows_h + 40 + st_h + 90
-                  im = Image.new('RGB', (Wd, H), (15, 11, 12)); d = ImageDraw.Draw(im)
-                  for x in range(0, Wd, 108): d.line([(x, 0), (x, H)], fill=(24, 30, 24), width=2)   # yard lines
-                  d.rectangle([0, 0, Wd, 200], fill=(40, 10, 14)); d.rectangle([0, 200, Wd, 206], fill=(225, 29, 42)); d.rectangle([0, 206, Wd, 210], fill=(245, 184, 46))
-                  try:
-                      lg_img = Image.open('logo.png').convert('RGBA'); lg_img.thumbnail((150, 150)); im.paste(lg_img, (pad, 25), lg_img)
-                  except Exception: pass
-                  sn = S - int(LG.get('firstSeason') or 2026) + 1
-                  head = f'WEEK {W} RESULTS' if ph == 'Regular Season' else 'LEAGUE TITLE' if ph == 'Conference Championship' else 'BOWL SEASON'
-                  d.text((pad + 175, 48), 'OEC CFB LEAGUE HUB', font=font(True, 34), fill=(245, 184, 46))
-                  d.text((pad + 175, 88), head, font=font(True, 68), fill=(255, 255, 255))
-                  d.text((pad + 178, 162), f'SEASON {sn} · {S}', font=font(False, 24), fill=(190, 178, 180))
-                  y = 240
-                  def plate(x, y, tid, w=110, h=60, fs=34):
-                      c1, ink, c2 = colors(tid); d.rounded_rectangle([x, y, x + w, y + h], radius=10, fill=c1)
-                      d.rectangle([x + 3, y + h - 9, x + w - 3, y + h - 3], fill=c2)
-                      ab_ = str(T.get(tid, {}).get('abbr') or tid[:4]).upper(); f = font(True, fs)
-                      tw = d.textlength(ab_, font=f); d.text((x + (w - tw) / 2, y + (h - 9 - fs) / 2 - 2), ab_, font=f, fill=ink)
-                  for g in sorted(wk, key=lambda g: g.get('id')):
-                      hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
-                      d.rounded_rectangle([pad, y, Wd - pad, y + 80], radius=14, fill=(26, 20, 22), outline=(60, 48, 50))
-                      for i, (tid, sc, won) in enumerate(((g['away'], as_, not hw), (g['home'], hs, hw))):
-                          x0 = pad + 20 + i * 500
-                          plate(x0, y + 10, tid)
-                          d.text((x0 + 128, y + 18), str(sc), font=font(True, 48), fill=(255, 255, 255) if won else (130, 120, 122))
-                      d.text((pad + 448, y + 24), '@' if not g.get('neutral') else 'vs', font=font(False, 26), fill=(150, 140, 142))
-                      ml = (g.get('lines') or {}).get('mlHome' if hw else 'mlAway')
-                      tag = 'FORFEIT' if g.get('forfeit') else 'UPSET' if isinstance(ml, (int, float)) and ml >= 120 else ''
-                      if tag:
-                          f = font(True, 24); tw = d.textlength(tag, font=f); d.rounded_rectangle([Wd - pad - tw - 40, y + 24, Wd - pad - 16, y + 56], radius=6, fill=(225, 29, 42)); d.text((Wd - pad - tw - 28, y + 26), tag, font=f, fill=(255, 255, 255))
-                      y += 92
-                  y += 20
-                  d.polygon([(pad, y), (pad + 420, y), (pad + 400, y + 52), (pad, y + 52)], fill=(225, 29, 42))
-                  d.text((pad + 16, y + 6), f'{conf.upper()} STANDINGS' if conf else 'STANDINGS', font=font(True, 38), fill=(255, 255, 255))
-                  y += 72
-                  for i, tid in enumerate(lt):
-                      r = rec.get(tid, [0] * 5)
-                      if i % 2 == 0: d.rectangle([pad, y - 4, Wd - pad, y + 46], fill=(22, 18, 19))
-                      d.text((pad + 12, y + 4), str(i + 1), font=font(True, 32), fill=(150, 140, 142))
-                      plate(pad + 64, y, tid, w=86, h=42, fs=24)
-                      d.text((pad + 168, y + 4), str(T[tid].get('name', ''))[:22], font=font(False, 30), fill=(240, 236, 236))
-                      d.text((Wd - pad - 330, y + 4), f'{r[0]}-{r[1]}', font=font(True, 32), fill=(255, 255, 255))
-                      d.text((Wd - pad - 200, y + 8), f'{r[2]}-{r[3]} overall', font=font(False, 24), fill=(170, 160, 162))
-                      y += 54
-                  H = y + 60; im = im.crop((0, 0, Wd, H)); d = ImageDraw.Draw(im)
-                  d.text((pad, H - 50), site.replace('https://', '').replace('/index.html', '') if site else 'OEC CFB League Hub', font=font(False, 24), fill=(150, 140, 142))
-                  buf = io.BytesIO(); im.save(buf, 'PNG', optimize=True)
-                  dupload(DFEED, buf.getvalue(), f'oec-s{sn}-{head.lower().replace(" ", "-")}.png', f'📸 **{head.title()}** · Season {sn}')
-              def season_card(S, results):
-                  from PIL import Image, ImageDraw, ImageFont
-                  import io
-                  T = {t['id']: t for t in docs('teams')}
-                  U = {u['id']: u for u in docs('users')}
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
                   prog = open('programs.js').read() if os.path.exists('programs.js') else ''
                   try: C2 = json.loads(re.search(r'const COLOR2 = (\{.*?\});', prog).group(1))
                   except Exception: C2 = {}
@@ -431,79 +340,297 @@ jobs:
                       t = T.get(tid, {}); c1 = hexrgb(t.get('color') or C1.get(str(t.get('name', '')).lower())); c2 = hexrgb(t.get('color2') or C2.get(str(t.get('name', '')).lower()), None)
                       plain = (0, 0, 0) if (.299 * c1[0] + .587 * c1[1] + .114 * c1[2]) > 150 else (255, 255, 255)
                       c2 = c2 or plain; x, y = lum(c1), lum(c2); return c1, (c2 if (max(x, y) + .05) / (min(x, y) + .05) >= 2.4 else plain), c2
+                  FC = {}
                   def font(bi, size):
-                      for f in (['/tmp/oecfont-bi.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-BoldOblique.ttf'] if bi else ['/tmp/oecfont-b.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf']):
-                          try: return ImageFont.truetype(f, size)
-                          except Exception: pass
-                      return ImageFont.load_default()
-                  noemo = lambda x: ''.join(ch for ch in str(x or '') if ord(ch) < 0x2190 or 0x2c00 <= ord(ch) < 0xfe00).strip()
-                  # Champion (from the season's History entry), best bettor (season profit), Cracker Pass leader.
-                  h = one(f'history/{S}') or {}
-                  ws = [w for w in query('wagers', 'season', 'EQUAL', S) if not w.get('deleted') and w.get('status') not in (None, 'open', 'void')]
-                  net = {}
-                  for w in ws:
-                      r = net.setdefault(w.get('uid'), [0, 0, 0]); r[0] += int(w.get('payout') or 0)
-                      if w.get('status') in ('won', 'cashed'): r[1] += 1
-                      elif w.get('status') == 'lost': r[2] += 1
-                  bb = max(net.items(), key=lambda kv: kv[1][0]) if net else None
-                  snap = LG.get('accSnap') or {}
-                  pl = max((snap.get('u') or {}).items(), key=lambda kv: (kv[1].get('p') or 0)) if snap.get('season') == S and snap.get('u') else None
-                  rows = [r for r in (results or []) if isinstance(r, dict) and r.get('winner')]
-                  Wd, pad = 1080, 48
-                  H = 230 + 200 + 70 + 66 * len(rows) + 60 + (120 if bb else 0) + (120 if pl else 0) + 90
-                  im = Image.new('RGB', (Wd, H), (15, 11, 12)); d = ImageDraw.Draw(im)
-                  for x in range(0, Wd, 108): d.line([(x, 0), (x, H)], fill=(24, 30, 24), width=2)
-                  d.rectangle([0, 0, Wd, 200], fill=(40, 10, 14)); d.rectangle([0, 200, Wd, 206], fill=(225, 29, 42)); d.rectangle([0, 206, Wd, 210], fill=(245, 184, 46))
-                  try:
-                      lg_img = Image.open('logo.png').convert('RGBA'); lg_img.thumbnail((150, 150)); im.paste(lg_img, (pad, 25), lg_img)
-                  except Exception: pass
+                      if (bi, size) not in FC:
+                          FC[(bi, size)] = ImageFont.load_default()
+                          for f in (['/tmp/oecfont-bi.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-BoldOblique.ttf'] if bi else ['/tmp/oecfont-b.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf']):
+                              try: FC[(bi, size)] = ImageFont.truetype(f, size); break
+                              except Exception: pass
+                      return FC[(bi, size)]
+                  clean = lambda x: ''.join(ch for ch in str(x or '') if ord(ch) < 0x2190 or 0x2c00 <= ord(ch) < 0xfe00).strip()
+                  name = lambda tid: str(T.get(tid, {}).get('name') or tid)
+                  abbr = lambda tid: str(T.get(tid, {}).get('abbr') or str(tid)[:4]).upper()
+                  coach = lambda tid: clean(T.get(tid, {}).get('coach')) or 'CPU'
+                  sgn = lambda n: f"{'+' if n >= 0 else '-'}{abs(int(n)):,}"
+                  odds = lambda o: f"{'+' if o > 0 else ''}{int(o)}"
+                  conf = LG.get('conference') or ''
                   sn = S - int(LG.get('firstSeason') or 2026) + 1
-                  d.text((pad + 175, 48), 'OEC CFB LEAGUE HUB', font=font(True, 34), fill=(245, 184, 46))
-                  d.text((pad + 175, 88), f'SEASON {sn} IN REVIEW', font=font(True, 64), fill=(255, 255, 255))
-                  d.text((pad + 178, 162), str(S), font=font(False, 24), fill=(190, 178, 180))
-                  def plate(x, y, tid, w=110, h=60, fs=34):
-                      c1, ink, c2 = colors(tid); d.rounded_rectangle([x, y, x + w, y + h], radius=10, fill=c1)
-                      d.rectangle([x + 3, y + h - 9, x + w - 3, y + h - 3], fill=c2)
-                      ab_ = str(T.get(tid, {}).get('abbr') or str(tid)[:4]).upper(); f = font(True, fs)
-                      tw = d.textlength(ab_, font=f); d.text((x + (w - tw) / 2, y + (h - 9 - fs) / 2 - 2), ab_, font=f, fill=ink)
-                  def chyron(y, text):
-                      f = font(True, 36); tw = d.textlength(text, font=f)
-                      d.polygon([(pad, y), (pad + tw + 60, y), (pad + tw + 40, y + 50), (pad, y + 50)], fill=(225, 29, 42)); d.text((pad + 16, y + 5), text, font=f, fill=(255, 255, 255))
-                  y = 240
-                  # Champion
-                  d.rounded_rectangle([pad, y, Wd - pad, y + 170], radius=16, fill=(42, 32, 12), outline=(245, 184, 46), width=3)
-                  d.text((pad + 24, y + 16), 'LEAGUE CHAMPION', font=font(True, 30), fill=(245, 184, 46))
-                  if h.get('champTeam'):
-                      plate(pad + 24, y + 62, h['champTeam'], w=150, h=84, fs=48)
-                      d.text((pad + 196, y + 60), str(T.get(h['champTeam'], {}).get('name') or h['champTeam'])[:24], font=font(True, 54), fill=(255, 255, 255))
-                      sub = f"Coach {h.get('champCoach')}" if h.get('champCoach') else ''
-                      if h.get('champScore') is not None and h.get('runnerTeam'):
-                          sub += f"{' · ' if sub else ''}beat {T.get(h['runnerTeam'], {}).get('abbr') or h['runnerTeam']} {h.get('champScore')}-{h.get('runnerScore')} in the title game"
-                      d.text((pad + 198, y + 122), sub, font=font(False, 26), fill=(220, 210, 212))
-                  y += 200
-                  if rows:
-                      chyron(y, 'SEASON AWARDS'); y += 70
-                      for i, r in enumerate(rows):
-                          if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 54], fill=(22, 18, 19))
-                          d.text((pad + 14, y + 10), noemo(r.get('award')).upper().replace('PLAYER OF THE YEAR', 'PLAYER OF YEAR')[:26], font=font(False, 22), fill=(245, 184, 46))
-                          tid = r.get('team')
-                          if tid and tid in T: plate(Wd - pad - 96, y, tid, w=84, h=44, fs=24)
-                          d.text((pad + 430, y + 4), noemo(r.get('winner'))[:24], font=font(True, 34), fill=(255, 255, 255))
-                          y += 66
-                      y += 10
-                  def stat_box(y, label, big, small):
-                      d.rounded_rectangle([pad, y, Wd - pad, y + 100], radius=14, fill=(26, 20, 22), outline=(60, 48, 50))
-                      d.text((pad + 24, y + 14), label, font=font(False, 24), fill=(245, 184, 46))
-                      d.text((pad + 24, y + 44), big, font=font(True, 42), fill=(255, 255, 255))
-                      f = font(False, 26); tw = d.textlength(small, font=f); d.text((Wd - pad - 24 - tw, y + 54), small, font=f, fill=(200, 190, 192))
-                  if bb:
-                      uid, (pn, w_, l_) = bb; stat_box(y, 'BEST BETTOR', noemo((U.get(uid) or {}).get('name') or 'Coach'), f"{'+' if pn >= 0 else ''}{pn:,} Crackers · {w_}-{l_}"); y += 120
-                  if pl:
-                      uid, v = pl; art = noemo(v.get('a') or ''); stat_box(y, 'CRACKER PASS LEADER', noemo((U.get(uid) or {}).get('name') or 'Coach'), f"Level {v.get('l') or 0}{' · ' + art if art else ''} · {int(v.get('p') or 0):,}"); y += 120
-                  H = y + 60; im = im.crop((0, 0, Wd, H)); d = ImageDraw.Draw(im)
-                  d.text((pad, H - 50), site.replace('https://', '').replace('/index.html', '') if site else 'OEC CFB League Hub', font=font(False, 24), fill=(150, 140, 142))
-                  buf = io.BytesIO(); im.save(buf, 'PNG', optimize=True)
-                  dupload(DFEED, buf.getvalue(), f'oec-season-{sn}-review.png', f'🏆 **Season {sn} in Review**')
+                  Wd, pad = 1080, 48
+                  GOLD, RED, WHITE, SOFT, DIM, CARD, EDGE = (245, 184, 46), (225, 29, 42), (255, 255, 255), (205, 195, 197), (150, 140, 142), (26, 20, 22), (60, 48, 50)
+
+                  def records(gs, upto=None):
+                      # Per team: conference and overall record, points for and against, and the current streak.
+                      R = {}
+                      for g in sorted(gs, key=lambda g: (int(g.get('week') or 0), str(g.get('id')))):
+                          if g.get('homeScore') is None or g.get('awayScore') is None: continue
+                          typ = g.get('type') or 'reg'
+                          if upto is not None and (typ != 'reg' or int(g.get('week') or 0) > upto): continue
+                          hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
+                          for tid, won, opp, pf, pa in ((g['home'], hw, g['away'], hs, as_), (g['away'], not hw, g['home'], as_, hs)):
+                              r = R.setdefault(tid, {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''})
+                              r['w' if won else 'l'] += 1; r['pf'] += pf; r['pa'] += pa
+                              if typ == 'reg' and conf and T.get(tid, {}).get('conf') == conf and T.get(opp, {}).get('conf') == conf: r['cw' if won else 'cl'] += 1
+                              k = 'W' if won else 'L'; r['st'] = k + str(int(r['st'][1:]) + 1) if r['st'][:1] == k else k + '1'
+                      return R
+
+                  class Card:
+                      def __init__(c, head, sub):
+                          c.im = Image.new('RGB', (Wd, 6000), (15, 11, 12)); c.d = d = ImageDraw.Draw(c.im)
+                          for x in range(0, Wd, 108): d.line([(x, 0), (x, 6000)], fill=(24, 30, 24), width=2)   # yard lines
+                          d.rectangle([0, 0, Wd, 200], fill=(40, 10, 14)); d.rectangle([0, 200, Wd, 206], fill=RED); d.rectangle([0, 206, Wd, 210], fill=GOLD)
+                          try:
+                              lg_img = Image.open('logo.png').convert('RGBA'); lg_img.thumbnail((150, 150)); c.im.paste(lg_img, (pad, 25), lg_img)
+                          except Exception: pass
+                          d.text((pad + 175, 48), 'OEC CFB LEAGUE HUB', font=font(True, 34), fill=GOLD)
+                          f = font(True, 68 if d.textlength(head, font=font(True, 68)) < Wd - pad * 2 - 175 else 56)
+                          d.text((pad + 175, 88), head, font=f, fill=WHITE)
+                          d.text((pad + 178, 162), sub, font=font(False, 24), fill=(190, 178, 180))
+                          c.y = 240
+                      def plate(c, x, y, tid, w=110, h=60, fs=34):
+                          c1, ink, c2 = colors(tid); d = c.d; d.rounded_rectangle([x, y, x + w, y + h], radius=10 if h > 40 else 7, fill=c1)
+                          d.rectangle([x + 3, y + h - max(5, h // 7) - 3, x + w - 3, y + h - 3], fill=c2)
+                          f = font(True, fs); ab_ = abbr(tid); tw = d.textlength(ab_, font=f)
+                          d.text((x + (w - tw) / 2, y + (h - max(5, h // 7) - fs) / 2 - 2), ab_, font=f, fill=ink)
+                      def tag(c, x, y, text, bg=RED, fg=WHITE, fs=20):
+                          f = font(True, fs); tw = c.d.textlength(text, font=f)
+                          c.d.rounded_rectangle([x, y, x + tw + 20, y + fs + 10], radius=5, fill=bg); c.d.text((x + 10, y + 3), text, font=f, fill=fg)
+                          return tw + 28
+                      def rtext(c, xr, y, text, f, fill): c.d.text((xr - c.d.textlength(text, font=f), y), text, font=f, fill=fill)
+                      def fit(c, text, f, w):
+                          text = str(text)
+                          while text and c.d.textlength(text, font=f) > w: text = text[:-2] + '…' if len(text) > 2 else ''
+                          return text
+                      def chyron(c, text):
+                          f = font(True, 36); tw = c.d.textlength(text, font=f)
+                          c.d.polygon([(pad, c.y), (pad + tw + 60, c.y), (pad + tw + 40, c.y + 50), (pad, c.y + 50)], fill=RED); c.d.text((pad + 16, c.y + 5), text, font=f, fill=WHITE)
+                          c.y += 70
+                      def box(c, label, big, small, tid=None):
+                          d = c.d; y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 100], radius=14, fill=CARD, outline=EDGE)
+                          x = pad + 24
+                          if tid: c.plate(x, y + 22, tid, w=96, h=56, fs=30); x += 116
+                          d.text((x, y + 14), label, font=font(False, 22), fill=GOLD)
+                          d.text((x, y + 42), c.fit(clean(big), font(True, 40), 470 if small else 800), font=font(True, 40), fill=WHITE)
+                          if small: c.rtext(Wd - pad - 24, y + 52, small, font(False, 26), SOFT)
+                          c.y += 116
+                      def tiles(c, items):
+                          # Up to three small stat tiles in a row: (label, team id, value, detail)
+                          n = len(items); gap = 16; w = (Wd - pad * 2 - gap * (n - 1)) / n; d = c.d
+                          for i, (label, tid, val, det) in enumerate(items):
+                              x = pad + i * (w + gap); d.rounded_rectangle([x, c.y, x + w, c.y + 150], radius=14, fill=CARD, outline=EDGE)
+                              d.text((x + 18, c.y + 12), label, font=font(False, 21), fill=GOLD)
+                              c.plate(x + 18, c.y + 48, tid, w=86, h=50, fs=26)
+                              d.text((x + 118, c.y + 46), str(val), font=font(True, 40), fill=WHITE)
+                              d.text((x + 18, c.y + 110), c.fit(det, font(False, 22), w - 36), font=font(False, 22), fill=SOFT)
+                          c.y += 166
+                      def champ(c, h, label, extra=''):
+                          if not h.get('champTeam'): return
+                          d = c.d; y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 170], radius=16, fill=(42, 32, 12), outline=GOLD, width=3)
+                          d.text((pad + 24, y + 16), label, font=font(True, 30), fill=GOLD)
+                          c.plate(pad + 24, y + 62, h['champTeam'], w=150, h=84, fs=48)
+                          d.text((pad + 196, y + 56), c.fit(name(h['champTeam']), font(True, 54), 560), font=font(True, 54), fill=WHITE)
+                          if extra: c.rtext(Wd - pad - 24, y + 70, extra, font(True, 40), GOLD)
+                          sub = f"Coach {clean(h.get('champCoach'))}" if h.get('champCoach') else ''
+                          if h.get('champScore') is not None and h.get('runnerTeam'):
+                              sub += f"{' · ' if sub else ''}beat {abbr(h['runnerTeam'])} {h.get('champScore')}-{h.get('runnerScore')} in the title game"
+                          d.text((pad + 198, y + 122), c.fit(sub, font(False, 26), Wd - pad * 2 - 220), font=font(False, 26), fill=(220, 210, 212))
+                          c.y += 190
+                      def post(c, fname, title):
+                          H = c.y + 50; im = c.im.crop((0, 0, Wd, H)); d = ImageDraw.Draw(im)
+                          d.text((pad, H - 46), site.replace('https://', '').replace('/index.html', '') if site else 'OEC CFB League Hub', font=font(False, 24), fill=DIM)
+                          buf = io.BytesIO(); im.save(buf, 'PNG', optimize=True)
+                          dupload(DFEED, buf.getvalue(), fname, title)
+
+                  def bettors(ws):
+                      # Net Crackers and W-L per bettor over settled wagers.
+                      net = {}
+                      for w in ws:
+                          if w.get('deleted') or w.get('status') in (None, 'open', 'void', 'pending'): continue
+                          r = net.setdefault(w.get('uid'), {'n': clean(w.get('coach')), 'p': 0, 'w': 0, 'l': 0})
+                          r['p'] += int(w.get('payout') or 0); r['n'] = r['n'] or clean(w.get('coach'))
+                          if w.get('status') in ('won', 'cashed'): r['w'] += 1
+                          elif w.get('status') == 'lost': r['l'] += 1
+                      return net
+
+                  if kind == 'week':
+                      if not S or ph not in ('Regular Season', 'Conference Championship', 'Postseason'): return
+                      gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                      pick = (lambda g: (g.get('type') or 'reg') == 'reg' and int(g.get('week') or -1) == W) if ph == 'Regular Season' else (lambda g: g.get('type') == 'ccg') if ph == 'Conference Championship' else (lambda g: g.get('type') == 'bowl')
+                      wk = sorted([g for g in gs if pick(g) and g.get('homeScore') is not None and g.get('awayScore') is not None], key=lambda g: str(g.get('id')))
+                      if not wk: return
+                      R = records(gs, W if ph == 'Regular Season' else 99)
+                      head = f'WEEK {W} RESULTS' if ph == 'Regular Season' else 'LEAGUE TITLE' if ph == 'Conference Championship' else 'BOWL SEASON'
+                      c = Card(head, f'SEASON {sn} · {S}'); d = c.d
+                      gw = LG.get('gotw') or {}
+                      if not (gw.get('season') == S and int(gw.get('week') or -1) == W): gw = st.get('gotwLast') or {}
+                      gotw = gw.get('gameId') if gw.get('season') == S and int(gw.get('week') or -1) == W else ''
+                      for g in wk:
+                          hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_; y = c.y
+                          d.rounded_rectangle([pad, y, Wd - pad, y + 84], radius=14, fill=CARD, outline=(120, 92, 30) if g.get('id') == gotw else EDGE, width=3 if g.get('id') == gotw else 1)
+                          for i, (tid, sc, won, side) in enumerate(((g['away'], as_, not hw, 'away'), (g['home'], hs, hw, 'home'))):
+                              x0 = pad + 20 + i * 500
+                              c.plate(x0, y + 12, tid)
+                              fs = font(True, 48); d.text((x0 + 126, y + 16), str(sc), font=fs, fill=WHITE if won else (125, 115, 117))
+                              cx = x0 + 136 + d.textlength(str(sc), font=fs)
+                              r = R.get(tid) or {}
+                              d.text((cx, y + 18), c.fit(clean(g.get(side + 'Coach')) or coach(tid), font(False, 24), 340 - cx + x0), font=font(False, 24), fill=SOFT if won else DIM)
+                              if r: d.text((cx, y + 46), f"{r['w']}-{r['l']}", font=font(False, 22), fill=DIM)
+                          d.text((pad + 452, y + 26), 'vs' if g.get('neutral') else '@', font=font(False, 26), fill=DIM)
+                          ml = (g.get('lines') or {}).get('mlHome' if hw else 'mlAway')
+                          tags = (['GAME OF THE WEEK'] if g.get('id') == gotw else []) + (['FORFEIT'] if g.get('forfeit') else ['UPSET'] if isinstance(ml, (int, float)) and ml >= 120 else []) + (['BLOWOUT'] if abs(hs - as_) >= 35 and not g.get('forfeit') else [])
+                          tx = pad + 22
+                          for t in tags: tx += c.tag(tx, y - 14, t, bg=GOLD if t == 'GAME OF THE WEEK' else RED, fg=(20, 14, 10) if t == 'GAME OF THE WEEK' else WHITE, fs=18)
+                          c.y += 100
+                      # The week in Crackers: best bettor, how the league did, and coach-vs-coach challenges on these games.
+                      ids = {g['id'] for g in wk}
+                      try: net = bettors([w for w in query('wagers', 'season', 'EQUAL', S) if int(w.get('week') or -1) == W])
+                      except Exception: net = {}
+                      try: chs = [x for x in query('challenges', 'season', 'EQUAL', S) if x.get('gameId') in ids and x.get('status') == 'accepted']
+                      except Exception: chs = []
+                      lines = []
+                      if net:
+                          top = max(net.values(), key=lambda r: r['p'])
+                          if top['p'] > 0: lines.append(('BETTOR OF THE WEEK', top['n'] or 'Coach', f"{sgn(top['p'])} · {top['w']}-{top['l']}"))
+                          tw_, tl_, tp_ = sum(r['w'] for r in net.values()), sum(r['l'] for r in net.values()), sum(r['p'] for r in net.values())
+                          lines.append(('LEAGUE BETTORS', f'{tw_}-{tl_}', f'{sgn(tp_)} Crackers'))
+                      for x in chs[:4]:
+                          g = next(g for g in wk if g['id'] == x['gameId']); win = g['home'] if int(g['homeScore']) > int(g['awayScore']) else g['away']
+                          wn, ln = (clean(x.get('fromName')), clean(x.get('toName'))) if win == x.get('fromTeam') else (clean(x.get('toName')), clean(x.get('fromName')))
+                          lines.append(('CHALLENGE', f'{wn} beat {ln}', f"{int(x.get('amount') or 0):,} Crackers"))
+                      if lines:
+                          c.y += 6; c.chyron('THE WEEK IN CRACKERS')
+                          for i, (lab, big, small) in enumerate(lines):
+                              if i % 2 == 0: d.rectangle([pad, c.y - 6, Wd - pad, c.y + 50], fill=(22, 18, 19))
+                              d.text((pad + 14, c.y + 8), lab, font=font(False, 22), fill=GOLD)
+                              d.text((pad + 330, c.y), c.fit(big, font(True, 34), 380), font=font(True, 34), fill=WHITE)
+                              c.rtext(Wd - pad - 14, c.y + 8, small, font(False, 26), SOFT)
+                              c.y += 58
+                          c.y += 14
+                      lt = [tid for tid, t in T.items() if t.get('conf') == conf]
+                      z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''}
+                      lt.sort(key=lambda t: (-(R.get(t, z)['cw'] / max(1, R.get(t, z)['cw'] + R.get(t, z)['cl'])), -R.get(t, z)['cw'], -(R.get(t, z)['pf'] - R.get(t, z)['pa']), name(t)))
+                      c.chyron(f'{conf.upper()} STANDINGS' if conf else 'STANDINGS')
+                      d.text((Wd - pad - 384, c.y - 8), 'CONF', font=font(False, 20), fill=DIM); d.text((Wd - pad - 264, c.y - 8), 'OVERALL', font=font(False, 20), fill=DIM); c.rtext(Wd - pad - 12, c.y - 8, 'STREAK', font(False, 20), DIM)
+                      c.y += 22
+                      for i, tid in enumerate(lt):
+                          r = R.get(tid, z); y = c.y
+                          if i % 2 == 0: d.rectangle([pad, y - 4, Wd - pad, y + 46], fill=(22, 18, 19))
+                          d.text((pad + 12, y + 4), str(i + 1), font=font(True, 32), fill=DIM)
+                          c.plate(pad + 64, y, tid, w=86, h=42, fs=24)
+                          d.text((pad + 168, y + 4), c.fit(name(tid), font(False, 30), 400), font=font(False, 30), fill=(240, 236, 236))
+                          d.text((Wd - pad - 384, y + 4), f"{r['cw']}-{r['cl']}", font=font(True, 32), fill=WHITE)
+                          d.text((Wd - pad - 264, y + 8), f"{r['w']}-{r['l']}", font=font(False, 26), fill=SOFT)
+                          c.rtext(Wd - pad - 12, y + 8, r['st'] or '-', font(False, 26), (120, 200, 120) if r['st'][:1] == 'W' else (230, 110, 110) if r['st'] else DIM)
+                          c.y += 54
+                      c.y += 10
+                      c.post(f'oec-s{sn}-{head.lower().replace(" ", "-")}.png', f'📸 **{head.title()}** · Season {sn}')
+
+                  elif kind == 'season':
+                      h = one(f'history/{S}') or {}
+                      gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                      R = records(gs); RR = records(gs, 99)
+                      cr = R.get(h.get('champTeam')) if h.get('champTeam') else None
+                      tl = ((LG.get('prePicks') or {}).get('tally') or {}) if (LG.get('prePicks') or {}).get('season') == S else {}
+                      c = Card(f'SEASON {sn} IN REVIEW', str(S)); d = c.d
+                      c.champ(h, 'LEAGUE CHAMPION', f"{cr['w']}-{cr['l']}" if cr else '')
+                      if h.get('champTeam') and tl.get('n'):
+                          k = len((tl.get('champ') or {}).get(h['champTeam']) or [])
+                          d.text((pad + 24, c.y - 14), f"Preseason pick of {k} of {tl['n']} coaches" if k else f"Nobody picked them in the preseason", font=font(False, 22), fill=DIM); c.y += 34
+                      rows = [r for r in (results or []) if isinstance(r, dict) and r.get('winner')]
+                      if rows:
+                          c.chyron('SEASON AWARDS')
+                          for i, r in enumerate(rows):
+                              y = c.y
+                              if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 54], fill=(22, 18, 19))
+                              d.text((pad + 14, y + 10), c.fit(clean(r.get('award')).upper().replace('PLAYER OF THE YEAR', 'PLAYER OF YEAR'), font(False, 22), 400), font=font(False, 22), fill=GOLD)
+                              tid = r.get('team')
+                              if tid and tid in T: c.plate(Wd - pad - 96, y, tid, w=84, h=44, fs=24)
+                              d.text((pad + 430, y + 4), c.fit(clean(r.get('winner')), font(True, 34), 440), font=font(True, 34), fill=WHITE)
+                              c.y += 66
+                          c.y += 10
+                      # By the numbers, over the regular season: best record, best offense, best defense.
+                      lg_t = [t for t in RR if T.get(t, {}).get('conf') == conf and RR[t]['w'] + RR[t]['l']] or list(RR)
+                      if lg_t:
+                          gp = lambda t: max(1, RR[t]['w'] + RR[t]['l'])
+                          br = max(lg_t, key=lambda t: (RR[t]['w'] / gp(t), RR[t]['pf'] - RR[t]['pa']))
+                          of = max(lg_t, key=lambda t: RR[t]['pf'] / gp(t)); df = min(lg_t, key=lambda t: RR[t]['pa'] / gp(t))
+                          c.chyron('REGULAR SEASON LEADERS')
+                          c.tiles([('BEST RECORD', br, f"{RR[br]['w']}-{RR[br]['l']}", f"{sgn(RR[br]['pf'] - RR[br]['pa'])} point differential"),
+                                   ('TOP OFFENSE', of, f"{RR[of]['pf'] / gp(of):.1f}", 'points a game'),
+                                   ('TOP DEFENSE', df, f"{RR[df]['pa'] / gp(df):.1f}", 'allowed a game')])
+                      U = {u['id']: u for u in docs('users')}
+                      uname = lambda uid, fb='': clean((U.get(uid) or {}).get('name')) or fb or 'Coach'
+                      net = bettors([w for w in query('wagers', 'season', 'EQUAL', S)])
+                      if net:
+                          uid, r = max(net.items(), key=lambda kv: kv[1]['p']); c.box('BEST BETTOR', uname(uid, r['n']), f"{sgn(r['p'])} Crackers · {r['w']}-{r['l']}")
+                      try: chs = [x for x in query('challenges', 'season', 'EQUAL', S) if x.get('status') == 'accepted']
+                      except Exception: chs = []
+                      cn = {}
+                      G = {g['id']: g for g in gs}
+                      for x in chs:
+                          g = G.get(x.get('gameId'))
+                          if not g or g.get('homeScore') is None: continue
+                          win = g['home'] if int(g['homeScore']) > int(g['awayScore']) else g['away']; a = int(x.get('amount') or 0)
+                          for uid, team_, nm in ((x.get('from'), x.get('fromTeam'), x.get('fromName')), (x.get('to'), x.get('toTeam'), x.get('toName'))):
+                              r = cn.setdefault(uid, {'n': clean(nm), 'p': 0, 'w': 0, 'l': 0}); r['p'] += a if team_ == win else -a; r['w' if team_ == win else 'l'] += 1
+                      if cn:
+                          uid, r = max(cn.items(), key=lambda kv: kv[1]['p'])
+                          if r['p'] > 0: c.box('CHALLENGE KING', r['n'] or uname(uid), f"{sgn(r['p'])} Crackers · {r['w']}-{r['l']}")
+                      snap = LG.get('accSnap') or {}
+                      if snap.get('season') == S and snap.get('u'):
+                          uid, v = max(snap['u'].items(), key=lambda kv: (kv[1].get('p') or 0))
+                          art = clean(v.get('a') or ''); c.box('CRACKER PASS LEADER', uname(uid), f"Level {v.get('l') or 0}{' · ' + art if art else ''}")
+                      c.post(f'oec-season-{sn}-review.png', f'🏆 **Season {sn} in Review**')
+
+                  elif kind == 'preview':
+                      gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                      if any(g.get('homeScore') is not None for g in gs): return   # only before the first final
+                      prev = [g for g in query('games', 'season', 'EQUAL', S - 1) if not g.get('deleted')]
+                      RP = records(prev)
+                      oldc = {}
+                      for g in sorted(prev, key=lambda g: int(g.get('week') or 0)):
+                          for side in ('home', 'away'):
+                              if g.get(side + 'Coach'): oldc[g[side]] = clean(g[side + 'Coach'])
+                      F = ((LG.get('futures') or {}).get('odds') or {}) if (LG.get('futures') or {}).get('season') == S else {}
+                      WT = ((LG.get('winTotals') or {}).get('odds') or {}) if (LG.get('winTotals') or {}).get('season') == S else {}
+                      prob = lambda o: (-o / (-o + 100) if o < 0 else 100 / (o + 100)) if isinstance(o, (int, float)) else 0
+                      field = [tid for tid, t in T.items() if t.get('conf') == conf] or list(T)
+                      field.sort(key=lambda t: (-prob(F.get(t)), -int(T[t].get('ovr') or 0), name(t)))
+                      c = Card(f'SEASON {sn} PREVIEW', f"{S}{' · ' + conf.upper() if conf else ''}"); d = c.d
+                      c.champ(one(f'history/{S - 1}') or {}, 'DEFENDING CHAMPION')
+                      c.chyron('THE FIELD')
+                      cols = [('OVR', 530), ('LAST YR', 620), ('TITLE', 760), ('WIN O/U', 885)]
+                      for lab, x in cols: d.text((pad + x, c.y - 8), lab, font=font(False, 20), fill=DIM)
+                      c.y += 22
+                      for i, tid in enumerate(field):
+                          t = T[tid]; y = c.y; r = RP.get(tid)
+                          if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 60], fill=(22, 18, 19))
+                          c.plate(pad + 10, y + 2, tid, w=86, h=50, fs=26)
+                          d.text((pad + 112, y - 2), c.fit(name(tid), font(True, 32), 330), font=font(True, 32), fill=WHITE)
+                          cc = coach(tid); new = oldc.get(tid) and cc != 'CPU' and oldc[tid].lower() != cc.lower()
+                          d.text((pad + 113, y + 34), c.fit(cc, font(False, 21), 230), font=font(False, 21), fill=SOFT)
+                          if new: c.tag(pad + 113 + min(230, d.textlength(cc, font=font(False, 21))) + 10, y + 33, 'NEW', bg=GOLD, fg=(20, 14, 10), fs=15)
+                          d.text((pad + 530, y + 8), str(t.get('ovr') or '-'), font=font(True, 34), fill=WHITE)
+                          d.text((pad + 620, y + 12), f"{r['w']}-{r['l']}" if r else '-', font=font(False, 26), fill=SOFT)
+                          o = F.get(tid); d.text((pad + 760, y + 10), odds(o) if isinstance(o, (int, float)) else '-', font=font(True, 30), fill=GOLD if i == 0 and o is not None else WHITE)
+                          wt = WT.get(tid) or {}; d.text((pad + 900, y + 12), f"{wt.get('line'):g}" if isinstance(wt.get('line'), (int, float)) else '-', font=font(False, 26), fill=SOFT)
+                          c.y += 70
+                      c.y += 10
+                      op = LG.get('opener') or {}
+                      og = next((g for g in gs if g.get('id') == op.get('gameId')), None) if op.get('season') == S else None
+                      if og:
+                          y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 110], radius=14, fill=CARD, outline=EDGE)
+                          d.text((pad + 24, y + 14), f"SEASON OPENER · WEEK {og.get('week')}", font=font(False, 22), fill=GOLD)
+                          c.plate(pad + 24, y + 44, og['away'], w=86, h=50, fs=26); d.text((pad + 124, y + 50), '@' if not og.get('neutral') else 'vs', font=font(False, 28), fill=DIM)
+                          c.plate(pad + 164, y + 44, og['home'], w=86, h=50, fs=26)
+                          d.text((pad + 274, y + 50), c.fit(f"{coach(og['away'])} vs {coach(og['home'])}", font(True, 34), 600), font=font(True, 34), fill=WHITE)
+                          c.y += 126
+                      d.text((pad, c.y), 'League Champion futures and win totals are open on the hub.', font=font(False, 24), fill=SOFT); c.y += 40
+                      c.post(f'oec-season-{sn}-preview.png', f'🏈 **Season {sn} Preview**')
+
+              def weekly_card(oldkey):
+                  parts = oldkey.split('|')
+                  post_card('week', int(parts[0] or 0), int(parts[1] or 0) if len(parts) > 1 else 0, parts[2] if len(parts) > 2 else '')
               # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
               if DTOK and DFEED and not st.get('feedOk'):
                   if feed('✅ OEC Hub Bot is connected', "League news will post here: advances, final scores, commissioner announcements, awards, broken records and kickoffs. Post scores in the Results thread (like `PUR 31 UNC 24` or `PUR FW`).", link + '#home'):
@@ -556,9 +683,19 @@ jobs:
                         to('advance', f"🏆 Season {n} Awards are in", (bits + '. ' if bits else '') + 'Tap to see every winner.', link + '#home', tag='awards', default=True)
                         # The season in one image for the Discord feed: champion, awards, best bettor, Cracker Pass leader.
                         if DTOK and DFEED:
-                            try: season_card(int(aw['season']), aw['results'])
+                            try: post_card('season', int(aw['season']), results=aw['results'])
                             except Exception as e: print('season card skipped:', repr(e)[:300])
                         st['awards'] = aw['season']
+                    # Season preview: once a season, when the new season's betting board (futures, win totals) is up, before the first final.
+                    fu = lg.get('futures') or {}
+                    if lg.get('phase') == 'Regular Season' and fu.get('season') == lg.get('season') and fu.get('odds') and st.get('preview') != lg.get('season'):
+                        st['preview'] = lg.get('season')
+                        if DTOK and DFEED:
+                            try: post_card('preview', int(lg['season']))
+                            except Exception as e: print('preview card skipped:', repr(e)[:300])
+                    # Remember this week's Game of the Week, so the results card can still mark it after the league moves on.
+                    gw0 = lg.get('gotw') or {}
+                    if gw0.get('gameId'): st['gotwLast'] = {'season': gw0.get('season'), 'week': gw0.get('week'), 'gameId': gw0.get('gameId')}
                     # Commissioner announcement
                     if ann.get('id') and ann.get('id') != st.get('ann'):
                         to('advance', '📣 From the Commissioner', ann.get('text', ''), link + '#home', tag='news')
