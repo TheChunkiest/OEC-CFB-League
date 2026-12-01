@@ -1958,3 +1958,9 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .dsc-rep b{white-space:nowrap}
 .fa-ic.dc{color:#8f9bff}
 .fa-ic[hidden]{display:none}
+/* Kickoff invite options: day + part of the day (or an exact time) */
+.kslot{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:6px;margin-top:6px;max-width:420px}
+.gp-head .kslot{margin-left:auto;margin-right:auto}
+.kslot select,.kslot input{width:100%;min-width:0;max-width:none;margin:0;font-size:14px;padding:8px 10px}
+.kslot .kx{grid-column:1/-1}
+.kslot .kx[hidden]{display:none}

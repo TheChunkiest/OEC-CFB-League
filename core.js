@@ -1224,7 +1224,18 @@ export const pendingInvites = g => (D.invites || []).filter(i => i.gameId === g.
 export function invitesFor(uid) {
   return (D.invites || []).filter(i => i.to === uid && i.status === 'pending' && (() => { const g = D.games.find(x => x.id === i.gameId); return g && canSchedule(g) && !kickoffOf(g); })());
 }
+// Kickoff windows: instead of an exact time, coaches can pick a day and part of the day ("Monday Night").
+// A window is stored like any kickoff time (its start, so sorting and reminders still work), marked by its seconds:
+// :11 Morning, :12 Afternoon, :13 Evening, :14 Night. Exact times picked on the site always have :00 seconds.
+export const KICK_WINDOWS = [['morning', 'Morning', 9], ['afternoon', 'Afternoon', 13], ['evening', 'Evening', 17], ['night', 'Night', 20]];
+export const kickWindow = ts => { const sec = Math.round((((+ts % 60000) + 60000) % 60000) / 1000); return KICK_WINDOWS[sec - 11] || null; };
+export function windowTs(day, key) {   // day = 'YYYY-MM-DD' (local), key = 'night' etc.
+  const k = KICK_WINDOWS.findIndex(w => w[0] === key); if (k < 0 || !day) return null;
+  return new Date(`${day}T${String(KICK_WINDOWS[k][2]).padStart(2, '0')}:00:00`).getTime() + (11 + k) * 1000;
+}
 export function fmtKick(ts, short = false) {
+  const w = kickWindow(ts);
+  if (w) { const d = new Date(ts); return short ? `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${w[1]}` : `${d.toLocaleDateString('en-US', { weekday: 'long' })} ${w[1]} · ${fmtAdvance(ts).replace(/^\w+, /, '')}`; }
   const d = new Date(ts), t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   if (short) return `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${t}`;
   const tz = (d.toLocaleTimeString('en-US', { timeZoneName: 'short' }).split(' ').pop()) || '';

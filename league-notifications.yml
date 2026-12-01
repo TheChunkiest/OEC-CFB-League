@@ -363,8 +363,14 @@ jobs:
                         mins = max(1, round((t - now) / 60e3 / 5) * 5)
                         mu = {uid_of(g.get('home')), uid_of(g.get('away'))} - {None}
                         m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}"
-                        to('mygame', f'⏰ Kickoff in about {mins} min', f'Your game, {m}, is coming up.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
-                        to('league', f'📺 {m} kicks off in about {mins} min', 'Watch it live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=mu, tag='k' + gid)
+                        # A day-part kickoff ("Monday Night") is stored as the window's start with :11-:14 seconds.
+                        part = {11: 'this morning', 12: 'this afternoon', 13: 'this evening', 14: 'tonight'}.get(int(round((t % 60000) / 1000)))
+                        if part:
+                            to('mygame', f'⏰ Your game is {part}', f'{m} is set for {part}. Get with your opponent and get it in.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
+                            to('league', f'📺 {m} is on {part}', 'Watch for it live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=mu, tag='k' + gid)
+                        else:
+                            to('mygame', f'⏰ Kickoff in about {mins} min', f'Your game, {m}, is coming up.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
+                            to('league', f'📺 {m} kicks off in about {mins} min', 'Watch it live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=mu, tag='k' + gid)
                         sk[gid] = t
                     st['kick'] = {k: v for k, v in sk.items() if v > now - 24 * 3600e3}
                     # Kickoff invites sent, and replies to them

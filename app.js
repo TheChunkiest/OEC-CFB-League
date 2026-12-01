@@ -2,11 +2,11 @@ import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
   resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
-  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
+  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, passStart, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=121';
+} from './core.js?v=122';
 import { lookupStadium } from './programs.js?v=3';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -1652,6 +1652,16 @@ function venueOf(g) {
   return s ? { name: s[0], city: s[1] } : null;
 }
 // Kickoff + venue lines for the preview header, plus the scheduling controls for the two coaches.
+// One kickoff option in the invite form: a day (the next 10 days), then Morning / Afternoon / Evening / Night,
+// or "Exact time" to pick a clock time.
+function kickSlot(k) {
+  const days = Array.from({ length: 10 }, (_, i) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i); return d; });
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const lbl = (d, i) => i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+  return `<div class="kslot" data-k="${k}"><select class="kd" aria-label="Option ${k + 1} day"><option value="">Option ${k + 1}: pick a day</option>${days.map((d, i) => `<option value="${iso(d)}">${lbl(d, i)}</option>`).join('')}</select>
+    <select class="kw" aria-label="Option ${k + 1} time of day">${KICK_WINDOWS.map(w => `<option value="${w[0]}"${w[0] === 'night' ? ' selected' : ''}>${w[1]}</option>`).join('')}<option value="exact">Exact time…</option></select>
+    <input type="time" class="kx" aria-label="Option ${k + 1} exact time" hidden></div>`;
+}
 function kickoffCard(g) {
   const me = auth.profile, mineTeam = me && me.teamId && (me.teamId === g.home || me.teamId === g.away);
   const inv = kickoffInvite(g), pend = pendingInvites(g), commish = isCommish(), done = played(g);
@@ -1667,14 +1677,14 @@ function kickoffCard(g) {
     ctl = `<p class="muted small" style="margin:0">Kickoff invites open once this game is in the current or next week.</p>`;
   } else if (can && (mineTeam || commish)) {
     const incoming = pend.filter(i => me && i.to === me.id), outgoing = pend.filter(i => me && i.from === me.id);
-    ctl += incoming.map(i => `<div class="kinv"><div><b>Coach ${esc(i.fromName || '')}</b> wants to play at one of these times. Tap the one that works:</div>
+    ctl += incoming.map(i => `<div class="kinv"><div><b>Coach ${esc(i.fromName || '')}</b> wants to play at one of these. Tap the one that works:</div>
       <div class="kslots">${i.times.map(t => `<button class="gold sm" data-kacc="${esc(i.id)}|${t}">${esc(fmtKick(t))}</button>`).join('')}<button class="sm ghost" data-kdec="${esc(i.id)}">None work</button></div></div>`).join('');
     ctl += outgoing.map(i => `<div class="kinv"><div>Waiting on <b>Coach ${esc(i.toName || '')}</b> to pick: ${slots(i)}</div><button class="sm ghost" data-kcan="${esc(i.id)}" style="margin-top:6px">Cancel invite</button></div>`).join('');
     if (commish && !mineTeam) ctl += pend.map(i => `<div class="kinv muted small">Pending: Coach ${esc(i.fromName || '')} → Coach ${esc(i.toName || '')}: ${slots(i)}</div>`).join('');
     if (mineTeam && !outgoing.length) {
       if (!opp.uid) ctl += `<p class="muted small" style="margin:0">Coach ${esc(opp.coach || '')} hasn't linked an account yet, so they can't get invites.</p>`;
-      else ctl += `<details class="kform"${incoming.length ? '' : ''}><summary>${incoming.length ? 'Suggest other times' : 'Set a kickoff time with Coach ' + esc(opp.coach || '')}</summary><div class="muted small" style="margin:6px 0">Propose up to ${KICK_SLOTS} times for Coach ${esc(opp.coach || '')} to choose from. Times show in each coach's own time zone.</div>
-          ${Array.from({ length: KICK_SLOTS }, (_, k) => `<input type="datetime-local" class="kt" min="${toLocalInput(Date.now())}" aria-label="Time option ${k + 1}">`).join('')}
+      else ctl += `<details class="kform"${incoming.length ? '' : ''}><summary>${incoming.length ? 'Suggest other options' : 'Set a kickoff with Coach ' + esc(opp.coach || '')}</summary><div class="muted small" style="margin:6px 0">Offer up to ${KICK_SLOTS} options for Coach ${esc(opp.coach || '')} to choose from: a day and part of the day (like Monday Night), or an exact time if you'd rather.</div>
+          ${Array.from({ length: KICK_SLOTS }, (_, k) => kickSlot(k)).join('')}
           <button data-kinv="${esc(g.id)}" style="margin-top:8px">${incoming.length ? 'Counter with these times' : 'Send invite'}</button></details>`;
     }
   }
@@ -1687,8 +1697,15 @@ async function kickAction(t) {
   try {
     if (t.dataset.kinv) {
       const g = D.games.find(x => x.id === t.dataset.kinv), opp = team(me.teamId === g.home ? g.away : g.home);
-      const times = [...new Set($$('.kcard .kt').map(i => i.value).filter(Boolean).map(v => new Date(v).getTime()))].filter(x => x > now).sort((x, y) => x - y);
-      if (!times.length) return alert('Pick at least one time in the future.');
+      // Each option is a day plus a part of the day (stored as that window's start) or an exact time.
+      // A window that has already started today still counts until it's over (about 4 hours).
+      const times = [...new Set($$('.kcard .kslot').map(r => {
+        const day = r.querySelector('.kd').value, w = r.querySelector('.kw').value, x = r.querySelector('.kx').value;
+        if (!day) return null;
+        if (w === 'exact') return x ? new Date(`${day}T${x}:00`).getTime() : null;
+        return windowTs(day, w);
+      }).filter(t => t && (kickWindow(t) ? t > now - 4 * 3600e3 : t > now)))].sort((x, y) => x - y);
+      if (!times.length) return alert('Pick at least one day (and an exact time if you chose that) that is still ahead.');
       const ops = [{ op: 'set', col: 'invites', id: newId(), merge: false, data: { gameId: g.id, season: g.season, week: g.week, from: me.id, to: opp.uid, fromName: me.name || '', toName: opp.coach || '', times, status: 'pending', ts: now } }];
       // A counter-offer closes the invite they sent you.
       pendingInvites(g).filter(i => i.to === me.id).forEach(i => ops.push({ op: 'set', col: 'invites', id: i.id, data: { status: 'declined', respondedAt: now } }));
@@ -2979,6 +2996,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'stake') updToWin(); });
 document.addEventListener('change', e => {
+  if (e.target.matches('.kslot .kw')) { const x = e.target.parentNode.querySelector('.kx'); x.hidden = e.target.value !== 'exact'; if (!x.hidden) x.focus(); return; }
   if (e.target.matches('[data-pushpref]')) {
     const prefs = { ...pushDefaults(), ...(pushLocal()?.prefs || {}) };
     $$('[data-pushpref]').forEach(c => { prefs[c.dataset.pushpref] = c.checked; });
