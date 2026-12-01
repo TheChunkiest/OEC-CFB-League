@@ -1378,7 +1378,7 @@ async function drawCheat(C) {
   y = tTop + tH;
   // Venue + kickoff on one line
   const v = venueOf(g), ko = kickoffOf(g);
-  const info = [v ? `📍 ${v.name}${v.nick ? ` “${v.nick}”` : ''}${v.city ? ', ' + v.city : ''}` : '', !done && ko ? `🕗 ${fmtKick(ko, true)}` : ''].filter(Boolean).join('   ');
+  const info = [v ? `📍 ${v.name}${v.city ? ', ' + v.city : ''}` : '', !done && ko ? `🕗 ${fmtKick(ko, true)}` : ''].filter(Boolean).join('   ');
   if (info) { y += 50; fit(info, 26, IW, B, '600'); text(info, W / 2, y, TXT, 'center'); }
   // Line + win chance
   if (l && !g.forfeit) {
@@ -1671,7 +1671,7 @@ function kickoffCard(g) {
   const slots = i => i.times.map(t => esc(fmtKick(t))).join(' · ');
   const lines = [];
   if (inv) lines.push(`<div class="gpm"><span class="gpi">🕗</span><span><b>${esc(fmtKick(inv.time))}</b></span></div>`);
-  if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.nick ? ` <span class="snick">“${esc(v.nick)}”</span>` : ''}${v.city ? ` <span class="muted">· ${esc(v.city)}</span>` : ''}</span></div>`);
+  if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.city ? ` <span class="muted">· ${esc(v.city)}</span>` : ''}${v.nick ? `<span class="snick">“${esc(v.nick)}”</span>` : ''}</span></div>`);
   let ctl = '';
   if (!done && inv) {
     ctl = (mineTeam || commish) && can ? `<div class="kcal"><button class="kresched" data-kcan="${esc(inv.id)}">${commish && !mineTeam ? 'Clear kickoff time' : 'Reschedule kickoff'}</button></div>` : '';
