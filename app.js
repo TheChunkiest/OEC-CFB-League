@@ -2983,6 +2983,7 @@ function openSearch() {
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = $('#qsOut a'); if (a) { a.click(); } } });
   setTimeout(() => inp.focus(), 50);
 }
+const gOrd = g => g.season * 1000 + (g.type === 'ccg' ? 900 : g.type === 'bowl' ? 950 : +g.week || 0);
 function searchResults(q) {
   const L = D.league, n = String(q || '').trim().toLowerCase();
   const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim();
@@ -2996,32 +2997,41 @@ function searchResults(q) {
   rest = rest.replace(/\b(?:week|wk|w)\s*(\d{1,2})\b/, (_, w) => { week = +w; return ' '; });
   rest = rest.replace(/\b(title game|title|championship|ccg)\b/, () => { kind = 'ccg'; return ' '; });
   rest = rest.replace(/\b(bowls?|playoffs?|cfp)\b/, () => { kind = kind || 'bowl'; return ' '; });
-  // What's left is one or two team names, coaches or abbreviations ("Purdue vs FIU", "PUR FIU", "Chunky Kahuna").
-  const tmatch = x => { const k = norm(x); if (!k) return []; return D.teams.filter(t => { const nm = norm(t.name), ab = norm(t.abbr), co = norm(t.coach);
-    return nm === k || ab === k || (co && co === k) || (k.length >= 3 && (nm.startsWith(k) || nm.includes(' ' + k) || ab.startsWith(k) || (co && co.startsWith(k)))) || (k.length >= 4 && nm.includes(k)); }); };
+  // What's left is one or two teams or coaches ("Purdue vs FIU", "PUR FIU", "Chunky Boss"). Coaches are matched on
+  // the coach of record in each game, so a coach's games with an earlier team count too.
+  const allCoaches = [...new Set([...D.games.flatMap(g => [coachOf(g, 'home'), coachOf(g, 'away')]), ...userTeams().map(t => canonCoach(t.coach))])].filter(c => c && c !== 'CPU');
+  const resolve = x => { const k = norm(x); if (!k) return null;
+    const teams = D.teams.filter(t => { const nm = norm(t.name), ab = norm(t.abbr); return nm === k || ab === k || (k.length >= 3 && (nm.startsWith(k) || nm.includes(' ' + k) || ab.startsWith(k))) || (k.length >= 4 && nm.includes(k)); });
+    const coaches = allCoaches.filter(c => { const n2 = norm(c); return n2 === k || (k.length >= 3 && n2.startsWith(k)); });
+    return teams.length || coaches.length ? { teams: new Set(teams.map(t => t.id)), coaches: new Set(coaches), k } : null; };
   let sides = rest.split(/\s(?:vs|versus|v|at|and)\s|\s*@\s*/).map(x => x.trim()).filter(Boolean);
-  if (sides.length === 1 && !tmatch(sides[0]).length) {   // "pur fiu": try each word on its own
-    const words = sides[0].split(/\s+/).filter(w => tmatch(w).length); if (words.length >= 2) sides = words.slice(0, 2);
+  if (sides.length === 1 && !resolve(sides[0])) {   // "pur fiu", "chunky boss": try each word on its own
+    const ws = sides[0].split(/\s+/).filter(w => resolve(w)); if (ws.length >= 2) sides = ws.slice(0, 2);
   }
-  let S1 = sides[0] ? new Set(tmatch(sides[0]).map(t => t.id)) : null, S2 = sides[1] ? new Set(tmatch(sides[1]).map(t => t.id)) : null;
-  // Words that aren't a team ("first round", "rose") are matched against bowl and playoff names instead.
-  const words = S1 && !S1.size ? norm(sides.join(' ')) : ''; if (words) { S1 = null; S2 = null; }
-  if (S2 && !S2.size) S2 = null;
-  const inG = (g, set) => set.has(g.home) || set.has(g.away);
-  let gs = D.games.filter(g => !g.deleted).filter(g =>
-    (!S1 || inG(g, S1)) && (!S2 || inG(g, S2) && !(S1 && S1.size === 1 && S2.size === 1 && [...S1][0] === [...S2][0])) &&
+  let S1 = sides[0] ? resolve(sides[0]) : null, S2 = sides[1] ? resolve(sides[1]) : null;
+  // Words that aren't a team or coach ("first round", "rose") are matched against bowl and playoff names instead.
+  const words = sides.length && !S1 ? norm(sides.join(' ')) : ''; if (words) S2 = null;
+  const hitSide = (g, side, S) => S.teams.has(g[side]) || S.coaches.has(coachOf(g, side));
+  const hitGame = g => !S1 ? true : !S2 ? hitSide(g, 'home', S1) || hitSide(g, 'away', S1) : (hitSide(g, 'home', S1) && hitSide(g, 'away', S2)) || (hitSide(g, 'away', S1) && hitSide(g, 'home', S2));
+  let gs = D.games.filter(g => !g.deleted).filter(g => hitGame(g) &&
     (season == null || g.season === season) && (week == null || (g.type || 'reg') === 'reg' && +g.week === week) &&
     (!kind || g.type === kind) && (!words || norm(g.note).includes(words)));
   // A single team with no other filter: just this season. A matchup or a filter: every season, newest first.
   const narrow = S1 && !S2 && season == null && week == null && !kind;
   if (narrow) gs = gs.filter(g => g.season === L.season);
-  gs = gs.sort((a, b) => b.season - a.season || (narrow ? a.week - b.week : b.week - a.week)).slice(0, 12);
-  const tm = S1 && !S2 && !week && !kind ? D.teams.filter(t => S1.has(t.id)).sort((a, b) => (isUserTeam(b) - isUserTeam(a)) || a.name.localeCompare(b.name)).slice(0, 6) : [];
-  const co = S1 && !S2 && !week && !kind ? userTeams().filter(t => S1.has(t.id) && norm(t.coach).startsWith(norm(sides[0]).split(' ')[0])) : [];
+  gs = gs.sort((a, b) => b.season - a.season || (narrow ? a.week - b.week : gOrd(b) - gOrd(a)));
+  // A matchup gets its all-time record up top ("Chunky leads 5-1"), counted over every meeting found.
+  let rec = '';
+  if (S1 && S2) { let w = 0, l = 0; gs.filter(played).forEach(g => { const s1home = hitSide(g, 'home', S1) && hitSide(g, 'away', S2), hs = +g.homeScore, as = +g.awayScore; if (hs === as) return; ((hs > as) === s1home) ? w++ : l++; });
+    const nm = x => { const c = [...x.coaches][0], t = x.teams.size === 1 ? team([...x.teams][0]) : null; return c || (t && (t.abbr || t.name)) || x.k.toUpperCase(); };
+    if (w + l) rec = w === l ? ` · tied ${w}-${l}` : ` · ${esc(w > l ? nm(S1) : nm(S2))} leads ${Math.max(w, l)}-${Math.min(w, l)}`; }
+  gs = gs.slice(0, S1 && S2 ? 30 : 12);
+  const tm = S1 && !S2 && !week && !kind ? D.teams.filter(t => S1.teams.has(t.id)).sort((a, b) => (isUserTeam(b) - isUserTeam(a)) || a.name.localeCompare(b.name)).slice(0, 6) : [];
+  const co = S1 && !S2 && !week && !kind ? userTeams().filter(t => S1.coaches.has(canonCoach(t.coach))) : [];
   let html = '';
   if (co.length) html += `<div class="qs-h">Coaches</div>` + co.map(t => `<a class="qs-it" href="#coach/${esc(slug(t.coach))}">${teamPlate(t)}<span><b>Coach ${esc(t.coach)}</b><small>${esc(t.name)}</small></span></a>`).join('');
   if (tm.length) html += `<div class="qs-h">Teams</div>` + tm.map(tItem).join('');
-  if (gs.length) html += `<div class="qs-h">${narrow ? `${L.season} games` : S2 ? 'Matchups' : 'Games'}</div>` + gs.map(g => { const A = team(g.away), H = team(g.home), done = played(g);
+  if (gs.length) html += `<div class="qs-h">${narrow ? `${L.season} games` : S2 ? `All meetings${rec}` : 'Games'}</div>` + gs.map(g => { const A = team(g.away), H = team(g.home), done = played(g);
     return `<a class="qs-it" href="#game/${esc(g.id)}"><span class="qs-wk">${g.season !== L.season ? `S${seasonNum(g.season)}<br>` : ''}${esc(g.type === 'reg' || !g.type ? 'Wk ' + g.week : gWeek(g))}</span><span><b>${esc(A.abbr || A.name)}${done ? ' ' + g.awayScore : ''} @ ${esc(H.abbr || H.name)}${done ? ' ' + g.homeScore : ''}</b><small>${done ? (g.forfeit ? 'Final · forfeit' : 'Final') : 'Upcoming'}${g.season !== L.season ? ' · ' + g.season : ''}</small></span></a>`; }).join('');
   return html || `<p class="muted" style="padding:6px 4px">Nothing matches "${esc(q)}". Try a team, coach or abbreviation, like "Purdue vs FIU" or "week 3".</p>`;
 }
