@@ -416,7 +416,7 @@ const PAGES = {
     // Signed-in coach: My Team (with a scouting report on the next opponent) and a to-do list come first.
     const me = auth.profile, myT = me && me.teamId ? team(me.teamId) : null, coachHome = !!(myT && isUserTeam(myT));
     html += offseasonAwardsCard();
-    if (coachHome) html += myTeamCard(me, myT) + todoCard(me, myT);
+    if (coachHome) html += `<div class="homepair"><div>${myTeamCard(me, myT)}</div><div>${todoCard(me, myT)}</div></div>`;
     else html += picksCard() + awardsVoteCard();
     // The featured game (title game or Game of the Week) leads this week's games list.
     const ccgNow = games.find(g => g.type === 'ccg');
@@ -450,7 +450,7 @@ const PAGES = {
     });
     const dvs = divisions(s), multi = dvs.length > 1 || !!dvs[0];
     const sub = multi ? `Each division winner plays in the League Title game. Tap a column to sort.` : `One conference, no divisions: the top two meet in the League Title game.${seasonGames().some(played) ? '' : ' Preseason order is by team rating.'} Tap a column to sort.`;
-    return `<h2>${s} ${esc(D.league.conference)} Standings</h2><p class="h2sub">${sub}</p>` + dvs.map(d => {
+    return `<h2>${s} ${esc(D.league.conference)} Standings</h2><p class="h2sub">${sub}</p><div class="stwide"><div>` + dvs.map(d => {
       const ids = leagueTeams().filter(t => !d || divOf(t, s) === d).map(t => t.id);
       const ordered = orderGroup(ids, s).map((id, i) => ({ id, place: i + 1, ...R[id], name: team(id).name, coach: team(id).coach || 'CPU', cpct: R[id].cw + R[id].cl ? R[id].cw / (R[id].cw + R[id].cl) : 0, opct: R[id].w + R[id].l ? R[id].w / (R[id].w + R[id].l) : 0, diff: R[id].pf - R[id].pa, stk: streak(R[id]), dw: (dv[id] || {}).w || 0, dl: (dv[id] || {}).l || 0, dpct: dv[id] && dv[id].w + dv[id].l ? dv[id].w / (dv[id].w + dv[id].l) : 0 }));
       const rows = sortRows(ordered, st, { stk: r => (r.stk[0] === 'W' ? 1 : -1) * (+r.stk.slice(1) || 0) });
@@ -458,7 +458,7 @@ const PAGES = {
         <tr>${sortTh(st, 'place', '#')}${sortTh(st, 'name', 'Team')}${sortTh(st, 'coach', 'Coach', 'hide-sm')}${sortTh(st, 'cpct', 'Conf', 'num')}${multi ? sortTh(st, 'dpct', 'Div', 'num') : ''}${sortTh(st, 'pf', 'PF', 'num hide-sm')}${sortTh(st, 'pa', 'PA', 'num hide-sm')}${sortTh(st, 'diff', 'Diff', 'num')}${sortTh(st, 'stk', 'Strk', 'num hide-xs')}</tr>
         ${rows.map(r => `<tr class="${myTeam()?.id === r.id ? 'me' : ''}"><td class="rank">${r.place}</td><td>${chip(r.id)}${subSm(isUserTeam(team(r.id)) ? esc(r.coach) : 'CPU')}</td><td class="hide-sm">${isUserTeam(team(r.id)) ? `<a href="#coach/${slug(r.coach)}">${esc(r.coach)}</a>` : '<span class="muted">CPU</span>'}</td><td class="num"><b>${r.cw}-${r.cl}</b></td>${multi ? `<td class="num">${r.dw}-${r.dl}</td>` : ''}<td class="num hide-sm">${r.pf}</td><td class="num hide-sm">${r.pa}</td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td><td class="num hide-xs">${r.stk}</td></tr>`).join('')}
       </table></div></div>`;
-    }).join('') + `<div id="race">${raceSection()}</div>`;
+    }).join('') + `</div><div id="race">${raceSection()}</div></div>`;
   },
 
   schedule(arg) {
@@ -486,7 +486,7 @@ const PAGES = {
     html += `<div class="weekpick"><span class="wp-lbl">WEEK</span><div class="wp-row">${weeks.map(w => `<a href="#schedule/${w}" class="wp${w === wk ? ' on' : ''}${w === curWeek() && s === D.league.season ? ' now' : ''}" aria-label="${esc(wkName(w, s))}"${w === wk ? ' aria-current="true"' : ''}>${esc(short(w))}</a>`).join('')}</div></div>`;
     const n = games.length, left = games.filter(g => !played(g)).length;
     html += `<h2>${esc(wkName(wk, s))}${wk === curWeek() && s === D.league.season ? ' · This Week' : ''}</h2><p class="h2sub">${n ? `${n} game${n === 1 ? '' : 's'}${left && left < n ? ` · ${left} still to play` : !left ? ' · all final' : ''} · tap a game for its preview, odds and bets` : 'No games this week.'}</p>`;
-    return html + (n ? weekOrder(games, gt && gt.id).map(g => gameCard(g, { gotw: gt && gt.id === g.id })).join('') : '<div class="card empty">No games for this week.</div>');
+    return html + (n ? `<div class="buggrid">${weekOrder(games, gt && gt.id).map(g => gameCard(g, { gotw: gt && gt.id === g.id })).join('')}</div>` : '<div class="card empty">No games for this week.</div>');
   },
 
   odds(focus) {
@@ -2868,12 +2868,14 @@ function header() {
   if (adv) { $('#bAdvT').textContent = new Date(adv).setHours(23, 59, 59, 999) < Date.now() ? 'Any day now' : fmtAdvance(adv); $('#bAdv').title = `Projected: about 3 days after the last advance${L.advExt ? ` (+${L.advExt}h extension this week)` : ''}. Can change if a coach needs more time.`; }
   $('#sub').textContent = `College Football 27 Online Dynasty · ${L.conference} · ${phaseName()}${DEMO ? ' · DEMO DATA' : ''}`;
   const p = auth.profile;
-  $('#acct').innerHTML = auth.user ? acctHtml(p) : '<a class="btn" href="#account">Log In</a>';
+  $('#acct').innerHTML = auth.user ? acctHtml(p) : `<div class="acctbtns"><button class="btn ghost icon" data-search aria-label="Search teams, coaches and games">${SEARCH_SVG}</button><a class="btn" href="#account">Log In</a></div>`;
+  miniBar();
   $('#footAdmin').innerHTML = isCommish() ? ' · <a href="admin.html">Commissioner Tools</a>' : '';
   const fa = $('#ftApp'); if (fa) fa.hidden = isStandalone();
   const dc = $('#ftDiscord'); if (dc) { const u = L.discord; dc.hidden = !u; if (u && dc.getAttribute('href') !== u) dc.href = u; }   // invite link set in Commissioner Tools   // already on the Home Screen: no need to offer it
 }
 // Header greeting: time of day on the viewer's device, their balance and next game.
+const SEARCH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
 function greeting() { const h = new Date().getHours(); return h >= 4 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening'; }
 function nextGameOf(tid) {
   const L = D.league;
@@ -2896,7 +2898,7 @@ function acctHtml(p) {
   const inv = p ? invitesFor(p.id) : [];
   if (inv.length) bits.unshift(`<a class="nextg kinvpill" href="#game/${esc(inv[0].gameId)}">📅 ${inv.length === 1 ? 'Kickoff invite' : inv.length + ' kickoff invites'} ›</a>`);
   return `<div class="greet"><div class="hello">${hello}</div>${bits.length ? `<div class="gsub">${bits.join('')}</div>` : ''}</div>
-    <div class="acctbtns">${isCommish() ? '<a class="btn gold" href="admin.html">Commissioner</a>' : ''}<a class="btn ghost" href="#account">Account</a></div>`;
+    <div class="acctbtns"><button class="btn ghost icon" data-search aria-label="Search teams, coaches and games">${SEARCH_SVG}</button>${isCommish() ? '<a class="btn gold" href="admin.html"><span class="cm-ic" aria-hidden="true">⚙︎</span><span class="cm-t">Commissioner</span></a>' : ''}<a class="btn ghost acct-btn" href="#account">Account</a></div>`;
 }
 // Screen readers need a name for every input and menu. Fields without a <label> get one from the nearest
 // visible caption (a preceding label/heading/span), falling back to their placeholder or first option.
@@ -2920,6 +2922,7 @@ function route() {
   }
   let [page, arg] = (location.hash.slice(1) || 'home').split('/');
   if (page === 'league') page = 'schedule';   // the League tab opens on its first page, the Schedule
+  document.body.dataset.page = page;   // lets phones show the greeting only on Home
   const hub = HUB_OF[page] || (HUBS.some(h => h[0] === page) ? page : 'home');
   const nBal = openBallots().length, dot = k => k === 'league' && nBal ? `<i class="tdot" aria-label="${nBal} vote${nBal > 1 ? 's' : ''} waiting on you">${nBal}</i>` : '';
   $('#nav').innerHTML = HUBS.map(([k, label, icon]) => `<a href="#${k}" class="${k === hub ? 'on' : ''}${k === 'pass' ? ' mid' : ''}"${k === hub ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg><span>${label}</span>${dot(k)}</a>`).join('');
@@ -2935,19 +2938,104 @@ function route() {
   // Keep the selected tab in view when the tab bar scrolls sideways (phones).
   requestAnimationFrame(() => { const n = $('.ap-row .ap-it.next'), r = $('.ap-row'); if (n && r && r.scrollWidth > r.clientWidth) r.scrollLeft = Math.max(0, n.offsetLeft - r.clientWidth + n.offsetWidth + 8); });
   requestAnimationFrame(() => { const wp = $('.wp-row .wp.on'), wr = $('.wp-row'); if (wp && wr && wr.scrollWidth > wr.clientWidth) wr.scrollLeft = Math.max(0, wp.offsetLeft - (wr.clientWidth - wp.offsetWidth) / 2); });
-  requestAnimationFrame(() => { const on = $('#subnav a.on'), n = $('#subnav'); if (on && n.scrollWidth > n.clientWidth) n.scrollLeft = Math.max(0, on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2); });
+  requestAnimationFrame(() => { const on = $('#subnav a.on'), n = $('#subnav'); if (on && n.scrollWidth > n.clientWidth) n.scrollLeft = Math.max(0, on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2); edgeHint(n); });
   header();
   try { $('#view').innerHTML = (PAGES[page] || PAGES.home)(decodeURIComponent(arg || '')); parlayBar(); nameFields($('#view')); }
   catch (e) { console.error(e); $('#view').innerHTML = `<div class="card err">Something went wrong rendering this page: ${esc(e.message)}</div>`; }
   awardsPopup(); artifactPopup();
   // New page: start at the top, or at the row a storyline pointed to.
   if (route.last !== location.hash) {
+    // Going back (the hash two steps ago) returns to where you were on that page; anything else starts at the top.
+    const st = route.stack || (route.stack = []), mem = route.mem || (route.mem = {});
+    if (route.last != null) mem[route.last] = route.leaveY ?? scrollY;
+    route.leaveY = null;
+    const back = st.length >= 2 && st[st.length - 2] === location.hash;
+    if (back) st.pop(); else st.push(location.hash);
+    if (st.length > 40) st.splice(0, st.length - 40);
     const first = route.last == null; route.last = location.hash;
     const f = page === 'odds' && arg && document.getElementById('odds-' + arg) || page === 'vote' && arg === 'awards' && document.getElementById('awards-ballot') || page === 'vote' && arg === 'picks' && document.getElementById('picks');
     if (f) requestAnimationFrame(() => f.scrollIntoView({ block: page === 'vote' ? 'start' : 'center' }));
+    else if (back && mem[location.hash] != null) { const y = mem[location.hash]; window.scrollTo(0, y); requestAnimationFrame(() => window.scrollTo(0, y)); }
     else if (!first) window.scrollTo(0, 0);
   }
 }
+// Sideways-scrolling tab rows show a fade and a › on the edge that has more tabs hidden past it.
+function edgeHint(n) {
+  if (!n) return;
+  const set = () => { const more = n.scrollWidth - n.clientWidth > 4; n.classList.toggle('more-r', more && n.scrollLeft + n.clientWidth < n.scrollWidth - 4); n.classList.toggle('more-l', more && n.scrollLeft > 4); };
+  if (!n.dataset.hint) { n.dataset.hint = '1'; n.addEventListener('scroll', set, { passive: true }); addEventListener('resize', set); }
+  set();
+}
+// Phones and tablets: once the big header scrolls away, a slim bar with the week, your Crackers and search slides in.
+function miniBar() {
+  const L = D.league, p = auth.profile, T = p?.teamId ? team(p.teamId) : null;
+  const wk = $('#mbWk'); if (wk) wk.textContent = `S${seasonNum()} · ${L.phase === PHASES.REG ? 'Week ' + L.week : weekLabel()}`;
+  const b = $('#mbBal'); if (b) { b.hidden = !T; if (T) b.innerHTML = `<b>${bankroll(p.id).balance.toLocaleString()}</b> Crackers`; }
+  if (!miniBar.obs && 'IntersectionObserver' in window && $('.hero')) {
+    miniBar.obs = new IntersectionObserver(es => document.body.classList.toggle('mini-on', !es[0].isIntersecting), { rootMargin: '-40px 0px 0px 0px' });
+    miniBar.obs.observe($('.hero'));
+  }
+}
+// Quick search: teams (name, abbreviation, coach), coaches and this season's games, all from data already loaded.
+function openSearch() {
+  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card qsearch" role="dialog" aria-label="Search the league"><div class="qs-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="qsIn" type="search" placeholder="Team, coach or game (Purdue vs FIU)" autocomplete="off" enterkeyhint="go"><button class="ghost sm" data-close="1" aria-label="Close search">✕</button></div><div id="qsOut" class="qs-out"></div></div></div>`;
+  const inp = $('#qsIn'); inp.addEventListener('input', () => { $('#qsOut').innerHTML = searchResults(inp.value); }); $('#qsOut').innerHTML = searchResults('');
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = $('#qsOut a'); if (a) { a.click(); } } });
+  setTimeout(() => inp.focus(), 50);
+}
+function searchResults(q) {
+  const L = D.league, n = String(q || '').trim().toLowerCase();
+  const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim();
+  const teams = leagueTeams();
+  const tItem = t => `<a class="qs-it" href="#team/${esc(t.id)}">${teamPlate(t)}<span><b>${esc(t.name)}</b><small>${esc(isUserTeam(t) ? 'Coach ' + t.coach : 'CPU')}</small></span></a>`;
+  if (!n) return `<div class="qs-h">League teams</div>` + teams.slice().sort((a, b) => a.name.localeCompare(b.name)).map(tItem).join('');
+  // Pull out the filters people type: a season ("2028", "S3"), a week ("week 3", "wk3"), the title game or bowls.
+  let rest = ` ${norm(n)} `, season = null, week = null, kind = null;
+  rest = rest.replace(/\b(20\d\d)\b/, (_, y) => { season = +y; return ' '; });
+  rest = rest.replace(/\bs(?:eason)?\s*(\d{1,2})\b/, (_, k) => { const y = D.games.map(g => g.season).find(se => seasonNum(se) === +k); if (y) season = y; return ' '; });
+  rest = rest.replace(/\b(?:week|wk|w)\s*(\d{1,2})\b/, (_, w) => { week = +w; return ' '; });
+  rest = rest.replace(/\b(title game|title|championship|ccg)\b/, () => { kind = 'ccg'; return ' '; });
+  rest = rest.replace(/\b(bowls?|playoffs?|cfp)\b/, () => { kind = kind || 'bowl'; return ' '; });
+  // What's left is one or two team names, coaches or abbreviations ("Purdue vs FIU", "PUR FIU", "Chunky Kahuna").
+  const tmatch = x => { const k = norm(x); if (!k) return []; return D.teams.filter(t => { const nm = norm(t.name), ab = norm(t.abbr), co = norm(t.coach);
+    return nm === k || ab === k || (co && co === k) || (k.length >= 3 && (nm.startsWith(k) || nm.includes(' ' + k) || ab.startsWith(k) || (co && co.startsWith(k)))) || (k.length >= 4 && nm.includes(k)); }); };
+  let sides = rest.split(/\s(?:vs|versus|v|at|and)\s|\s*@\s*/).map(x => x.trim()).filter(Boolean);
+  if (sides.length === 1 && !tmatch(sides[0]).length) {   // "pur fiu": try each word on its own
+    const words = sides[0].split(/\s+/).filter(w => tmatch(w).length); if (words.length >= 2) sides = words.slice(0, 2);
+  }
+  let S1 = sides[0] ? new Set(tmatch(sides[0]).map(t => t.id)) : null, S2 = sides[1] ? new Set(tmatch(sides[1]).map(t => t.id)) : null;
+  // Words that aren't a team ("first round", "rose") are matched against bowl and playoff names instead.
+  const words = S1 && !S1.size ? norm(sides.join(' ')) : ''; if (words) { S1 = null; S2 = null; }
+  if (S2 && !S2.size) S2 = null;
+  const inG = (g, set) => set.has(g.home) || set.has(g.away);
+  let gs = D.games.filter(g => !g.deleted).filter(g =>
+    (!S1 || inG(g, S1)) && (!S2 || inG(g, S2) && !(S1 && S1.size === 1 && S2.size === 1 && [...S1][0] === [...S2][0])) &&
+    (season == null || g.season === season) && (week == null || (g.type || 'reg') === 'reg' && +g.week === week) &&
+    (!kind || g.type === kind) && (!words || norm(g.note).includes(words)));
+  // A single team with no other filter: just this season. A matchup or a filter: every season, newest first.
+  const narrow = S1 && !S2 && season == null && week == null && !kind;
+  if (narrow) gs = gs.filter(g => g.season === L.season);
+  gs = gs.sort((a, b) => b.season - a.season || (narrow ? a.week - b.week : b.week - a.week)).slice(0, 12);
+  const tm = S1 && !S2 && !week && !kind ? D.teams.filter(t => S1.has(t.id)).sort((a, b) => (isUserTeam(b) - isUserTeam(a)) || a.name.localeCompare(b.name)).slice(0, 6) : [];
+  const co = S1 && !S2 && !week && !kind ? userTeams().filter(t => S1.has(t.id) && norm(t.coach).startsWith(norm(sides[0]).split(' ')[0])) : [];
+  let html = '';
+  if (co.length) html += `<div class="qs-h">Coaches</div>` + co.map(t => `<a class="qs-it" href="#coach/${esc(slug(t.coach))}">${teamPlate(t)}<span><b>Coach ${esc(t.coach)}</b><small>${esc(t.name)}</small></span></a>`).join('');
+  if (tm.length) html += `<div class="qs-h">Teams</div>` + tm.map(tItem).join('');
+  if (gs.length) html += `<div class="qs-h">${narrow ? `${L.season} games` : S2 ? 'Matchups' : 'Games'}</div>` + gs.map(g => { const A = team(g.away), H = team(g.home), done = played(g);
+    return `<a class="qs-it" href="#game/${esc(g.id)}"><span class="qs-wk">${g.season !== L.season ? `S${seasonNum(g.season)}<br>` : ''}${esc(g.type === 'reg' || !g.type ? 'Wk ' + g.week : gWeek(g))}</span><span><b>${esc(A.abbr || A.name)}${done ? ' ' + g.awayScore : ''} @ ${esc(H.abbr || H.name)}${done ? ' ' + g.homeScore : ''}</b><small>${done ? (g.forfeit ? 'Final · forfeit' : 'Final') : 'Upcoming'}${g.season !== L.season ? ' · ' + g.season : ''}</small></span></a>`; }).join('');
+  return html || `<p class="muted" style="padding:6px 4px">Nothing matches "${esc(q)}". Try a team, coach or abbreviation, like "Purdue vs FIU" or "week 3".</p>`;
+}
+// Pull down to refresh: Home Screen apps on iPhone don't have it, so pulling down at the top of a page reloads.
+function pullToRefresh() {
+  if (pullToRefresh.on || !(isStandalone() || window.__forcePTR)) return; pullToRefresh.on = true;
+  const ind = document.createElement('div'); ind.id = 'ptr'; ind.innerHTML = '<span class="ptr-ic" aria-hidden="true">↻</span><span class="ptr-t">Pull to refresh</span>'; document.body.appendChild(ind);
+  let y0 = null, dy = 0;
+  addEventListener('touchstart', e => { y0 = scrollY <= 0 && !$('#modal .modal') && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  addEventListener('touchmove', e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (scrollY > 0) { dy = 0; y0 = null; }
+    const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Release to refresh' : 'Pull to refresh'; }, { passive: true });
+  addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Refreshing…'; setTimeout(() => location.reload(), 150); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
+}
+document.addEventListener('click', e => { route.leaveY = scrollY; if (e.target.closest('[data-search]')) { e.preventDefault(); openSearch(); } else if (e.target.closest('.qs-it')) setTimeout(() => { $('#modal').innerHTML = ''; }, 0); }, true);
 async function reload() { await loadAll(); refreshProfile(); if (D.league.awards?.open && auth.user) await loadBallots(false); if (picksOpen() && auth.user) await loadPicks(); route(); }
 
 document.addEventListener('click', async e => {
@@ -3148,6 +3236,7 @@ let loadWatch = setTimeout(function stuck() {
   try {
     await loadAll();
     clearTimeout(loadWatch);
+    pullToRefresh();
     window.addEventListener('hashchange', route);
     route(); hideSplash();
     checkVersion(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
