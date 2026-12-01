@@ -6,8 +6,8 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, passStart, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=122';
-import { lookupStadium } from './programs.js?v=3';
+} from './core.js?v=124';
+import { lookupStadium, lookupProgram } from './programs.js?v=4';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
 // Main tabs (floating bar): five hubs, each holding the pages that belong to it as gold-underline sub-tabs.
@@ -1378,7 +1378,7 @@ async function drawCheat(C) {
   y = tTop + tH;
   // Venue + kickoff on one line
   const v = venueOf(g), ko = kickoffOf(g);
-  const info = [v ? `📍 ${v.name}${v.city ? ', ' + v.city : ''}` : '', !done && ko ? `🕗 ${fmtKick(ko, true)}` : ''].filter(Boolean).join('   ');
+  const info = [v ? `📍 ${v.name}${v.nick ? ` “${v.nick}”` : ''}${v.city ? ', ' + v.city : ''}` : '', !done && ko ? `🕗 ${fmtKick(ko, true)}` : ''].filter(Boolean).join('   ');
   if (info) { y += 50; fit(info, 26, IW, B, '600'); text(info, W / 2, y, TXT, 'center'); }
   // Line + win chance
   if (l && !g.forfeit) {
@@ -1649,7 +1649,9 @@ function venueOf(g) {
   if (g.venue) return { name: g.venue, city: g.venueCity || '' };
   if (g.neutral) return { name: 'Neutral site', city: '' };
   const h = team(g.home), s = h.stadium ? [h.stadium, h.city || ''] : lookupStadium(h.name);
-  return s ? { name: s[0], city: s[1] } : null;
+  // Stadium nickname: the commissioner's (team field stadiumNick; "-" means none) first, else the built-in list.
+  const nick = h.stadiumNick === '-' ? '' : h.stadiumNick || (!h.stadium && lookupProgram(h.name)?.nick) || '';
+  return s ? { name: s[0], city: s[1], nick } : null;
 }
 // Kickoff + venue lines for the preview header, plus the scheduling controls for the two coaches.
 // One kickoff option in the invite form: a day (the next 10 days), then Morning / Afternoon / Evening / Night,
@@ -1669,7 +1671,7 @@ function kickoffCard(g) {
   const slots = i => i.times.map(t => esc(fmtKick(t))).join(' · ');
   const lines = [];
   if (inv) lines.push(`<div class="gpm"><span class="gpi">🕗</span><span><b>${esc(fmtKick(inv.time))}</b></span></div>`);
-  if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.city ? ` <span class="muted">· ${esc(v.city)}</span>` : ''}</span></div>`);
+  if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.nick ? ` <span class="snick">“${esc(v.nick)}”</span>` : ''}${v.city ? ` <span class="muted">· ${esc(v.city)}</span>` : ''}</span></div>`);
   let ctl = '';
   if (!done && inv) {
     ctl = (mineTeam || commish) && can ? `<div class="kcal"><button class="kresched" data-kcan="${esc(inv.id)}">${commish && !mineTeam ? 'Clear kickoff time' : 'Reschedule kickoff'}</button></div>` : '';
@@ -2646,7 +2648,7 @@ PAGES.game = function (id) {
     // Lead.
     const ko = kickoffOf(g), v = venueOf(g);
     const opener = pick([
-      `${Cap(who(A))} (${recTxt(A)}) ${g.neutral ? 'meets' : 'travels to face'} ${who(H)} (${recTxt(H)}) ${g.type === 'ccg' ? ' in the league title game' : ` in ${wkOf(g)}`}${v && !g.neutral ? ` at ${v.name}` : g.neutral ? ' at a neutral site' : ''}.`,
+      `${Cap(who(A))} (${recTxt(A)}) ${g.neutral ? 'meets' : 'travels to face'} ${who(H)} (${recTxt(H)}) ${g.type === 'ccg' ? ' in the league title game' : ` in ${wkOf(g)}`}${v && !g.neutral ? ` at ${v.nick ? `${v.name}, better known as ${v.nick}` : v.name}` : g.neutral ? ' at a neutral site' : ''}.`,
       `${g.type === 'ccg' ? 'The league title game' : `${wkOf(g)}`} brings ${who(A)} (${recTxt(A)}) ${g.neutral ? 'and' : 'to'} ${who(H)} (${recTxt(H)})${v && !g.neutral ? ` at ${v.name}` : ''}.`,
       `${Cap(who(H))} (${recTxt(H)}) ${g.neutral ? 'meets' : 'welcomes'} ${who(A)} (${recTxt(A)})${g.type === 'ccg' ? ' in the league title game' : ` in ${wkOf(g)}`}.`]);
     let line = '';
@@ -3063,9 +3065,18 @@ function hideSplash() {
 }
 setTimeout(hideSplash, 9000);   // never trap anyone behind it
 document.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.todo) UI.todoOpen = { sig: d.dataset.todo, open: d.open }; }, true);
+// If loading stalls (it can happen when an iPhone reopens the Home Screen app and its connection is stuck), reload
+// the page once on its own, the same as closing and reopening the app. If it stalls again, offer a button.
+let loadWatch = setTimeout(function stuck() {
+  hideSplash();
+  let last = 0; try { last = +sessionStorage.getItem('oecStuck') || 0; } catch (e) { }
+  if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } location.reload(); return; }
+  $('#view').innerHTML = `<div class="card" style="text-align:center"><b>Still loading…</b><p class="muted">Your connection may be slow right now.</p><button onclick="location.reload()">Try again</button><p class="muted small" style="margin-bottom:0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
+}, 12000);
 (async function init() {
   try {
     await loadAll();
+    clearTimeout(loadWatch);
     window.addEventListener('hashchange', route);
     route(); hideSplash();
     checkVersion(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
@@ -3074,7 +3085,7 @@ document.addEventListener('toggle', e => { const d = e.target; if (d && d.datase
     checkLive();
     await watchAuth(async () => { if (D.league.awards?.open && auth.user) await loadBallots(false); if (picksOpen() && auth.user) await loadPicks(); try { await ensureFutures(); } catch (e) { console.warn('futures post failed', e); } route(); showResultsPopup(); });
   } catch (e) {
-    console.error(e); hideSplash();
+    clearTimeout(loadWatch); console.error(e); hideSplash();
     $('#view').innerHTML = `<div class="card"><b>Couldn't load league data.</b><p class="muted">${esc(e.message)}. If you opened index.html straight from your computer, publish it with GitHub Pages (or run a local server).</p></div>`;
   }
 })();

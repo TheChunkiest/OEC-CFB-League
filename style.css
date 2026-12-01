@@ -1964,3 +1964,4 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .kslot select,.kslot input{width:100%;min-width:0;max-width:none;margin:0;font-size:14px;padding:8px 10px}
 .kslot .kx{grid-column:1/-1}
 .kslot .kx[hidden]{display:none}
+.snick{color:var(--gold);font-style:italic;font-weight:600}

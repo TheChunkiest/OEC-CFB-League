@@ -5,10 +5,10 @@ import {
 , loadAI, kickoffOf, fmtKick
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=122';
+} from './core.js?v=124';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
-import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=3';
+import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=4';
 
 // Tabs: the weekly job lives on "This Week"; everything else is occasional. Awards only shows when it matters.
 const TABS = () => [['advance', 'This Week'], ['games', 'Scores & Schedule'], ['betting', 'Sportsbook'], ['pass', 'Cracker Pass'], ['teams', 'Teams & Coaches'],
@@ -474,7 +474,7 @@ const views = {
   },
 
   teams() {
-    return views.coaches() + views.ratings() + views.playbooks() + `<details class="card" data-keepopen="top25" ${kOpen('top25')}><summary><b>Fix this week's Top 25</b> <span class="muted small">(normally set during the weekly advance)</span></summary>${views.top25()}</details>`;
+    return views.coaches() + views.ratings() + views.stadiums() + views.playbooks() + `<details class="card" data-keepopen="top25" ${kOpen('top25')}><summary><b>Fix this week's Top 25</b> <span class="muted small">(normally set during the weekly advance)</span></summary>${views.top25()}</details>`;
   },
   ratings() {
     const ts = leagueTeams().slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -485,6 +485,17 @@ const views = {
       <div class="row" style="margin-top:12px"><button data-act="saveRatings">Save ratings</button></div></details>`;
   },
 
+  stadiums() {
+    // Stadium nicknames ("The Big House") show on game pages and previews. Famous ones are built in; set or change any
+    // team's here. Type a dash (-) to show no nickname for a team that has a built-in one.
+    const ts = leagueTeams().slice().sort((a, b) => a.name.localeCompare(b.name));
+    return `<details class="card" data-keepopen="stad" ${kOpen('stad')}><summary><b>Stadiums</b> <span class="muted small">(nicknames like "The Big House")</span></summary>
+      <p class="muted small">Shows on game pages and previews, next to the stadium name. Leave a box blank to use the built-in nickname (shown in gray), or type <b>-</b> for none.</p>
+      ${ts.map(t => { const p = lookupProgram(t.name) || {}, st = t.stadium || p.stadium || ''; return `<div class="row" data-stad="${esc(t.id)}" style="padding:8px 0;border-bottom:1px solid var(--line)">
+        <div style="flex:1 1 100%"><i class="sw" style="background:${esc(teamColor(t))};margin-right:6px"></i><b>${esc(t.name)}</b> <span class="muted small">${esc(st || 'no stadium on file')}</span></div>
+        <input style="flex:1 1 200px;min-width:0" maxlength="40" value="${esc(t.stadiumNick || '')}" placeholder="${esc((!t.stadium && p.nick) || 'Nickname (optional)')}" aria-label="${esc(t.name)} stadium nickname"></div>`; }).join('')}
+      <div class="row" style="margin-top:12px"><button data-act="saveStadiums">Save nicknames</button></div></details>`;
+  },
   playbooks() {
     const lg = L(), ks = pbSeason(lg), open = pbOpen(lg), ts = D.teams.filter(isUserTeam).sort((a, b) => a.name.localeCompare(b.name));
     const used = k => [...new Set(D.teams.flatMap(t => Object.values(t.pb || {}).map(p => p && p[k]).filter(Boolean)))].sort();
@@ -967,6 +978,12 @@ const ACT = {
     render();
   },
 
+  async saveStadiums() {
+    const ops = $$('[data-stad]').map(r => { const t = D.teams.find(x => x.id === r.dataset.stad), v = r.querySelector('input').value.trim();
+      return t && (t.stadiumNick || '') !== v ? { op: 'set', col: 'teams', id: t.id, data: { stadiumNick: v || null } } : null; }).filter(Boolean);
+    if (!ops.length) return flash('No changes.');
+    await batch(ops); flash(`Saved ${ops.length} stadium nickname${ops.length === 1 ? '' : 's'}.`);
+  },
   async saveTeams() {
     const snap = alignSnapshot(); if (snap) await put('meta', 'league', { align: snap });   // keep past seasons' divisions before any Div changes
     const ops = [], userOps = {}, conf = $('#psConf').value.trim() || L().conference;

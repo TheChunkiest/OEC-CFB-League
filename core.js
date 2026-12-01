@@ -1,7 +1,7 @@
 // Shared data layer + league math for the OEC CFB League Hub.
 import { firebaseConfig } from './firebase-config.js';
-import { lookupColor } from './programs.js?v=3';
-import { lookupProgram, lookupAbbr } from './programs.js?v=3';
+import { lookupColor } from './programs.js?v=4';
+import { lookupProgram, lookupAbbr } from './programs.js?v=4';
 
 export const $ = s => document.querySelector(s);
 export const $$ = s => [...document.querySelectorAll(s)];
@@ -34,14 +34,16 @@ export function defaultLeague() {
 async function fbInit() {
   if (fb) return fb;
   const base = `https://www.gstatic.com/firebasejs/${FBV}/`;
+  DIAG.step = 'firebase';
   const [app, au, fs] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]);
   const a = app.initializeApp(firebaseConfig);
   // In-memory cache only. The on-device (IndexedDB) cache could get stuck missing a document (a new game never
   // showed up after a reload), and season.json already keeps page loads cheap: each visit reads only what
   // changed since that file was built. Old on-device caches are cleared once.
-  try { if (indexedDB.databases) (await indexedDB.databases()).forEach(d => { if (d.name && d.name.startsWith('firestore/')) indexedDB.deleteDatabase(d.name); }); } catch (e) { }
+  // iPhone Home Screen apps can leave indexedDB.databases() hanging forever, so the cleanup gets half a second at most.
+  try { if (indexedDB.databases) { const list = await Promise.race([indexedDB.databases(), new Promise(r => setTimeout(() => r([]), 500))]); list.forEach(d => { if (d.name && d.name.startsWith('firestore/')) indexedDB.deleteDatabase(d.name); }); } } catch (e) { }
   let db;
-  try { db = fs.initializeFirestore(a, { localCache: fs.memoryLocalCache() }); DIAG.cache = 'memory'; }
+  try { db = fs.initializeFirestore(a, { localCache: fs.memoryLocalCache(), experimentalAutoDetectLongPolling: true }); DIAG.cache = 'memory'; }
   catch (e) { db = fs.getFirestore(a); DIAG.cache = 'default (' + (e.message || e) + ')'; }
   fb = { au, fs, auth: au.getAuth(a), db, app: a, base };
   return fb;
@@ -88,7 +90,7 @@ const withMine = (c, list) => {
 };
 let unsubs = [], liveSeason = null;
 // Load diagnostics, shown on the hidden #debug page.
-export const DIAG = { cache: '', snapT: 0, snapSeason: 0, snapCounts: {}, live: {}, errors: [] };
+export const DIAG = { step: 'start', cache: '', snapT: 0, snapSeason: 0, snapCounts: {}, live: {}, errors: [] };
 async function startListeners() {
   const { fs, db } = await fbInit();
   unsubs.forEach(u => u()); unsubs = [];
@@ -111,6 +113,7 @@ async function startListeners() {
     }, err => { DIAG.errors.push(name + ': ' + (err.message || err)); if (initial) rej(err); else console.error(err); }));
   }));
   // League doc first: it says which season is current.
+  DIAG.step = 'league';
   watch(fs.doc(db, 'meta', 'league'), s => {
     D.league = Object.assign(defaultLeague(), s.exists() ? s.data() : {});
     if (liveSeason != null && D.league.season !== liveSeason) { live = startListeners(); }   // new season published: re-subscribe
@@ -119,7 +122,11 @@ async function startListeners() {
   const season = liveSeason = D.league.season;
   watch(fs.doc(db, 'meta', 'recruiting'), s => { D.recruiting = s.exists() ? s.data() : { class: '', rows: [] }; }, 'recruiting');
   let snap = null;
-  try { const r = await fetch('season.json?t=' + Math.floor(Date.now() / 60000), { cache: 'no-cache' }); if (r.ok) snap = await r.json(); } catch (e) { /* not built yet */ }
+  DIAG.step = 'season.json';
+  try {   // gives up after 8 seconds (then the database fills in everything instead)
+    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 8000);
+    const r = await fetch('season.json?t=' + Math.floor(Date.now() / 60000), { cache: 'no-cache', signal: ac.signal }); if (r.ok) snap = await r.json(); clearTimeout(tm);
+  } catch (e) { /* not built yet, or too slow */ }
   DIAG.snapT = snap ? snap.T : 0; DIAG.snapSeason = snap ? snap.season : 0; DIAG.snapCounts = snap ? Object.fromEntries(SNAP.map(c => [c, (snap[c] || []).length])) : {};
   if (snap && snap.season === season && snap.T) {
     const since = fs.Timestamp.fromMillis(snap.T);
@@ -155,7 +162,9 @@ async function startListeners() {
     }));
     PAST.forEach(merge);
   })());
+  DIAG.step = 'listeners';
   await Promise.all(first);
+  DIAG.step = 'done';
   PAST.forEach(merge); clearCache();
 }
 

@@ -159,6 +159,12 @@ export const PROGRAMS = {
   'fresno state': { name: "Fresno State", color: '#db0032', abbr: 'FRES', mascot: 'Bulldogs', stadium: "Valley Children's Stadium", city: 'Fresno, CA' },
   'middle tennessee': { name: "Middle Tennessee", color: '#0066cc', abbr: 'MTSU', mascot: 'Blue Raiders', stadium: 'Johnny "Red" Floyd Stadium', city: 'Murfreesboro, TN' },
 };
+// Well-known stadium nicknames. Any team can have its own (or a different one) set in Commissioner Tools
+// (Teams & Coaches → Stadiums), which takes priority over this list.
+const NICKS = { 'michigan': 'The Big House', 'lsu': 'Death Valley', 'clemson': 'Death Valley', 'ohio state': 'The Horseshoe',
+  'florida': 'The Swamp', 'penn state': 'Happy Valley', 'notre dame': 'The House That Rockne Built', 'georgia': 'Between the Hedges',
+  'texas a&m': 'Home of the 12th Man', 'nebraska': 'The Sea of Red', 'oklahoma': 'The Palace on the Prairie' };
+Object.entries(NICKS).forEach(([k, n]) => { if (PROGRAMS[k]) PROGRAMS[k].nick = n; });
 export function lookupProgram(name) {
   const k = String(name || '').toLowerCase().trim();
   return PROGRAMS[k] || PROGRAMS[k.replace(/\s+university$/, '')] || PROGRAMS[k.replace(/^university of\s+/, '')] || null;
