@@ -2118,3 +2118,23 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 @media (prefers-reduced-motion:reduce){.rv-ball{animation:none}}
 #replay .rp-tag{white-space:nowrap;font-size:clamp(14px,4.2vw,22px);letter-spacing:clamp(1px,.6vw,3px);max-width:92vw}
 #splash.rerun .sp-status{letter-spacing:3px;text-align:center}
+/* Coach-vs-coach challenges */
+.card.chal{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-color:rgba(245,184,46,.35);background:linear-gradient(135deg,rgba(245,184,46,.08),rgba(225,29,42,.06))}
+.card.chal.new{display:block}
+.card.chal.new summary{display:flex;gap:10px;align-items:center;cursor:pointer;list-style:none}
+.card.chal.new summary::-webkit-details-marker{display:none}
+.card.chal.new summary span:last-child{display:flex;flex-direction:column;line-height:1.3}
+.card.chal.new summary small{color:var(--muted);font-size:12px}
+.card.chal.ask{border-color:var(--gold)}
+.card.chal.done{border-color:var(--line);background:var(--card)}
+.chal-ic{font-size:20px;line-height:1.2;flex:none}
+.chal-amts{display:flex;flex-wrap:wrap;gap:6px}
+.chal-amts button{min-width:64px;font-weight:800}
+.chal-tag{color:var(--gold)}
+.gsub .chalpill{border-color:rgba(245,184,46,.5)}
+
+/* Challenge: type your own amount */
+.chal-other-wrap{display:inline-flex;gap:6px;align-items:center}
+.chal-other{width:92px;min-width:0;padding:7px 10px;font-weight:800;font-size:16px;border-radius:10px}
+.chal-other::-webkit-outer-spin-button,.chal-other::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.chal-other{-moz-appearance:textfield}

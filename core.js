@@ -19,7 +19,7 @@ export const DEMO = !firebaseConfig || !firebaseConfig.apiKey || /PASTE|YOUR/i.t
 const FBV = '10.12.2';
 let fb = null;
 
-export const D = { league: {}, recruiting: { class: '', rows: [] }, teams: [], games: [], users: [], wagers: [], gotw: [], history: [], ballots: [], invites: [], picks: [] };
+export const D = { league: {}, recruiting: { class: '', rows: [] }, teams: [], games: [], users: [], wagers: [], gotw: [], history: [], ballots: [], invites: [], picks: [], challenges: [] };
 const COLS = ['teams', 'games', 'users', 'wagers', 'gotw', 'history', 'invites'];
 
 export function defaultLeague() {
@@ -74,10 +74,10 @@ export const onLiveChange = fn => liveSubs.add(fn);
 // Current season comes from live listeners; past seasons (which don't change) come from archive.json,
 // a file the GitHub workflow writes once a day, so they cost no database reads. Any past season missing
 // from the archive (e.g. the day a new season starts) is read once from the database instead.
-const SEASONAL = ['games', 'wagers', 'gotw', 'invites'], PAST = ['games', 'wagers'];
+const SEASONAL = ['games', 'wagers', 'gotw', 'invites', 'challenges'], PAST = ['games', 'wagers', 'challenges'];
 // Collections in season.json: a copy of the current season (plus teams, users, history) that the GitHub workflow
 // refreshes whenever enough has changed. Visitors load that file for free and only read documents changed since.
-const SNAP = ['games', 'wagers', 'gotw', 'invites', 'teams', 'users', 'history'];
+const SNAP = ['games', 'wagers', 'gotw', 'invites', 'teams', 'users', 'history', 'challenges'];
 const live1 = d => !d.deleted;
 // This visitor's own recent saves, laid over whatever the live listeners report until the server catches up
 // (a just-saved doc briefly drops out of "changed since" listeners while its server timestamp is pending).
@@ -94,7 +94,7 @@ export const DIAG = { step: 'start', cache: '', snapT: 0, snapSeason: 0, snapCou
 async function startListeners() {
   const { fs, db } = await fbInit();
   unsubs.forEach(u => u()); unsubs = [];
-  const past = { games: [], wagers: [] }, cur = {}, pastLive = { games: new Map(), wagers: new Map() };
+  const past = { games: [], wagers: [], challenges: [] }, cur = {}, pastLive = { games: new Map(), wagers: new Map(), challenges: new Map() };
   // Past seasons come from archive.json (rebuilt weekly); edits to them made since arrive through the
   // "changed since" listeners and are laid on top, so a fix to an old game doesn't snap back.
   const merge = c => {
@@ -1187,8 +1187,38 @@ export function bankroll(uid, season = D.league.season) {
     b.risked += x.stake; b.net += x.payout || 0; b.balance += x.payout || 0;
     if (x.status === 'won' || x.status === 'cashed') b.w++; else if (x.status === 'lost') b.l++; else b.p++;
   });
+  // Coach-vs-coach challenges: an accepted one holds its Crackers until the game is final, then the winner of the
+  // game takes them. Nothing to settle by hand: it's worked out from the final score.
+  b.held = 0; b.chW = 0; b.chL = 0; b.chNet = 0;
+  // A challenge you sent holds its Crackers while it waits for an answer (until the game locks).
+  (D.challenges || []).filter(c => !c.deleted && c.season === season && ((c.status === 'accepted' && (c.from === uid || c.to === uid))
+    || (c.status === 'pending' && c.from === uid && canChallenge(D.games.find(g => g.id === c.gameId))))).forEach(c => {
+    if (c.status === 'pending') { b.held += c.amount; b.open += c.amount; b.balance -= c.amount; return; }
+    const r = challengeResult(c);
+    if (!r) { b.held += c.amount; b.open += c.amount; b.balance -= c.amount; return; }
+    if (r.winner === uid) { b.balance += c.amount; b.chNet += c.amount; b.chW++; } else { b.balance -= c.amount; b.chNet -= c.amount; b.chL++; }
+  });
   return b;
 }
+/* ---- Coach-vs-coach challenges: one coach puts Crackers on their own game, the other accepts or declines ---- */
+export const CHALLENGE_AMTS = [50, 100, 250, 500, 1000];
+const liveCh = c => !c.deleted && (c.status === 'pending' || c.status === 'accepted');
+// The challenge that counts for a game: an accepted one, or else the latest pending one.
+export function challengeOf(gid) {
+  const cs = (D.challenges || []).filter(c => c.gameId === gid && liveCh(c));
+  return cs.find(c => c.status === 'accepted') || cs.sort((a, b) => (b.ts || 0) - (a.ts || 0))[0] || null;
+}
+export function challengeResult(c) {
+  const g = c && D.games.find(x => x.id === c.gameId);
+  if (!g || c.status !== 'accepted' || !played(g)) return null;
+  const win = +g.homeScore > +g.awayScore ? g.home : g.away;
+  return win === c.fromTeam ? { winner: c.from, loser: c.to } : { winner: c.to, loser: c.from };
+}
+// Can this game take a challenge right now? Both teams coached, not final, bets not locked, this season.
+export function canChallenge(g) {
+  return !!g && g.season === D.league.season && !played(g) && !g.locked && isUserTeam(team(g.home)) && isUserTeam(team(g.away)) && !!team(g.home).uid && !!team(g.away).uid;
+}
+export const challengesFor = uid => (D.challenges || []).filter(c => c.to === uid && c.status === 'pending' && !c.deleted && canChallenge(D.games.find(g => g.id === c.gameId)));
 // League-champion futures: odds from the title simulation, with a bookmaker's margin.
 export function futuresOdds(p) {
   if (!(p >= 0.004)) return null;
@@ -1966,7 +1996,7 @@ function shuffle(a, r) { for (let i = a.length - 1; i > 0; i--) { const j = Math
 /* ---------------- Phone notifications ----------------
    The site only registers this device's push token in the `push` collection. Sending happens in the
    GitHub workflow (free Firebase Cloud Messaging), so there is no server to pay for. */
-export const PUSH_PREFS = [['advance', 'League advances & commissioner news'], ['live', 'OEC goes live on YouTube'], ['mygame', 'My game is about to kick off'], ['invites', 'Kickoff invites & replies'], ['bets', 'One of my bets went final'], ['accolades', 'Accolades & artifacts I earn'], ['records', 'A league record is broken'], ['finals', 'Final scores'], ['league', 'Every league kickoff (reminder to watch)']];
+export const PUSH_PREFS = [['advance', 'League advances & commissioner news'], ['live', 'OEC goes live on YouTube'], ['mygame', 'My game is about to kick off'], ['invites', 'Kickoff invites, challenges & replies'], ['bets', 'One of my bets went final'], ['accolades', 'Accolades & artifacts I earn'], ['records', 'A league record is broken'], ['finals', 'Final scores'], ['league', 'Every league kickoff (reminder to watch)']];
 export const pushDefaults = () => ({ advance: true, live: true, mygame: true, invites: true, bets: true, accolades: true, records: true, finals: true, finalTeams: [], league: false });
 export const pushLocal = () => { try { return JSON.parse(localStorage.getItem('oecPush') || 'null'); } catch (e) { return null; } };
 const pushSave = v => { try { v ? localStorage.setItem('oecPush', JSON.stringify(v)) : localStorage.removeItem('oecPush'); } catch (e) { } };

@@ -5,8 +5,8 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=125';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
+} from './core.js?v=126';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -234,7 +234,7 @@ function gameCard(g, opts = {}) {
     if (l.total != null) chips.push(chip2(`O/U ${l.total} · <b>${tot > l.total ? 'Over' : tot < l.total ? 'Under' : 'Push'}</b>`));
   }
   if (done) foot = `<span class="bf-top"><span class="bf-st">${esc(gWeek(g))} · Final</span>${videoOf(g) ? '<span class="bf-vid">▶ Broadcast</span>' : ''}</span>${chips.length ? `<span class="bf-chips">${chips.join('')}</span>` : ''}`;
-  else { const ko = kickoffOf(g); foot = `${esc(gWeek(g))} · ${ko ? '🕗 ' + esc(fmtKick(ko, true)) : 'Kickoff not set'}${l && l.total != null ? ` · O/U ${l.total}` : ''}${l && !g.lines ? ' · projected' : ''}`; }
+  else { const ko = kickoffOf(g); foot = `${esc(gWeek(g))} · ${ko ? '🕗 ' + esc(fmtKick(ko, true)) : 'Kickoff not set'}${l && l.total != null ? ` · O/U ${l.total}` : ''}${l && !g.lines ? ' · projected' : ''}`; const ch = challengeOf(g.id); if (ch && ch.status === 'accepted') foot += ` · <b class="chal-tag">⚔️ ${Number(ch.amount).toLocaleString()}</b>`; }
   return `<div class="card game bug clickable${opts.gotw || champ ? ' gotw' : ''}${mine ? ' mine' : ''}" data-game="${esc(g.id)}">${champ ? `<span class="ribbon">${champRibbon()}</span>` : opts.gotw ? '<span class="ribbon">★ Game of the Week</span>' : ''}
     ${strip.length || tags ? `<div class="bugstrip">${strip.join('')}${tags}</div>` : ''}
     ${row(a, 'away', ca, aw)}${row(h, 'home', ch, hw)}
@@ -1665,6 +1665,47 @@ function kickSlot(k) {
     <select class="kw" aria-label="Option ${k + 1} time of day">${KICK_WINDOWS.map(w => `<option value="${w[0]}"${w[0] === 'night' ? ' selected' : ''}>${w[1]}</option>`).join('')}<option value="exact">Exact time…</option></select>
     <input type="time" class="kx" aria-label="Option ${k + 1} exact time" hidden></div>`;
 }
+// Coach-vs-coach challenge on a game page. Kept small: one tap to offer, one tap to answer, and it settles itself
+// from the final score (no commissioner work).
+function challengeCard(g) {
+  const c = challengeOf(g.id), me = auth.profile, mine = me && me.teamId && (me.teamId === g.home || me.teamId === g.away);
+  const nm = uid => (D.users.find(u => u.id === uid) || {}).name || 'Coach', amt = c && Number(c.amount).toLocaleString();
+  if (c && c.status === 'accepted') {
+    const r = challengeResult(c);
+    return r ? `<div class="card chal done"><span class="chal-ic" aria-hidden="true">⚔️</span><div><b>${esc(nm(r.winner))}</b> won the ${amt}-Cracker challenge against ${esc(nm(r.loser))}.</div></div>`
+      : `<div class="card chal on"><span class="chal-ic" aria-hidden="true">⚔️</span><div><b>${amt} Crackers on the line.</b> ${esc(c.fromName)} challenged ${esc(c.toName)}, and the winner of this game takes it.</div></div>`;
+  }
+  if (!mine || !canChallenge(g)) return '';
+  const opp = team(me.teamId === g.home ? g.away : g.home), bal = bankroll(me.id).balance;
+  if (c && c.to === me.id) return `<div class="card chal ask"><span class="chal-ic" aria-hidden="true">⚔️</span><div><div><b>Coach ${esc(c.fromName)}</b> challenged you: <b>${amt} Crackers</b> on this game, winner takes it.</div>
+    <div class="row" style="margin-top:8px">${bal >= c.amount ? `<button class="gold sm" data-chal="accept" data-cid="${esc(c.id)}">Accept</button>` : `<span class="muted small">You need ${amt} Crackers to accept.</span>`}<button class="ghost sm" data-chal="decline" data-cid="${esc(c.id)}">Decline</button></div></div></div>`;
+  if (c && c.from === me.id) return `<div class="card chal"><span class="chal-ic" aria-hidden="true">⚔️</span><div>You challenged Coach ${esc(c.toName)} for <b>${amt} Crackers</b>. Waiting on an answer. <button class="ghost sm" data-chal="cancel" data-cid="${esc(c.id)}" style="margin-left:6px">Cancel</button></div></div>`;
+  const amts = CHALLENGE_AMTS.filter(a => a <= bal);
+  return `<details class="card chal new"><summary><span class="chal-ic" aria-hidden="true">⚔️</span><span><b>Challenge Coach ${esc(opp.coach)}</b><small>Put Crackers on this game. Winner takes it.</small></span></summary>
+    <p class="muted small" style="margin:10px 0 8px">Pick an amount or type your own. If ${esc(opp.coach)} accepts, it's settled automatically when the score goes in. Your Crackers are held until then.</p>
+    <div class="chal-amts">${amts.length ? amts.map(a => `<button class="sm" data-chal="new" data-gid="${esc(g.id)}" data-amt="${a}">${a.toLocaleString()}</button>`).join('') : ''}${bal >= 10 ? `<span class="chal-other-wrap"><input type="number" class="chal-other" inputmode="numeric" min="10" max="${Math.min(5000, bal)}" step="1" placeholder="Other" aria-label="Other amount"><button class="gold sm" data-chal="new" data-gid="${esc(g.id)}" data-other="1">Send</button></span>` : '<span class="muted small">Not enough Crackers right now.</span>'}</div><p class="muted small" style="margin:6px 0 0">Any amount from 10 to ${Math.min(5000, bal).toLocaleString()}.</p></details>`;
+}
+async function challengeAct(t) {
+  const me = auth.profile; if (!me) { location.hash = '#account'; return; }
+  try {
+    if (t.dataset.chal === 'new') {
+      const g = D.games.find(x => x.id === t.dataset.gid); if (!g || !canChallenge(g)) return;
+      const box = t.dataset.other ? t.closest('.chal')?.querySelector('.chal-other') : null, amt = box ? Math.floor(+box.value) : +t.dataset.amt;
+      if (box && (!box.value.trim() || !(amt >= 10 && amt <= 5000))) { box.focus(); return alert('Type a whole number of Crackers from 10 to 5,000.'); }
+      const mineT = me.teamId, opp = team(g.home === mineT ? g.away : g.home);
+      if (bankroll(me.id).balance < amt) return alert('Not enough Crackers for that.');
+      if (!confirm(`Challenge Coach ${opp.coach} for ${amt.toLocaleString()} Crackers on this game?`)) return;
+      const id = `${g.id}_${me.id.slice(0, 6)}_${Date.now().toString(36)}`;
+      await put('challenges', id, { gameId: g.id, season: g.season, week: g.week, from: me.id, to: opp.uid, fromName: team(mineT).coach || me.name, toName: opp.coach, fromTeam: mineT, toTeam: opp.id, amount: amt, status: 'pending', ts: Date.now() });
+    } else {
+      const c = (D.challenges || []).find(x => x.id === t.dataset.cid); if (!c) return;
+      const st = { accept: 'accepted', decline: 'declined', cancel: 'cancelled' }[t.dataset.chal];
+      if (st === 'accepted' && bankroll(me.id).balance < c.amount) return alert(`You need ${c.amount} Crackers to accept.`);
+      await put('challenges', c.id, { status: st, respondedAt: Date.now() });
+    }
+    route();
+  } catch (e) { alert('That didn\'t go through: ' + friendlyError(e)); }
+}
 function kickoffCard(g) {
   const me = auth.profile, mineTeam = me && me.teamId && (me.teamId === g.home || me.teamId === g.away);
   const inv = kickoffInvite(g), pend = pendingInvites(g), commish = isCommish(), done = played(g);
@@ -2109,6 +2150,8 @@ function todoCard(me, T) {
   // Each item is either waiting on you or already done for this stage of the season, so the list follows the calendar
   // (preseason picks in Week 1, awards ballot in bowl season…) and shows what you've already checked off.
   const add = (href, icon, color, label, help, done = false) => items.push({ href, icon, color, label, help, done });
+  const chs = challengesFor(me.id);
+  if (chs.length) add(`#game/${chs[0].gameId}`, I.bet, '#f5b82e', `Answer Coach ${chs[0].fromName}'s challenge`, `${Number(chs[0].amount).toLocaleString()} Crackers on your game. Accept or decline.`);
   const inv = invitesFor(me.id);
   if (inv.length) add(`#game/${inv[0].gameId}`, I.clock, '#6fa8ff', inv.length === 1 ? 'Answer a kickoff invite' : `Answer ${inv.length} kickoff invites`, 'Another coach proposed a time for your game');
   const g = nextGameOf(T.id);
@@ -2453,7 +2496,9 @@ function finalTeamsPicker(sel) {
 }
 // Tapping a notification while the site is already open: the service worker sends the page to show.
 // Pick up a new version of the notification worker right away (iPhones otherwise keep the old one for a while).
-if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { });
+// The same worker keeps the site's files on the phone so the app opens instantly (see push-sw.js); it's set up for
+// everyone once the page has loaded, and checked for a newer version each visit.
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('push-sw.js').then(r => r.update()).catch(() => { }));
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
   const h = e.data && e.data.type === 'oec-open' && e.data.hash;
   if (h && /^#[\w/-]+$/.test(h)) { if (location.hash === h) route(); else location.hash = h; scrollTo(0, 0); }
@@ -2829,6 +2874,7 @@ PAGES.game = function (id) {
       ${l && !g.forfeit ? (done ? probBar(g, l, done) + finalLines(g, l, A, H) : `<div class="gp-odds"><div><span>Spread</span><b>${l.spread === 0 ? 'PK' : esc(fav.abbr || fav.name) + ' ' + fmtLine(-Math.abs(l.spread))}</b></div><div><span>Total</span><b>O/U ${l.total}</b></div>
         <div><span>Moneyline</span><b>${esc(A.abbr)} ${fmtOdds(l.mlAway)}</b><b>${esc(H.abbr)} ${fmtOdds(l.mlHome)}</b></div></div>${l.ttHome != null ? `<p class="muted small" style="margin:6px 0 0;text-align:center">Team totals: <b>${esc(A.abbr)} ${l.ttAway}</b> · <b>${esc(H.abbr)} ${l.ttHome}</b></p>` : ''}`) + (done ? '' : probBar(g, l, done)) : ''}
       ${canBet ? `<button class="gold" data-betgame="${g.week}" style="margin-top:12px">Bet this game${g.type === 'ccg' ? ` · +${Math.round((CCG_BOOST - 1) * 100)}% boost` : isOpener(g) ? ` · +${Math.round((OPENER_BOOST - 1) * 100)}% ML boost` : isGotw ? ` · +${Math.round((GOTW_BOOST - 1) * 100)}% boost` : ''} →</button>` : ''}${ko.ctl}</div>
+    ${challengeCard(g)}
     ${done ? broadcastCard(g) : ''}
     ${l && !g.forfeit ? winChart(g, A, H) : ''}
     ${(() => { const air = done ? aiRecap(g) : null; if (done && !AI.moms && videosOf(g).length) loadMoments();
@@ -2895,6 +2941,8 @@ function acctHtml(p) {
   }
   const bal = openBallots();
   if (bal.length) bits.unshift(`<a class="nextg votepill" href="${esc(bal[0].href)}">🗳️ ${bal.length === 1 ? 'Vote: ' + esc(bal[0].label) : bal.length + ' votes open'} ›</a>`);
+  const chs = p ? challengesFor(p.id) : [];
+  if (chs.length) bits.unshift(`<a class="nextg chalpill" href="#game/${esc(chs[0].gameId)}">⚔️ Challenge from ${esc(chs[0].fromName)} ›</a>`);
   const inv = p ? invitesFor(p.id) : [];
   if (inv.length) bits.unshift(`<a class="nextg kinvpill" href="#game/${esc(inv[0].gameId)}">📅 ${inv.length === 1 ? 'Kickoff invite' : inv.length + ' kickoff invites'} ›</a>`);
   return `<div class="greet"><div class="hello">${hello}</div>${bits.length ? `<div class="gsub">${bits.join('')}</div>` : ''}</div>
@@ -3056,7 +3104,8 @@ function pullToRefresh() {
     const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Release for a fresh snap' : 'Pull to refresh'; ind.querySelector('.ptr-ic').style.transform = `rotate(${Math.min(dy, 120) * 3}deg)`; }, { passive: true });
   addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Running it back…'; setTimeout(() => runItBack('INSTANT REPLAY', 'BACK FROM THE REPLAY'), 120); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
 }
-document.addEventListener('click', e => { route.leaveY = scrollY; if (e.target.closest('[data-search]')) { e.preventDefault(); openSearch(); } else if (e.target.closest('.qs-it')) setTimeout(() => { $('#modal').innerHTML = ''; }, 0); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('chal-other')) { e.preventDefault(); const b = e.target.parentElement.querySelector('[data-other]'); if (b) challengeAct(b); } });
+document.addEventListener('click', e => { const ch = e.target.closest('[data-chal]'); if (ch) { e.preventDefault(); e.stopPropagation(); challengeAct(ch); return; } route.leaveY = scrollY; if (e.target.closest('[data-search]')) { e.preventDefault(); openSearch(); } else if (e.target.closest('.qs-it')) setTimeout(() => { $('#modal').innerHTML = ''; }, 0); }, true);
 async function reload() { await loadAll(); refreshProfile(); if (D.league.awards?.open && auth.user) await loadBallots(false); if (picksOpen() && auth.user) await loadPicks(); route(); }
 
 document.addEventListener('click', async e => {

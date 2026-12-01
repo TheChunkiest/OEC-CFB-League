@@ -201,6 +201,38 @@ service cloud.firestore {
       allow delete: if isCommish();
     }
 
+    // Coach-vs-coach challenges: a coach puts Crackers on their own game against the other team's coach, who
+    // accepts or declines. The sender can cancel while it's waiting. Nothing can change once the game is locked or
+    // final; the site settles it from the final score, so it never needs to be written again.
+    function validChallenge(d) {
+      let L = league();
+      let g = gameOf(d.gameId);
+      let me = userDoc().data;
+      let opp = me.teamId == g.home ? g.away : g.home;
+      return isCoach() && d.from == request.auth.uid && d.status == 'pending'
+        && d.keys().hasOnly(['gameId', 'season', 'week', 'from', 'to', 'fromName', 'toName', 'fromTeam', 'toTeam', 'amount', 'status', 'ts', 'upd'])
+        && d.amount is int && d.amount >= 10 && d.amount <= 5000
+        && g.season == L.season && g.get('homeScore', null) == null && g.get('locked', false) != true
+        && d.season == g.season && d.week == g.week
+        && (me.teamId == g.home || me.teamId == g.away) && d.fromTeam == me.teamId && d.toTeam == opp
+        && d.to != '' && d.to == get(/databases/$(database)/documents/teams/$(opp)).data.uid;
+    }
+    function challengeUpdate() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = n.diff(o).affectedKeys();
+      let g = gameOf(o.gameId);
+      return signedIn() && g.get('homeScore', null) == null && g.get('locked', false) != true && ch.hasOnly(['status', 'respondedAt', 'upd'])
+        && ((o.status == 'pending' && request.auth.uid == o.to && n.status in ['accepted', 'declined'])
+          || (o.status == 'pending' && request.auth.uid == o.from && n.status == 'cancelled'));
+    }
+    match /challenges/{id} {
+      allow read: if true;
+      allow create: if validChallenge(request.resource.data);
+      allow update: if isCommish() || challengeUpdate();
+      allow delete: if isCommish();
+    }
+
     // Game of the Week votes: cast during week N for a game in week N+1. Doc id = season_week_uid.
     match /gotw/{id} {
       allow read: if true;
