@@ -253,7 +253,25 @@ jobs:
                       tok = d.get('nextPageToken')
                       if not tok: return out
               sent = 0
+              # Everything a device should get in one run is collected first, then sent as ONE notification
+              # (several finals, or a final plus an accolade, arrive as a single short digest instead of a flood).
+              outbox = {}
               def send(dev, title, body, url, tag=None):
+                  o = outbox.setdefault(dev['id'], {'dev': dev, 'items': []})
+                  if not any(x[0] == title and x[1] == body for x in o['items']): o['items'].append((title, body, url, tag or ''))
+              def flush():
+                  for o in outbox.values():
+                      it = o['items']
+                      if not it: continue
+                      if len(it) == 1: push(o['dev'], *it[0]); continue
+                      fin = [x for x in it if x[3].startswith('f')]
+                      line = lambda x: (x[1].replace('Final: ', '').split(' · ')[0] if x[3].startswith('f') else x[0])
+                      title = f'🏁 {len(it)} final scores' if len(fin) == len(it) else f'🏈 OEC Hub · {len(it)} updates'
+                      lines = [line(x) for x in it[:4]] + ([f'+{len(it) - 4} more'] if len(it) > 4 else [])
+                      urls = {x[2] for x in it}
+                      push(o['dev'], title, '\n'.join(lines), urls.pop() if len(urls) == 1 else link + ('#schedule' if len(fin) == len(it) else '#home'), 'dg' + str(int(now) // 1000))
+                  outbox.clear()
+              def push(dev, title, body, url, tag=None):
                   nonlocal sent
                   msg = {'message': {'token': dev['token'], 'data': {'title': title, 'body': body, 'link': url, 'tag': tag or ''},
                          'webpush': {'headers': {'Urgency': 'high', 'TTL': '21600'}}}}
@@ -355,23 +373,27 @@ jobs:
                         st['liveManual'] = lv['since']
                     # Kickoff reminders (GitHub runs every 5 to 15 minutes, so remind anything starting within 45)
                     sk = st.setdefault('kick', {})
+                    # Games starting at the same time (two games "Tuesday Night") share ONE league reminder.
+                    slots = {}
                     for gid, inv in kick.items():
                         t = inv['time']
                         if not (now < t <= now + 45 * 60e3) or sk.get(gid) == t: continue
                         g = game(gid)
                         if not g or g.get('homeScore') is not None: continue
+                        slots.setdefault(t, []).append((gid, g))
+                    for t, gl in sorted(slots.items()):
                         mins = max(1, round((t - now) / 60e3 / 5) * 5)
-                        mu = {uid_of(g.get('home')), uid_of(g.get('away'))} - {None}
-                        m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}"
                         # A day-part kickoff ("Monday Night") is stored as the window's start with :11-:14 seconds.
                         part = {11: 'this morning', 12: 'this afternoon', 13: 'this evening', 14: 'tonight'}.get(int(round((t % 60000) / 1000)))
-                        if part:
-                            to('mygame', f'⏰ Your game is {part}', f'{m} is set for {part}. Get with your opponent and get it in.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
-                            to('league', f'📺 {m} is on {part}', 'Watch for it live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=mu, tag='k' + gid)
-                        else:
-                            to('mygame', f'⏰ Kickoff in about {mins} min', f'Your game, {m}, is coming up.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
-                            to('league', f'📺 {m} kicks off in about {mins} min', 'Watch it live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=mu, tag='k' + gid)
-                        sk[gid] = t
+                        when = part or f'in about {mins} min'
+                        allmu = set()
+                        for gid, g in gl:
+                            mu = {uid_of(g.get('home')), uid_of(g.get('away'))} - {None}; allmu |= mu
+                            m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}"
+                            to('mygame', f'⏰ Your game is {part}' if part else f'⏰ Kickoff in about {mins} min', f'{m}. Get with your opponent and get it in.' if part else f'{m} is coming up.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
+                            sk[gid] = t
+                        ms = ', '.join(f"{ab(g.get('away'))} @ {ab(g.get('home'))}" for _, g in gl)
+                        to('league', f'📺 On {when}: {ms}' if len(gl) > 1 else f"📺 {ms} {'is on ' + part if part else 'kicks off in about ' + str(mins) + ' min'}", 'Watch live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=allmu, tag='k' + gl[0][0])
                     st['kick'] = {k: v for k, v in sk.items() if v > now - 24 * 3600e3}
                     # Kickoff invites sent, and replies to them
                     new = query('invites', 'ts', 'GREATER_THAN', int(st.get('inv') or now))
@@ -468,10 +490,11 @@ jobs:
                         if tot >= 85: return f'🔥 Shootout: {wa} outguns {la}', body
                         if tot <= 24: return f'🧱 Defensive battle: {wa} wins', body
                         return f'🏈 Final: {matchup}', body
+                    fpost = []
                     for g in finals:
                         if g['id'] in fsent: continue
                         title, body = headline(g)
-                        feed(title, body, f"{link}#game/{g['id']}")
+                        fpost.append((title, body, f"{link}#game/{g['id']}"))
                         for d in devs():
                             p = d.get('prefs') or {}
                             if not p.get('finals', True): continue
@@ -479,6 +502,8 @@ jobs:
                             if ft and g.get('home') not in ft and g.get('away') not in ft: continue
                             send(d, title, body, f"{link}#game/{g['id']}", 'f' + g['id'])
                         fsent[g['id']] = int(now)
+                    if len(fpost) == 1: feed(*fpost[0])
+                    elif fpost: feed(f'🏁 {len(fpost)} final scores', '\n'.join(f'**{t}**: {b.replace("Final: ", "")}' for t, b, _ in fpost), link + '#schedule')
                     if finals: st['final'] = max(int(g.get('playedAt') or 0) for g in finals)
                     elif 'final' not in st: st['final'] = int(now)
                     st['finSent'] = {k: v for k, v in fsent.items() if v > now - 14 * 86400e3}
@@ -564,10 +589,12 @@ jobs:
                     except Exception as e: print('discord results skipped:', repr(e)[:200])
                 # Welcome message for devices that just turned notifications on (confirms it works)
                 for d in query('push', 'welcomed', 'EQUAL', False):
-                    send(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
+                    push(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
                     try: call(f"{base}/push/{d['id']}?updateMask.fieldPaths=welcomed", {'fields': {'welcomed': {'booleanValue': True}}}, method='PATCH')
                     except Exception as e: print('welcome flag failed', e)
               finally:
+                try: flush()
+                except Exception as e: print('flush failed', repr(e)[:200])
                 old = None
                 try: old = json.load(open('push-state.json'))
                 except Exception: pass
