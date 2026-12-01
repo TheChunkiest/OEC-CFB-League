@@ -184,6 +184,8 @@ function deskBlock() {
 // The note is signed with the commissioner who posted it and when, for the Home page card.
 const deskSig = () => ({ by: auth.profile?.name || '', at: Date.now() });
 const deskValue = () => ST.desk === 'yes' && $('#deskText')?.value.trim() ? { show: true, text: $('#deskText').value.trim(), ...deskSig() } : { show: false, text: '' };
+// A Discord report is either a score (h and a) or a force win (ff = 'home' or 'away').
+const hasReport = g => !!(g.reported && (g.reported.ff === 'home' || g.reported.ff === 'away' || (g.reported.h != null && g.reported.a != null)));
 function scoreRows(games, dr) {
   return games.map(g => {
     const l = lineOf(g), d = dr && dr.scores[g.id];
@@ -200,8 +202,9 @@ function scoreRows(games, dr) {
     // with a one-line summary of where they stand.
     const sum = [played(g) ? '' : ko ? '🕗 ' + esc(fmtKick(ko, true)) : '🕗 No kickoff set', played(g) ? '' : g.locked ? '🔒 Bets locked' : '🎟️ Bets open', ff ? '⚠️ Forfeit win' : ''].filter(Boolean).join(' · ') || 'Final · mark a forfeit';
     // A score someone posted in the Discord results thread (read by the notification job): one tap fills it in.
-    const rp = !played(g) && g.reported && g.reported.h != null && g.reported.a != null ? g.reported : null;
-    const rep = rp ? `<div class="dsc-rep"><span>💬 Discord${rp.by ? ` · ${esc(rp.by)}` : ''}: <b>${esc(team(g.away).abbr)} ${esc(rp.a)}, ${esc(team(g.home).abbr)} ${esc(rp.h)}</b></span><button class="sm" data-act="useReport" data-g="${esc(g.id)}">Fill in</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button></div>` : '';
+    const rp = !played(g) && hasReport(g) ? g.reported : null;
+    const rpTxt = rp && (rp.ff ? `${esc(team(g[rp.ff]).abbr)} force win` : `${esc(team(g.away).abbr)} ${esc(rp.a)}, ${esc(team(g.home).abbr)} ${esc(rp.h)}`);
+    const rep = rp ? `<div class="dsc-rep"><span>💬 Discord${rp.by ? ` · ${esc(rp.by)}` : ''}: <b>${rpTxt}</b></span><button class="sm" data-act="useReport" data-g="${esc(g.id)}">Fill in</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button></div>` : '';
     return `<div class="card scorecard">${rep}${row('away', av)}${row('home', hv)}
       <div class="meta sc-line">${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b> · ` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
       <details class="sc-more"${ff ? ' open' : ''}><summary><div class="sumrow"><em>${sum}</em><span>Edit</span></div></summary>${kick}${lock}
@@ -276,7 +279,7 @@ function wizard() {
     const g = wizGames(), cur = g.filter(x => x.week === W), late = g.filter(x => x.week < W);
     return `${stepper(1)}<div class="card"><h2>${wkName(W)} results</h2><p class="muted small" style="margin:0">Enter every score as games finish. <b>Save scores now</b> locks those games and grades their bets mid-week; <b>Next</b> moves on to the Top 25 and advancing. Kickoff times, single-game bet locks and forfeits are under <b>Edit</b> on each game.</p>${lg.bettingOpen ? `<div class="row" style="margin-top:8px"><button class="sm ghost" data-act="lockWeek">🔒 Lock every ${wkName(W)} game</button><span class="muted small">Other weeks and the title game stay open.</span></div>` : ''}
 </div>
-      ${(() => { const n = g.filter(x => !played(x) && x.reported && x.reported.h != null).length; return n ? `<div class="notice row spread"><span>💬 ${n} score${n === 1 ? ' was' : 's were'} posted in the Discord results thread.</span><button class="sm" data-act="useReport" data-g="*">Fill in ${n === 1 ? 'it' : 'all ' + n}</button></div>` : ''; })()}
+      ${(() => { const n = g.filter(x => !played(x) && hasReport(x)).length; return n ? `<div class="notice row spread"><span>💬 ${n} score${n === 1 ? ' was' : 's were'} posted in the Discord results thread.</span><button class="sm" data-act="useReport" data-g="*">Fill in ${n === 1 ? 'it' : 'all ' + n}</button></div>` : ''; })()}
       ${late.length ? `<div class="notice">⚠️ ${late.length} earlier game${late.length === 1 ? ' is' : 's are'} still missing a result. Enter ${late.length === 1 ? 'it' : 'them'} here too.</div>${scoreRows(late, dr)}` : ''}
       ${cur.length ? scoreRows(cur, dr) : '<div class="card empty">No games scheduled this week. Add them on Scores &amp; Schedule, or continue.</div>'}
       <div class="card row spread"><button class="ghost" data-act="wizSave">Save scores now</button><button data-act="wizNext">Next: set up ${nextLbl} →</button></div>`;
@@ -783,8 +786,10 @@ const ACT = {
   runBooks() { ST.booksAt = Date.now(); stay(); },
   booksChart(t) { ST.booksChart = t.dataset.c; stay(); },
   useReport(t) {   // copy Discord-reported scores into the score boxes; saving still goes through Save scores / Next
-    const gs = t.dataset.g === '*' ? D.games.filter(g => !played(g) && g.reported && g.reported.h != null && $(`[data-sc="${g.id}"]`)) : [D.games.find(g => g.id === t.dataset.g)].filter(Boolean);
-    gs.forEach(g => { const a = $(`[data-sc="${g.id}"][data-side="away"]`), h = $(`[data-sc="${g.id}"][data-side="home"]`); if (a) a.value = g.reported.a; if (h) h.value = g.reported.h; });
+    const gs = t.dataset.g === '*' ? D.games.filter(g => !played(g) && hasReport(g) && $(`[data-sc="${g.id}"]`)) : [D.games.find(g => g.id === t.dataset.g)].filter(g => g && hasReport(g));
+    gs.forEach(g => { const r = g.reported, a = $(`[data-sc="${g.id}"][data-side="away"]`), h = $(`[data-sc="${g.id}"][data-side="home"]`), f = $(`[data-ff="${g.id}"]`);
+      if (r.ff) { if (f) { f.value = r.ff; f.closest('details')?.setAttribute('open', ''); } if (a) a.value = ''; if (h) h.value = ''; }
+      else { if (a) a.value = r.a; if (h) h.value = r.h; if (f) f.value = ''; } });
     try { if (ST.step === 1) collectScores(); } catch (e) { /* a tie is caught again on save */ }   // keep them if the page redraws
     flash(gs.length ? `Filled in ${gs.length} score${gs.length === 1 ? '' : 's'} from Discord. Check ${gs.length === 1 ? 'it' : 'them'}, then save.` : 'Nothing to fill in.');
   },
