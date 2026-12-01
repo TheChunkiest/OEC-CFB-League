@@ -123,6 +123,12 @@ jobs:
           except Exception: arch_age = 1e18
           try: arch_season = json.load(open('archive.json')).get('season')
           except Exception: arch_season = None
+          def slim(d):
+              # Alt-spread price ladders only matter until a game is final; drop them from the snapshots after that.
+              ln = d.get('lines')
+              if isinstance(ln, dict) and 'alt' in ln and (d.get('homeScore') is not None or not ln.get('alt')):
+                  d = dict(d); d['lines'] = {k: v for k, v in ln.items() if k != 'alt'}
+              return d
           def rebuild_archive():
             lg = LG; cur = int(lg.get('season') or 0); fs0 = int(lg.get('firstSeason') or 2026)
             def past(col):
@@ -134,7 +140,7 @@ jobs:
                     x = row.get('document')
                     if not x: continue
                     f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
-                return sorted((d for d in out if not d.get('deleted')), key=lambda d: d['id'])
+                return sorted((slim(d) for d in out if not d.get('deleted')), key=lambda d: d['id'])
             if cur:
                 arch = {'generatedAt': int(now), 'season': cur, 'seasons': list(range(fs0, cur)), 'games': past('games'), 'wagers': past('wagers'), 'challenges': past('challenges')}
                 old_arch = {}
@@ -203,7 +209,7 @@ jobs:
                   out = {'season': cur, 'firstSeason': int(LG.get('firstSeason') or 0) or None, 'T': T, 'generatedAt': int(now)}
                   for c in SNAPC:
                       rows = season_docs(c, cur) if c in SEASONALC else docs(c)
-                      out[c] = sorted(({k: v for k, v in d.items() if k != 'upd'} for d in rows if not d.get('deleted')), key=lambda d: d['id'])
+                      out[c] = sorted((slim({k: v for k, v in d.items() if k != 'upd'}) for d in rows if not d.get('deleted')), key=lambda d: d['id'])
                   json.dump(out, open('season.json', 'w'), separators=(',', ':'))
                   print('season.json rebuilt: ' + ', '.join(f'{c} {len(out[c])}' for c in SNAPC))
           except Exception as e:
@@ -877,6 +883,8 @@ jobs:
                                 amt = f"{int(c.get('amount') or 0):,}"
                                 to('invites', '⚔️ You won the challenge', f'+{amt} Crackers from {ln_}.', f"{link}#game/{g['id']}", uids={win}, tag='cw' + g['id'], default=True)
                                 to('invites', '⚔️ Challenge lost', f'{wn} takes the {amt} Crackers.', f"{link}#game/{g['id']}", uids={lose}, tag='cw' + g['id'], default=True)
+                                # The feed's final-score post for this game mentions it too.
+                                fpost[:] = [(t_, b_ + f' ⚔️ {wn} wins the {amt}-Cracker challenge.', u_) if u_.endswith('#game/' + g['id']) else (t_, b_, u_) for t_, b_, u_ in fpost]
                         except Exception as e: print('challenge results skipped:', repr(e)[:150])
                     if len(fpost) == 1: feed(*fpost[0])
                     elif fpost: feed(f'🏁 {len(fpost)} final scores', '\n'.join(f'**{t}**: {b.replace("Final: ", "")}' for t, b, _ in fpost), link + '#schedule')
