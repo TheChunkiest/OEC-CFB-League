@@ -1,11 +1,11 @@
 import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
   team, teamColor, teamColor2, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
-  orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked
+  orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
 , loadAI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=126';
+} from './core.js?v=127';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -615,7 +615,8 @@ const views = {
     const ck = C[ST.booksChart] ? ST.booksChart : 'margin', [, cap, draw] = C[ck];
     return head + `<div class="row" style="margin:10px 0 0;gap:8px">${sel}${when}</div>
       <p class="muted small" style="margin:8px 0 4px">${n} finished game${n === 1 ? '' : 's'}${n < 30 ? ' (small sample: a hint, not a verdict)' : ''}.</p>${verdict}
-      <div class="statgrid">${stat('Favorites won', `${favWon} of ${n}`, `${favExp.toFixed(1)} expected`)}${stat('Favorites covered', `${covered} of ${n}`, `${f1(coverBias)} pts vs spread`)}${stat('Overs–unders', `${overs}–${unders}`, `${f1(totBias)} pts vs total`)}${stat('Avg line miss', `${mae.toFixed(1)} pts`, 'predicted vs final margin')}</div>
+      <div class="statgrid">${stat('Favorites won', `${favWon} of ${n}`, `${favExp.toFixed(1)} expected`)}${stat('Favorites covered', `${covered} of ${n}`, `${f1(coverBias)} pts vs spread`)}${stat('Overs–unders', `${overs}–${unders}`, `${f1(totBias)} pts vs total`)}${stat('Avg line miss', `${mae.toFixed(1)} pts`, 'predicted vs final margin')}${(() => { const ms = marginSwing(); return stat('Margin swing', ms.measured != null ? `±${ms.measured}` : '–', 'final margin vs the model'); })()}</div>
+      ${(() => { const c = calib(), f = x => (x > 0 ? '+' : '') + x.toFixed(1); return `<p class="small bk-auto"><b>Auto-adjusting:</b> new lines use spreads ×${c.b.toFixed(2)} · home field ${f(c.h)} · totals ${f(c.t)} · margin swing ±${c.sig.toFixed(1)} · totals swing ±${c.sigT.toFixed(1)}. <span class="muted">From ${c.n} finished game${c.n === 1 ? '' : 's'} league-wide, held close to the model until the sample grows. These apply the next time lines are posted, and alt spreads use them too.</span></p>`; })()}
       <div class="fchips bk-chips" role="group" aria-label="Chart">${Object.entries(C).map(([k, [l]]) => `<button class="fchip${k === ck ? ' on' : ''}" data-act="booksChart" data-c="${k}">${l}</button>`).join('')}</div>
       <svg viewBox="0 0 ${W} ${H}" class="bk-chart" role="img" aria-label="${esc(C[ck][0])} chart">${draw()}</svg>
       <p class="muted small" style="margin:4px 0 0;text-align:center">${esc(cap)}</p></div>`;

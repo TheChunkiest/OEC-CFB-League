@@ -44,7 +44,15 @@ service cloud.firestore {
     // A pick must match o[market_pick] (a key that isn't there means the pick isn't on the board) and, except for
     // moneylines, v[market]. Lines posted before the maps existed fall back to the longer check below.
     function fastGame(d, ln) {
-      return d.odds == ln.o[d.market + '_' + d.pick] && (d.market == 'ml' || d.line == ln.v[d.market]);
+      return d.market == 'spread' && d.line != ln.v.spread ? altSpread(d, ln)
+        : d.odds == ln.o[d.market + '_' + d.pick] && (d.market == 'ml' || d.line == ln.v[d.market]);
+    }
+    // Alternate spread: any half point up to 10 points from the posted spread, at the price in the ladder saved with
+    // the line (ln.alt.home / ln.alt.away, index 20 = the posted spread). A line or price that isn't there fails.
+    function altSpread(d, ln) {
+      let k = (d.line - ln.v.spread) * 2;
+      return d.pick in ['home', 'away'] && k == math.floor(k) && k >= -20 && k <= 20 && k != 0
+        && d.odds == ln.alt[d.pick][int(k) + 20];
     }
     function oddsKey(m, p) {
       return m == 'ml' ? (p == 'home' ? 'mlHome' : 'mlAway')

@@ -237,7 +237,7 @@ export async function refreshWagers() {
 // coaches plus any spectator who has bet this season.
 export const isSpectator = u => !!u && !u.teamId;
 export const bettors = (season = D.league.season) => D.users.filter(u => u.teamId || D.wagers.some(w => w.uid === u.id && w.season === season && !w.deleted));
-export const selKey = l => l.market === 'future' ? 'future|' + l.pick : l.market === 'wins' ? `wins|${l.team}|${l.pick}` : `${l.market}|${l.gameId}|${l.pick}`;
+export const selKey = l => l.market === 'future' ? 'future|' + l.pick : l.market === 'wins' ? `wins|${l.team}|${l.pick}` : `${l.market}|${l.gameId}|${l.pick}${isAlt(l) ? '|' + l.line : ''}`;
 // Preseason picks (doc id season_uid). While they're open each coach only sees their own; once the season's first
 // game is in they're public, so everyone can see who picked what.
 export async function loadPicks() {
@@ -557,33 +557,119 @@ function juicePair(q) {
   const one = x => { const v = clamp(x + 0.0238, 0.43, 0.6); return v >= 0.5 ? -Math.max(100, round5(100 * v / (1 - v))) : Math.max(100, round5(100 * (1 - v) / v)); };
   return [one(q), one(1 - q)];
 }
-function spreadCover(m, L) {
-  const t = -L; // home must win by more than t
-  if (Number.isInteger(t)) {
-    let home = 1 - Phi((t + 0.5 - m) / SIG), away = Phi((t - 0.5 - m) / SIG);
-    const push0 = 1 - home - away, push = Math.max(push0, KEYS[Math.abs(t)] || 0), k = (1 - push) / (home + away);
-    home *= k; away *= k;
-    return home / (home + away);
-  }
-  return 1 - Phi((t - m) / SIG);
-}
 export function lineFrom(R, g) {
   const H = R[g.home], A = R[g.away]; if (!H || !A) return null;
-  const e = expect(H, A, g.neutral), m = e.h - e.a, p = Phi(m / SIG), T = e.h + e.a;
+  const e0 = expect(H, A, g.neutral), C = calib(), mr = e0.h - e0.a, tr = e0.h + e0.a;
+  const m = mr * C.b + (g.neutral ? 0 : C.h), T = tr + C.t, e = { h: Math.max(3, (T + m) / 2), a: Math.max(3, (T - m) / 2) }, p = Phi(m / C.sig);
   let spread = half(-m);
   for (const k of [3, 7, 10, 14]) if (Math.abs(Math.abs(m) - k) <= 0.6) { spread = m > 0 ? -k : k; break; }
   if (spread === 0) spread = 0;
-  const qh = clamp(spreadCover(m, spread) + clamp(0.004 * (avgLast(H.perf) - avgLast(A.perf)), -0.03, 0.03), 0.3, 0.7);
+  const qh = clamp(coverAt(m, spread, C.sig) + clamp(0.004 * (avgLast(H.perf) - avgLast(A.perf)), -0.03, 0.03), 0.3, 0.7);
   const total = half(T);
-  const qo = clamp(1 - Phi((total - T) / SIG_T) + clamp(0.004 * (avgLast(H.perfT) + avgLast(A.perfT)) / 2, -0.03, 0.03), 0.3, 0.7);
+  const qo = clamp(1 - Phi((total - T) / C.sigT) + clamp(0.004 * (avgLast(H.perfT) + avgLast(A.perfT)) / 2, -0.03, 0.03), 0.3, 0.7);
   const [spreadOddsHome, spreadOddsAway] = juicePair(qh), [overOdds, underOdds] = juicePair(qo);
   // Team totals: each team's own points, on a half-point line so they never push.
   const tt = x => Math.max(3.5, Math.floor(x) + 0.5), ttHome = tt(e.h), ttAway = tt(e.a);
   const qt = (line, exp) => clamp(1 - Phi((line - exp) / SIG_TT), 0.3, 0.7);
   const [ttHomeOver, ttHomeUnder] = juicePair(qt(ttHome, e.h)), [ttAwayOver, ttAwayUnder] = juicePair(qt(ttAway, e.a));
+  const r1 = x => Math.round(x * 10) / 10;
   return { spread, total, mlHome: american(p), mlAway: american(1 - p), pHome: p, spreadOddsHome, spreadOddsAway, overOdds, underOdds,
-    ttHome, ttAway, ttHomeOver, ttHomeUnder, ttAwayOver, ttAwayUnder };
+    ttHome, ttAway, ttHomeOver, ttHomeUnder, ttAwayOver, ttAwayUnder, mr: r1(mr), tr: r1(tr), sg: C.sig };
 }
+/* ---- Alternate spreads ----
+   Every half point up to 10 points either side of the posted spread, priced from the same projection as the main
+   line (team ratings updated by every result, coach history, broadcast luck, recent form), so they move whenever the
+   main line moves. Two things differ from the main spread:
+   - How widely margins swing is measured from finished games against their posted lines (the Books Report's data),
+     pulled toward the model's 19 until there's a real sample. Far-off alt lines depend on that width the most.
+   - Prices aren't held near -110: they run from -1000 to +600; anything longer isn't offered.
+   The ladder is saved with the posted line (so the database can check a bet's price) only on games that can be bet
+   this week, and dropped from the snapshots once a game is final. */
+export const ALT_STEPS = 20, ALT_FAV = -1000, ALT_DOG = 600;
+function PhiInv(p) { let lo = -8, hi = 8; for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (Phi(mid) < p) lo = mid; else hi = mid; } return (lo + hi) / 2; }
+// Projected home margin as of posting, recovered from the posted win chance (pHome = Phi(m / SIG)).
+const marginOf = l => (l.sg || SIG) * PhiInv(clamp(+l.pHome, 0.0005, 0.9995));
+// Self-tuning from results (the Books Report's data, no extra reads: every finished game with the line it was
+// posted with). Each posted line now also saves the model's raw numbers (mr = margin, tr = total, sg = margin swing
+// used), so the fit compares results with the raw model, not with lines it already adjusted. Four corrections, each
+// pulled toward "no change" until there's a real sample (40 imaginary games that match the model exactly):
+//   b   spreads too small/big: actual margin vs raw margin (x1 = no change, kept within 0.85-1.3)
+//   h   home field beyond what the model gives (points, within ±4)
+//   t   totals too low/high (points, within ±6)
+//   sig, sigT  how widely margins and totals land around the line (prices, win chances, alt spreads)
+const PRIOR = 40;
+export function calib() {
+  return cached('calib', () => {
+    const G = D.games.filter(g => played(g) && !g.forfeit && g.lines && g.lines.spread != null && g.lines.pHome != null);
+    const X = G.map(g => { const l = g.lines; return { am: +g.homeScore - +g.awayScore, at: +g.homeScore + +g.awayScore,
+      mr: l.mr ?? marginOf(l), tr: l.tr ?? (l.total != null ? +l.total : null), hn: g.neutral ? 0 : 1 }; });
+    const n = X.length; if (!n) return { b: 1, h: 0, t: 0, sig: SIG, sigT: SIG_T, n: 0, measured: null };
+    // Least squares am = b*mr + h*hn, then shrink.
+    let sxx = 0, sxh = 0, shh = 0, sxy = 0, shy = 0;
+    X.forEach(x => { sxx += x.mr * x.mr; sxh += x.mr * x.hn; shh += x.hn; sxy += x.mr * x.am; shy += x.hn * x.am; });
+    const det = sxx * shh - sxh * sxh;
+    let b = 1, h = 0;
+    if (det > 1e-6) { b = (sxy * shh - shy * sxh) / det; h = (sxx * shy - sxh * sxy) / det; } else if (sxx > 0) b = sxy / sxx;
+    const w = n / (n + PRIOR), nh = X.filter(x => x.hn).length;
+    b = clamp(1 + (b - 1) * w, 0.85, 1.3); h = clamp(h * nh / (nh + PRIOR), -4, 4);
+    const XT = X.filter(x => x.tr != null), nt = XT.length;
+    const t = nt ? clamp(XT.reduce((a, x) => a + x.at - x.tr, 0) / nt * nt / (nt + PRIOR), -6, 6) : 0;
+    const v = X.reduce((a, x) => a + (x.am - b * x.mr - h * x.hn) ** 2, 0) / n;
+    const sig = clamp(Math.sqrt((n * v + PRIOR * SIG * SIG) / (n + PRIOR)), 14, 26);
+    const vT = nt ? XT.reduce((a, x) => a + (x.at - x.tr - t) ** 2, 0) / nt : SIG_T * SIG_T;
+    const sigT = clamp(Math.sqrt((nt * vT + PRIOR * SIG_T * SIG_T) / (nt + PRIOR)), 11, 22);
+    const r1 = x => Math.round(x * 100) / 100;
+    return { b: r1(b), h: r1(h), t: r1(t), sig: r1(sig), sigT: r1(sigT), n, measured: Math.round(Math.sqrt(X.reduce((a, x) => a + (x.am - x.mr) ** 2, 0) / n) * 10) / 10 };
+  });
+}
+export const marginSwing = () => { const c = calib(); return { sig: Math.round(c.sig * 10) / 10, measured: c.measured, n: c.n }; };
+function coverAt(m, L, sig) {
+  const t = -L;
+  if (Number.isInteger(t)) {
+    let home = 1 - Phi((t + 0.5 - m) / sig), away = Phi((t - 0.5 - m) / sig);
+    const push = Math.max(1 - home - away, KEYS[Math.abs(t)] || 0), k = (1 - push) / (home + away);
+    home *= k; away *= k; return home / (home + away);
+  }
+  return 1 - Phi((t - m) / sig);
+}
+const altPrice = q => { const v = clamp(q + 0.0238, 0.005, 0.995); return v >= 0.5 ? -Math.max(100, round5(100 * v / (1 - v))) : Math.max(100, round5(100 * (1 - v) / v)); };
+const fromAmer = o => o < 0 ? -o / (100 - o) : 100 / (o + 100);
+// The ladder for a posted line: home and away prices by step (index 20 = the main spread, left empty).
+export function altLadder(l) {
+  if (!l || l.spread == null || l.pHome == null) return null;
+  const m = marginOf(l), sig = l.sg || calib().sig;
+  // Recent-form lean carried by the main spread's price, so the alt lines next to it line up with it.
+  const fa = l.spreadOddsHome != null ? clamp(fromAmer(l.spreadOddsHome) - 0.0238 - coverAt(m, l.spread, l.sg || SIG), -0.03, 0.03) : 0;
+  const home = [], away = [];
+  for (let k = -ALT_STEPS; k <= ALT_STEPS; k++) {
+    if (!k) { home.push(null); away.push(null); continue; }
+    const q = clamp(coverAt(m, l.spread + k / 2, sig) + fa, 0.002, 0.998), oh = altPrice(q), oa = altPrice(1 - q);
+    home.push(oh); away.push(oa);
+  }
+  // Keep the ladder consistent with the main line: every half point toward a team costs that team at least 5 cents
+  // more than the step before (and pays the other side at least 5 more), starting from the posted spread prices.
+  // On a scale where bigger is a worse price for the bettor: -150 -> 150, -100/+100 -> 100, +150 -> 50.
+  const sc = o => o < 0 ? -o : 200 - o, un = v => v === 100 ? 100 : v > 100 ? -v : 200 - v, C = ALT_STEPS;
+  home[C] = l.spreadOddsHome ?? -110; away[C] = l.spreadOddsAway ?? -110;
+  for (let k = 1; k <= C; k++) {
+    if (sc(home[C + k]) < sc(home[C + k - 1]) + 5) home[C + k] = un(sc(home[C + k - 1]) + 5);
+    if (sc(away[C + k]) > sc(away[C + k - 1]) - 5) away[C + k] = un(sc(away[C + k - 1]) - 5);
+    if (sc(home[C - k]) > sc(home[C - k + 1]) - 5) home[C - k] = un(sc(home[C - k + 1]) - 5);
+    if (sc(away[C - k]) < sc(away[C - k + 1]) + 5) away[C - k] = un(sc(away[C - k + 1]) + 5);
+  }
+  const ok = o => o >= ALT_FAV && o <= ALT_DOG ? o : null;
+  home[C] = away[C] = null;
+  return { home: home.map(ok), away: away.map(ok) };
+}
+// Price of one alt line (home-side spread `line`) for `pick`, or null when it isn't offered.
+export function altOdds(l, pick, line) {
+  if (!l || !l.alt || line == null || l.spread == null) return null;
+  const k = (line - l.spread) * 2; if (!Number.isInteger(k) || !k || Math.abs(k) > ALT_STEPS) return null;
+  const v = (l.alt[pick] || [])[k + ALT_STEPS]; return v == null ? null : v;
+}
+// A spread bet on a line other than the game's posted one.
+export const isAlt = x => x && x.market === 'spread' && x.gameId && x.line != null && (() => { const g = D.games.find(y => y.id === x.gameId); return !!(g && g.lines && g.lines.spread != null && x.line !== g.lines.spread); })();
+const altWanted = (g, week) => g.type === 'ccg' || g.type === 'bowl' || g.week === week;
 // Payout for a spread/total pick (older posted lines without juice fields pay -110).
 export function juiceOf(l, market, pick) {
   const k = market === 'spread' ? (pick === 'home' ? 'spreadOddsHome' : 'spreadOddsAway')
@@ -602,7 +688,7 @@ export const nowUpto = () => D.league.phase === PHASES.REG ? D.league.week + 1 :
 // Ratings used to price a game: for unplayed games in the current season, every result entered so far.
 const priceUpto = g => g.season === D.league.season && !played(g) ? Math.max(g.week, nowUpto() === 999 ? g.week : nowUpto()) : g.week;
 export function lineOf(g) {
-  if (g.lines && g.lines.spread != null) return { ...g.lines, pHome: g.lines.pHome ?? Phi(-g.lines.spread / SIG) };
+  if (g.lines && g.lines.spread != null) return { ...g.lines, pHome: g.lines.pHome ?? Phi(-g.lines.spread / SIG), ...(DEMO && !g.lines.alt && !played(g) && altWanted(g, D.league.week) ? { alt: altLadder({ pHome: Phi(-g.lines.spread / SIG), ...g.lines }) } : {}) };
   return lineFrom(ratings(g.season, priceUpto(g)), g);
 }
 export function freshLine(g) { const l = lineFrom(ratings(g.season, priceUpto(g)), g); if (l) l.pHome = Math.round(l.pHome * 1000) / 1000; return l; }
@@ -1244,7 +1330,7 @@ export function lineKeys(l) {
 export function boardOps(week, season = D.league.season) {
   const L = D.league;
   const ops = D.games.filter(g => g.season === season && g.week >= week && !played(g)).map(g => {
-    const l = freshLine(g), data = { lines: l && { ...l, ...lineKeys(l) } }, h = histPoint(g, l);
+    const l = freshLine(g), data = { lines: l && { ...l, ...lineKeys(l), alt: altWanted(g, week) ? altLadder(l) : null } }, h = histPoint(g, l);
     if (h) data.hist = h;
     return { op: 'set', col: 'games', id: g.id, data };
   });
@@ -1368,7 +1454,12 @@ export async function ensureFutures() {
   if (titleSet(L.season) && L.futures && L.futures.open) await batch([{ op: 'set', col: 'meta', id: 'league', data: { futures: { ...L.futures, open: false } } }]);
   // Once the title game is set, League Champion futures stay closed on purpose: that's not "missing" odds, so don't
   // re-post every line on each visit.
-  if (!missingLines && (L.phase !== PHASES.REG || ((futuresPosted() || titleSet(L.season)) && winsPosted()))) return !!outOps.length;
+  // This week's posted games that don't have alt spreads yet (posted before alt spreads existed): add the ladder for
+  // the line already posted, leaving the main line alone.
+  const altOps = D.games.filter(g => g.season === L.season && altWanted(g, L.week) && !played(g) && g.lines && g.lines.spread != null && g.lines.pHome != null && g.lines.o && !g.lines.alt)
+    .map(g => ({ op: 'set', col: 'games', id: g.id, data: { lines: { alt: altLadder(g.lines) } } }));
+  if (altOps.length && !missingLines) await batch(altOps);
+  if (!missingLines && (L.phase !== PHASES.REG || ((futuresPosted() || titleSet(L.season)) && winsPosted()))) return !!(outOps.length || altOps.length);
   await batch(boardOps(L.week)); return true;
 }
 export function friendlyError(e) {
@@ -1451,7 +1542,7 @@ export function legLabel(l) {
   if (l.market === 'future') return `${ab(l.pick)} to win title`;
   const g = D.games.find(x => x.id === l.gameId) || {}, side = l.pick === 'home' ? g.home : g.away;
   if (l.market === 'ml') return `${ab(side)} ML`;
-  if (l.market === 'spread') return `${ab(side)} ${fmtLine(l.pick === 'home' ? l.line : -l.line)}`;
+  if (l.market === 'spread') return `${ab(side)} ${fmtLine(l.pick === 'home' ? l.line : -l.line)}${isAlt(l) ? ' (alt)' : ''}`;
   if (l.market === 'tth' || l.market === 'tta') return `${ab(l.market === 'tth' ? g.home : g.away)} ${l.pick === 'over' ? 'Over' : 'Under'} ${l.line} team total`;
   return `${l.pick === 'over' ? 'Over' : 'Under'} ${l.line} · ${ab(g.away)} @ ${ab(g.home)}`;
 }
@@ -1470,7 +1561,7 @@ export function wagerLabel(w) {
   if (w.market === 'future') return `${team(w.pick).name} to win Season ${seasonNum(w.season ?? D.league.season)} title (${fmtOdds(w.odds)})`;
   const g = D.games.find(x => x.id === w.gameId) || {}, side = w.pick === 'home' ? g.home : g.away;
   if (w.market === 'ml') return `${team(side).name} ML ${fmtOdds(w.odds)}`;
-  if (w.market === 'spread') return `${team(side).name} ${fmtLine(w.pick === 'home' ? w.line : -w.line)} (${fmtOdds(w.odds)})`;
+  if (w.market === 'spread') return `${team(side).name} ${fmtLine(w.pick === 'home' ? w.line : -w.line)}${isAlt(w) ? ' alt' : ''} (${fmtOdds(w.odds)})`;
   if (w.market === 'tth' || w.market === 'tta') return `${team(w.market === 'tth' ? g.home : g.away).name} ${w.pick === 'over' ? 'Over' : 'Under'} ${w.line} team total (${fmtOdds(w.odds)})`;
   return `${w.pick === 'over' ? 'Over' : 'Under'} ${w.line} (${fmtOdds(w.odds)}) — ${team(g.away).abbr || team(g.away).name} @ ${team(g.home).abbr || team(g.home).name}`;
 }
@@ -1923,6 +2014,24 @@ export function storylines() {
   const cash = D.wagers.filter(w => w.season === s && w.status === 'won' && lastWeekOf(w) === lw).sort((a, b) => (b.payout || 0) - (a.payout || 0))[0];
   if (cash) out.push({ href: cash.market === 'parlay' || !cash.gameId ? '#betting' : '#game/' + cash.gameId, tag: 'Big Cash', title: pk([`${cash.coach} cashes for ${(cash.payout || 0).toLocaleString()} Crackers`, `Payday: ${cash.coach} hits for ${(cash.payout || 0).toLocaleString()}`, `${cash.coach} makes it rain (${(cash.payout || 0).toLocaleString()} Crackers)`]), body: `${wagerLabel(cash)}${cash.market === 'parlay' ? ' hit every leg' : ' came through'}. ${cash.stake.toLocaleString()} risked, ${(cash.stake + (cash.payout || 0)).toLocaleString()} returned.` });
 
+  // Coach vs Coach: a challenge settled last week leads; one riding on this week's games goes in the pool.
+  const chs = (D.challenges || []).filter(c => c.season === s && c.status === 'accepted' && !c.deleted);
+  const chRec = name => { let w = 0, l = 0, n = 0; chs.forEach(c => { const r = challengeResult(c); if (!r) return; const me = c.fromName === name ? c.from : c.toName === name ? c.to : null; if (!me) return; if (r.winner === me) { w++; n += c.amount; } else { l++; n -= c.amount; } }); return { w, l, n }; };
+  const settled = chs.map(c => ({ c, g: D.games.find(x => x.id === c.gameId) })).filter(x => x.g && played(x.g) && !x.g.forfeit && x.g.week === lw && wkIds.has(x.g.id)).sort((a, b) => b.c.amount - a.c.amount)[0];
+  if (settled) {
+    const { c, g } = settled, r = challengeResult(c), wn = r.winner === c.from ? c.fromName : c.toName, ln = r.winner === c.from ? c.toName : c.fromName;
+    const amt = Number(c.amount).toLocaleString(), ws = Math.max(+g.homeScore, +g.awayScore), ls = Math.min(+g.homeScore, +g.awayScore), rr = chRec(wn);
+    const how = r.winner === c.from ? pk([`${c.fromName} threw down the challenge and backed it up`, `${c.fromName} called it, and it paid off`]) : pk([`${c.toName} took the bet and made ${c.fromName} pay for it`, `${c.fromName} picked the wrong coach to challenge`]);
+    out.unshift({ href: '#game/' + g.id, tag: 'Coach vs Coach', teams: [g.home, g.away], title: pk([`${wn} takes ${amt} Crackers off ${ln}`, `Pay up, ${ln}: ${wn} wins the ${amt}-Cracker challenge`, `${wn} wins the game and the side bet`]),
+      body: `${how}: ${ws}-${ls}.${rr.w + rr.l >= 2 ? ` ${wn} is ${rr.w}-${rr.l} in challenges this season (${rr.n >= 0 ? '+' : ''}${rr.n.toLocaleString()}).` : ''}` });
+  }
+  const riding = chs.map(c => ({ c, g: D.games.find(x => x.id === c.gameId) })).filter(x => x.g && !played(x.g) && x.g.week === L.week).sort((a, b) => b.c.amount - a.c.amount)[0];
+  if (riding) {
+    const { c, g } = riding, amt = Number(c.amount).toLocaleString(), l = lineOf(g);
+    const fav = l && l.spread ? (l.spread < 0 ? g.home : g.away) : null, favC = fav ? (fav === c.fromTeam ? c.fromName : c.toName) : null;
+    (settled ? pool : out).unshift({ href: '#game/' + g.id, tag: 'Coach vs Coach', teams: [g.home, g.away], title: pk([`${amt} Crackers on the line: ${c.fromName} vs. ${c.toName}`, `${c.fromName} challenged ${c.toName}, and it's on`, `Side bet: ${c.fromName} and ${c.toName} put ${amt} on it`]),
+      body: `${team(c.fromTeam).name} vs. ${team(c.toTeam).name} in ${wkName(g.week, s)}, winner takes the pot.${favC ? ` The books like ${favC}'s side${l.spread ? ` by ${Math.abs(l.spread)}` : ''}.` : ''}` });
+  }
   // 5) Up Next / Game of the Week (always included).
 
   // Fallbacks so there are always five.
@@ -2182,7 +2291,7 @@ export function earlyCcg() {
   if (champs.length !== 2) return null;
   const [home, away] = orderGroup(champs, s);
   const g = { id: `g${s}_ccg`, season: s, week: (L.finalWeek || 13) + 1, type: 'ccg', home, away, neutral: true, homeScore: null, awayScore: null, early: true };
-  const l = freshLine(g); if (l) { g.lines = { ...l, ...lineKeys(l) }; const h = histPoint(g, l); if (h) g.hist = h; }
+  const l = freshLine(g); if (l) { g.lines = { ...l, ...lineKeys(l), alt: altLadder(l) }; const h = histPoint(g, l); if (h) g.hist = h; }
   return g;
 }
 export async function postEarlyCcg() {

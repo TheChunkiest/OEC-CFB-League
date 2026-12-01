@@ -5,8 +5,8 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=126';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
+} from './core.js?v=127';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -846,7 +846,7 @@ function betRows(g) {
   // A price tile: the label on top (team + line, or O/U number) and the price under it. Your own game shows the
   // prices but they can't be tapped.
   const b = (market, pick, top, odds, extra = '') => own ? `<span class="pick tile off${extra}"><span>${top}</span><b>${fmtOdds(odds)}</b></span>`
-    : `<button class="pick tile${extra}${UI.mode === 'parlay' && UI.legs.some(x => x.gameId === g.id && x.market === market && x.pick === pick) ? ' sel' : ''}" data-bet="${esc(g.id)}|${market}|${pick}"><span>${top}</span><b>${fmtOdds(odds)}</b></button>`;
+    : `<button class="pick tile${extra}${UI.mode === 'parlay' && UI.legs.some(x => x.gameId === g.id && x.market === market && x.pick === pick && !x.alt) ? ' sel' : ''}" data-bet="${esc(g.id)}|${market}|${pick}"><span>${top}</span><b>${fmtOdds(odds)}</b></button>`;
   const mlx = op ? ' boost' : '';
   const strip = [];
   if (own) strip.push('<span class="bugtag mine">YOUR GAME · NO BETTING</span>');
@@ -863,7 +863,7 @@ function betRows(g) {
     <a class="bghead" href="#game/${esc(g.id)}">${row(a, 'away')}${row(h, 'home')}</a>
     ${p ? `<div class="bugbar" style="background:${esc(teamColor(h))}"><i style="width:${p.a}%;background:${esc(teamColor(a))}"></i></div>` : ''}
     <div class="bgmk">
-      <div class="bgcol"><span class="bgh">Spread</span>${b('spread', 'away', esc(a.abbr) + ' ' + fmtLine(-l.spread), juiceOf(l, 'spread', 'away'))}${b('spread', 'home', esc(h.abbr) + ' ' + fmtLine(l.spread), juiceOf(l, 'spread', 'home'))}</div>
+      <div class="bgcol">${l.alt && !own ? (() => { const al = UI.mode === 'parlay' && UI.legs.find(x => x.alt && x.gameId === g.id); return `<span class="bgh bgh-alt">${al ? '' : '<span>Spread</span>'}<button class="altbtn${al ? ' on' : ''}" data-alt="${esc(g.id)}" aria-label="Alternate spreads${al ? ': ' + esc((al.pick === 'home' ? h : a).abbr) + ' ' + fmtLine(al.pick === 'home' ? al.line : -al.line) + ' in your parlay' : ''}">${al ? esc((al.pick === 'home' ? h : a).abbr) + ' ' + fmtLine(al.pick === 'home' ? al.line : -al.line) : 'Alt'}</button></span>`; })() : '<span class="bgh">Spread</span>'}${b('spread', 'away', esc(a.abbr) + ' ' + fmtLine(-l.spread), juiceOf(l, 'spread', 'away'))}${b('spread', 'home', esc(h.abbr) + ' ' + fmtLine(l.spread), juiceOf(l, 'spread', 'home'))}</div>
       <div class="bgcol"><span class="bgh">Moneyline${op ? ' <i class="bgboost">+' + Math.round((OPENER_BOOST - 1) * 100) + '%</i>' : ''}</span>${b('ml', 'away', esc(a.abbr), l.mlAway, mlx)}${b('ml', 'home', esc(h.abbr), l.mlHome, mlx)}</div>
       <div class="bgcol"><span class="bgh">Total</span>${b('total', 'over', 'Over ' + l.total, juiceOf(l, 'total', 'over'))}${b('total', 'under', 'Under ' + l.total, juiceOf(l, 'total', 'under'))}</div>
     </div>
@@ -1509,19 +1509,20 @@ function showFutureSlip(tid) {
 const legGroup = l => l.market === 'future' ? 'future' : l.market === 'wins' ? 'wins:' + l.team
   : `${l.market === 'ml' || l.market === 'spread' ? 'side' : 'pts'}:${l.gameId}`;
 const legWeek = l => { if (l.market === 'future') return 'Title'; if (l.market === 'wins') return 'Wins'; const g = D.games.find(x => x.id === l.gameId); return !g ? 'Wk ?' : g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkShort(g.week, g.season); };
-function legFor(gid, market, pick, tid) {
+function legFor(gid, market, pick, tid, altLine) {
   if (ownLeg({ gameId: gid, market, pick, team: tid })) return null;
   if (market === 'wins') { const r = winsBoard().find(x => x.id === tid); return r && r.o ? { gameId: '', market, pick, team: tid, line: r.o.line, odds: pick === 'over' ? r.o.over : r.o.under } : null; }
   if (market === 'future') { const r = futuresBoard().find(x => x.id === pick); return r && r.odds != null ? { gameId: '', market, pick, line: null, odds: r.odds } : null; }
   const g = D.games.find(x => x.id === gid), l = g && lineOf(g); if (!l) return null;
   if ((market === 'tth' || market === 'tta') && lineVal(l, market) == null) return null;
+  if (market === 'spread' && altLine != null && altLine !== l.spread) { const o = altOdds(l, pick, altLine); return o == null ? null : { gameId: gid, market, pick, line: altLine, odds: o, alt: true }; }
   return { gameId: gid, market, pick, line: lineVal(l, market), odds: market === 'ml' ? (pick === 'home' ? l.mlHome : l.mlAway) : juiceOf(l, market, pick) };
 }
 // One spread-or-moneyline pick and one total per game; one League Champion pick per parlay.
 function toggleLeg(gid, market, pick, tid) {
   const grp = legGroup({ market, team: tid, gameId: gid });
   const i = UI.legs.findIndex(x => legGroup(x) === grp);
-  if (i >= 0 && UI.legs[i].market === market && UI.legs[i].pick === pick) { UI.legs.splice(i, 1); route(); return; }
+  if (i >= 0 && UI.legs[i].market === market && UI.legs[i].pick === pick && !UI.legs[i].alt) { UI.legs.splice(i, 1); route(); return; }
   const leg = legFor(gid, market, pick, tid); if (!leg) return;
   if (i >= 0) UI.legs[i] = leg;
   else if (UI.legs.length >= MAX_LEGS) return alert(`Parlays max out at ${MAX_LEGS} legs.`);
@@ -1537,11 +1538,66 @@ function parlayBar() {
   el.innerHTML = `<div><b>PARLAY · ${n} leg${n === 1 ? '' : 's'}</b> <span class="gold">${n >= 2 ? fmtOdds(parlayOdds(UI.legs)) : 'add 1 more'}</span></div>
     <div class="row"><button class="sm ghost" data-act="clearLegs">Clear</button><button class="sm gold" data-act="reviewParlay" ${n < 2 ? 'disabled' : ''}>Review</button></div>`;
 }
+// Alternate spreads: pick a team, slide the line a half point at a time, and the price follows. The main line sits
+// in the middle of the slider (marked); further out pays more on one side and less on the other.
+function altSteps(l, pick) {
+  // Every offered line for this team, ordered by the team's own number (e.g. -20.5 … +9.5), with the main line.
+  const out = [];
+  for (let k = -ALT_STEPS; k <= ALT_STEPS; k++) {
+    const line = l.spread + k / 2, odds = k ? altOdds(l, pick, line) : juiceOf(l, 'spread', pick);
+    if (odds != null) out.push({ k, line, odds, mine: pick === 'home' ? line : -line });
+  }
+  return out.sort((a, b) => a.mine - b.mine);
+}
+function showAlt(gid, pick, line) {
+  const me = auth.profile; if (!me) { location.hash = '#account'; return; }
+  const g = D.games.find(x => x.id === gid), l = g && lineOf(g); if (!l || !l.alt || ownGame(g)) return;
+  const cur = UI.legs.find(x => x.alt && x.gameId === gid);
+  pick = pick || (cur && cur.pick) || (l.spread <= 0 ? 'home' : 'away');
+  const st = altSteps(l, pick); if (!st.length) return;
+  if (line == null) line = cur && cur.pick === pick ? cur.line : l.spread;
+  let i = st.findIndex(x => x.line === line); if (i < 0) i = st.findIndex(x => x.k === 0);
+  UI.alt = { gid, pick, st };
+  const t = team(pick === 'home' ? g.home : g.away), o = team(pick === 'home' ? g.away : g.home), main = st.findIndex(x => x.k === 0);
+  const side = s2 => { const tt = team(s2 === 'home' ? g.home : g.away); return `<button class="altside${s2 === pick ? ' on' : ''}" data-altpick="${s2}">${teamPlate(tt)}<b>${esc(tt.name)}</b></button>`; };
+  const mainPct = st.length > 1 ? main / (st.length - 1) * 100 : 50;
+  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card altsheet">
+    <h2>Alternate Spreads</h2><p class="muted small" style="margin:-4px 0 10px">${esc(team(g.away).name)} @ ${esc(team(g.home).name)} · ${esc(wkOf(g))}</p>
+    <div class="altsides">${side('away')}${side('home')}</div>
+    <div class="altread"><div><span class="altteam">${esc(t.abbr || t.name)}</span> <b id="altLine"></b></div><b id="altOdds" class="gold"></b></div>
+    <p id="altNote" class="muted small altnote"></p>
+    <div class="altslide"><button class="altstep" data-altstep="-1" aria-label="Fewer points">−</button>
+      <div class="altrange"><i class="altmain" style="left:calc(${mainPct.toFixed(2)}% + ${(13 - mainPct * 0.26).toFixed(1)}px)" title="Main line"></i>
+        <input id="altRange" type="range" min="0" max="${st.length - 1}" step="1" value="${i}" aria-label="Spread for ${esc(t.name)}"></div>
+      <button class="altstep" data-altstep="1" aria-label="More points">+</button></div>
+    <div class="altends muted small"><span>${esc(t.abbr)} ${fmtLine(st[0].mine)} · ${fmtOdds(st[0].odds)}</span><span>Main ${fmtLine(st[main]?.mine)}</span><span>${esc(t.abbr)} ${fmtLine(st[st.length - 1].mine)} · ${fmtOdds(st[st.length - 1].odds)}</span></div>
+    <div class="row" style="margin-top:14px"><button class="gold" data-altgo="1">${UI.mode === 'parlay' ? 'Add to parlay' : 'Bet this line'}</button><button class="ghost" data-close="1">Close</button></div>
+  </div></div>`;
+  altShow(i);
+}
+function altShow(i) {
+  const A = UI.alt, x = A && A.st[i]; if (!x) return;
+  const g = D.games.find(y => y.id === A.gid), o = team(A.pick === 'home' ? g.away : g.home), n = Math.abs(x.mine);
+  $('#altLine').textContent = fmtLine(x.mine); $('#altOdds').textContent = fmtOdds(x.odds);
+  const p = x.odds < 0 ? -x.odds / (100 - x.odds) : 100 / (x.odds + 100), win = x.odds > 0 ? x.odds : Math.round(10000 / -x.odds);
+  $('#altNote').textContent = `${x.mine < 0 ? `Win by ${Math.floor(n) + 1} or more` : x.mine === 0 ? 'Win the game (a tie pushes)' : Number.isInteger(n) ? `Win, or lose by ${n - 1} or less` : `Win, or lose by ${Math.floor(n)} or less`}${Number.isInteger(n) && n ? ` (${n} is a push)` : ''} vs ${o.abbr || o.name} · 100 wins ${win} · ${Math.round(p * 100)}% implied${x.k === 0 ? ' · main line' : ''}`;
+  $('#altRange').value = i; A.i = i;
+}
+function altGo() {
+  const A = UI.alt, x = A && A.st[A.i]; if (!x) return;
+  if (UI.mode === 'parlay') {
+    const leg = x.k ? legFor(A.gid, 'spread', A.pick, undefined, x.line) : legFor(A.gid, 'spread', A.pick); if (!leg) return;
+    const grp = legGroup(leg), j = UI.legs.findIndex(y => legGroup(y) === grp);
+    if (j >= 0) UI.legs[j] = leg; else if (UI.legs.length >= MAX_LEGS) return alert(`Parlays max out at ${MAX_LEGS} legs.`); else UI.legs.push(leg);
+    $('#modal').innerHTML = ''; route(); return;
+  }
+  showSlip(A.gid, 'spread', A.pick, x.k ? { line: x.line, odds: x.odds } : null);
+}
 function showParlaySlip() {
   const me = auth.profile;
   if (!me) { location.hash = '#account'; return; }
   if (UI.legs.some(ownLeg)) { UI.legs = UI.legs.filter(l => !ownLeg(l)); if (UI.legs.length < 2) { route(); return; } }
-  UI.legs = UI.legs.map(l => legFor(l.gameId, l.market, l.pick, l.team)).filter(Boolean);
+  UI.legs = UI.legs.map(l => legFor(l.gameId, l.market, l.pick, l.team, l.alt ? l.line : undefined)).filter(Boolean);
   const odds = parlayOdds(UI.legs), bal = bankroll(me.id).balance, boost = boostFor(UI.legs);
   UI.slip = { parlay: true, odds, boost };
   $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card"><h2>Parlay Slip</h2><p><b>${UI.legs.length}-leg parlay ${fmtOdds(odds)}</b></p>${boost ? boostNote(boost) : ''}
@@ -1552,15 +1608,15 @@ function showParlaySlip() {
   updToWin();
 }
 const boostNote = b => `<div class="boostpill">⚡ ${boostName(b)} · +${Math.round((b - 1) * 100)}% profit boost applied</div>`;
-function showSlip(gid, market, pick) {
+function showSlip(gid, market, pick, alt) {
   const me = auth.profile;
   if (!me) { location.hash = '#account'; return; }
   const g = D.games.find(x => x.id === gid), l = lineOf(g);
   if (ownGame(g)) return;
-  const odds = market === 'ml' ? (pick === 'home' ? l.mlHome : l.mlAway) : juiceOf(l, market, pick);
-  const line = lineVal(l, market);
+  const odds = alt ? alt.odds : market === 'ml' ? (pick === 'home' ? l.mlHome : l.mlAway) : juiceOf(l, market, pick);
+  const line = alt ? alt.line : lineVal(l, market);
   const boost = boostFor([{ gameId: gid, market }]);
-  UI.slip = { g, market, pick, odds, line, boost };
+  UI.slip = { g, market, pick, odds, line, boost, alt: !!alt };
   const bal = bankroll(me.id).balance;
   const label = wagerLabel({ gameId: gid, market, pick, odds, line });
   $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card"><h2>Bet Slip</h2><p><b>${esc(label)}</b></p><p class="muted small">${esc(team(g.away).name)} @ ${esc(team(g.home).name)} · ${wkOf(g)}</p>${boost ? boostNote(boost) : ''}
@@ -1576,11 +1632,11 @@ function updToWin() { const s = Math.floor(+$('#stake').value || 0), o = UI.slip
 async function lineMoved(e) {
   if (e && (e.code === 'permission-denied' || /permission/i.test(e.message || ''))) {
     const sl = UI.slip || {};
-    const before = (sl.parlay ? UI.legs : [{ gameId: sl.g?.id || '', market: sl.market, pick: sl.pick, team: sl.team, odds: sl.odds, line: sl.line }]).map(l => ({ ...l }));
+    const before = (sl.parlay ? UI.legs : [{ gameId: sl.g?.id || '', market: sl.market, pick: sl.pick, team: sl.team, odds: sl.odds, line: sl.line, alt: sl.alt }]).map(l => ({ ...l }));
     await freshGames(before.map(b => b.gameId).filter(Boolean));   // check the database itself, not our copy
-    const changed = before.filter(b => { const n = legFor(b.gameId, b.market, b.pick, b.team); return !n || n.odds !== b.odds || (n.line ?? null) !== (b.line ?? null); });
+    const changed = before.filter(b => { const n = legFor(b.gameId, b.market, b.pick, b.team, b.alt ? b.line : undefined); return !n || n.odds !== b.odds || (n.line ?? null) !== (b.line ?? null); });
     if (changed.length) {
-      if (sl.parlay) UI.legs = UI.legs.map(l => legFor(l.gameId, l.market, l.pick, l.team)).filter(Boolean);
+      if (sl.parlay) UI.legs = UI.legs.map(l => legFor(l.gameId, l.market, l.pick, l.team, l.alt ? l.line : undefined)).filter(Boolean);
       $('#modal').innerHTML = ''; route();
       alert(`${changed.length === 1 ? 'A line' : changed.length + ' lines'} in this bet changed: ${changed.map(b => wagerLabel(b).replace(/\s*\(.*\)$/, '')).join(', ')}. The board now shows the current prices. Place it again.`);
       return;
@@ -1617,7 +1673,7 @@ async function placeBet() {
     } catch (e) { await lineMoved(e); }
     return;
   }
-  if (!UI.slip.parlay && alreadyHolding(UI.slip.wins ? UI.slip : UI.slip.future ? { market: 'future', pick } : { market, gameId: g.id, pick }))
+  if (!UI.slip.parlay && alreadyHolding(UI.slip.wins ? UI.slip : UI.slip.future ? { market: 'future', pick } : { market, gameId: g.id, pick, line }))
     return $('#smsg').textContent = 'You already have this exact bet open. Add to it in a parlay instead, or cancel the first one.';
   if (UI.slip.wins) {
     if (!(futuresOpen() && winsPosted())) return $('#smsg').textContent = 'Win totals are locked.';
@@ -1905,6 +1961,7 @@ function trReset(card) {
   card.querySelector('.trx').style.display = 'none'; card.querySelector('.trread').innerHTML = D0.kind === 'cb' ? cbReadout(D0, D0.n - 1) : trendReadout(D0, D0.n - 1);
 }
 document.addEventListener('pointermove', e => { if (e.target.closest && e.target.closest('.trchart svg')) trHover(e); });
+document.addEventListener('input', e => { if (e.target.id === 'altRange') altShow(+e.target.value); });
 document.addEventListener('keydown', e => { const r = e.target.closest && e.target.closest('.h2hr'); if (r && (e.key === 'Enter' || e.key === ' ') && !e.target.closest('a')) { e.preventDefault(); r.click(); } });
 document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('.cbtrendbox')) UI.cbTrendOpen = e.target.open; }, true);
 document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.trchart svg')) trHover(e); });
@@ -2641,6 +2698,10 @@ PAGES.game = function (id) {
     if (mar >= 28) T.push([70, [`${w.name} Rolls Past ${lo.name}`, `${w.name} Runs ${lo.name} Off the Field`, `No Contest: ${w.name} ${ws}, ${lo.name} ${ls}`]]);
     if (tot >= 80) T.push([65, [`Shootout: ${w.name} Outlasts ${lo.name}, ${ws}-${ls}`, `Points Galore as ${w.name} Beats ${lo.name}`]]);
     if (cw !== 'CPU' && cl !== 'CPU' && meets.length && meetingWinner(meets[0]).coach === cl) T.push([60, [`Payback: ${cw} Gets Even With ${cl}`, `${cw} Settles the Score With ${cl}`]]);
+    // Coach-vs-coach challenge on this game: a headline option, and a line right after the lead.
+    const chx = challengeOf(g.id), chr = chx && chx.status === 'accepted' ? challengeResult(chx) : null;
+    const chW = chr && (chr.winner === chx.from ? chx.fromName : chx.toName), chL = chr && (chr.winner === chx.from ? chx.toName : chx.fromName), chA = chr && Number(chx.amount).toLocaleString();
+    if (chr) T.push([84, [`${chW} Wins the Game and ${chA} Crackers`, `Pay Up, ${chL}: ${chW} Cashes the Challenge`, `${chW} Collects ${chA} Crackers From ${chL}`]]);
     T.push([0, [`${w.name} Handles ${lo.name}`, `${w.name} Takes Care of Business Against ${lo.name}`, `${w.name} Beats ${lo.name}, ${ws}-${ls}`]]);
     title = pick(T.sort((x, y) => y[0] - x[0])[0][1]);
     // Lead paragraph.
@@ -2669,6 +2730,9 @@ PAGES.game = function (id) {
       if (c) lead.push(c);
     }
     paras.push(lead.join(' '));
+    if (chr) paras.push(chr.winner === chx.from
+      ? pick([`⚔️ ${chx.fromName} put ${chA} Crackers on this one before kickoff and challenged ${chx.toName} to match it. ${chx.toName} did, and now ${chx.toName} is paying up.`, `⚔️ The side bet: ${chx.fromName} challenged ${chx.toName} for ${chA} Crackers, and called it. That's ${chA} Crackers changing hands.`])
+      : pick([`⚔️ ${chx.fromName} challenged ${chx.toName} for ${chA} Crackers before this one. ${chx.toName} accepted, won, and gets to collect.`, `⚔️ ${chx.fromName} picked the wrong coach to challenge. ${chx.toName} took the ${chA}-Cracker bet and cashed it.`]));
     // Everything else true about this game, scored by how interesting it is; a random handful makes the cut.
     const F = [];
     if (l) {
@@ -2726,6 +2790,8 @@ PAGES.game = function (id) {
     if (l && Math.abs(l.spread) >= 17) T.push([58, [`Upset Alert? ${dog.name} Tries to Shock ${rn(fav)}`, `${Math.abs(l.spread)} Points: Can ${dog.name} Hang With ${fav.name}?`]]);
     const sa = streak(ra), sh = streak(rh);
     [[A, sa], [H, sh]].forEach(([t, st]) => { if (/^W\d+$/.test(st) && +st.slice(1) >= 3) T.push([55 + rng() * 10, [`Can Anyone Stop ${t.name}?`, `${t.name} Goes for ${+st.slice(1) + 1} Straight`, `Red-Hot ${t.name} Rolls Into ${wkOf(g)}`]]); if (/^L\d+$/.test(st) && +st.slice(1) >= 3) T.push([50, [`Desperation Time for ${t.name}`, `${t.name} Needs to Stop the Bleeding`]]); });
+    const chx = challengeOf(g.id), chOn = chx && chx.status === 'accepted', chA = chx && Number(chx.amount).toLocaleString();
+    if (chOn) T.push([78, [`${chA} Crackers on the Line: ${chx.fromName} vs. ${chx.toName}`, `Side Bet: ${chx.fromName} and ${chx.toName} Put ${chA} Crackers on It`, `It's Personal: ${chx.fromName} Challenges ${chx.toName}`]]);
     T.push([0, [`${A.name} at ${H.name}: What to Watch`, `${wkOf(g)}: ${A.name} at ${H.name}`, `${A.name} Heads to ${H.name}`]]);
     title = pick(T.sort((x, y) => y[0] - x[0])[0][1]);
     // Lead.
@@ -2739,6 +2805,9 @@ PAGES.game = function (id) {
     if (l && p) line = !fav || l.spread === 0 ? `The books can't separate them: it's a pick'em with a total of ${l.total}.` : pick([`${fav.name} is laying ${Math.abs(l.spread)} with ${an(Math.max(p.a, p.h))} ${Math.max(p.a, p.h)}% chance to win, and the total sits at ${l.total}.`, `The line has ${fav.name} by ${Math.abs(l.spread)} (${Math.max(p.a, p.h)}% to win), total ${l.total}.`, `${dog.name} is getting ${Math.abs(l.spread)} points. The model gives it ${an(Math.min(p.a, p.h))} ${Math.min(p.a, p.h)}% shot at the outright win, and the total is ${l.total}.`]);
     const tag = g.type === 'ccg' ? ` It's the league championship, and bets on it get a +${Math.round((CCG_BOOST - 1) * 100)}% profit boost.` : isOpener(g) ? ` It's the season opener, and moneyline bets on either side get a +${Math.round((OPENER_BOOST - 1) * 100)}% profit boost.` : isGotw ? pick([` The league voted it Game of the Week, so bets on it get a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost.`, ` It's the Game of the Week, which means a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost on bets.`]) : '';
     paras.push(`${opener} ${line}${tag}${ko ? ` Kickoff is set for ${fmtKick(ko)}.` : ''}`.trim());
+    if (chOn) { const fT = team(chx.fromTeam), favSide = l && l.spread ? (l.spread < 0 ? g.home : g.away) : null;
+      paras.push(`⚔️ ${pick([`There's more than pride on this one.`, `This one's personal.`, `Side action:`])} ${chx.fromName} challenged ${chx.toName} to a ${chA}-Cracker bet on the game, and ${chx.toName} accepted. Winner takes the pot.${favSide ? ` The books ${favSide === fT.id ? `back ${chx.fromName}` : `say ${chx.fromName} might regret it`}.` : ''}`); }
+    else if (chx && chx.status === 'pending') paras.push(`⚔️ ${chx.fromName} has challenged ${chx.toName} to a ${chA}-Cracker bet on this game. Still waiting on an answer.`);
     // Stakes (title odds swing), only when it matters for someone.
     if (L.phase === PHASES.REG && s === L.season && (g.type || 'reg') === 'reg' && A.conf === L.conference && H.conf === L.conference) {
       const u = nowUpto(), base = simulate(s, u), hW = simulate(s, u, 1500, { [g.id]: true }), aW = simulate(s, u, 1500, { [g.id]: false });
@@ -3136,7 +3205,7 @@ document.addEventListener('click', async e => {
   const cf = e.target.closest('[data-cbflip]'); if (cf) { UI.cbFlip = !UI.cbFlip; route(); return; }
   const cb = e.target.closest('[data-cbspan]'); if (cb) { UI.cbSpan = cb.dataset.cbspan; route(); return; }
   const tr = e.target.closest('tr[data-team]'); if (tr && !e.target.closest('a')) { location.hash = '#team/' + tr.dataset.team; return; }
-  const t = e.target.closest('[data-finteam],[data-pname],[data-momhide],[data-sort],[data-metric],[data-trend],[data-pr],[data-prsort],[data-bet],[data-fut],[data-wins],[data-mode],[data-betwk],[data-slip],[data-popular],[data-res],[data-act],[data-close],[data-stake],[data-acct],[data-cancel],[data-cashout],[data-value],[data-kinv],[data-kacc],[data-kdec],[data-kcan]');
+  const t = e.target.closest('[data-finteam],[data-pname],[data-momhide],[data-sort],[data-metric],[data-trend],[data-pr],[data-prsort],[data-bet],[data-fut],[data-wins],[data-mode],[data-betwk],[data-slip],[data-popular],[data-res],[data-act],[data-close],[data-stake],[data-acct],[data-cancel],[data-cashout],[data-value],[data-kinv],[data-kacc],[data-kdec],[data-kcan],[data-alt],[data-altpick],[data-altstep],[data-altgo]');
   if (!t) return;
   const page = (location.hash.slice(1) || 'home').split('/')[0];
   if (t.dataset.sort) {
@@ -3149,6 +3218,10 @@ document.addEventListener('click', async e => {
   else if (t.dataset.prsort) { UI.prSort = { key: t.dataset.prsort, dir: t.dataset.prsort === 'rank' ? 1 : -1 }; route(); }
   else if (t.dataset.acct) { UI.acct = t.dataset.acct; UI.msg = ''; route(); }
   else if (t.dataset.fut) { if (UI.mode === 'parlay') toggleLeg('', 'future', t.dataset.fut); else showFutureSlip(t.dataset.fut); }
+  else if (t.dataset.alt) showAlt(t.dataset.alt);
+  else if (t.dataset.altpick) showAlt(UI.alt.gid, t.dataset.altpick);
+  else if (t.dataset.altstep) altShow(Math.max(0, Math.min(UI.alt.st.length - 1, (UI.alt.i || 0) + +t.dataset.altstep)));
+  else if (t.dataset.altgo) altGo();
   else if (t.dataset.bet) { const [g, m, p] = t.dataset.bet.split('|'); if (UI.mode === 'parlay') toggleLeg(g, m, p); else showSlip(g, m, p); }
   else if (t.dataset.wins) { const [tid, pk] = t.dataset.wins.split('|'); if (UI.mode === 'parlay') toggleLeg('', 'wins', pk, tid); else showWinsSlip(tid, pk); }
   else if (t.dataset.popular) betPopular();
