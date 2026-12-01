@@ -778,10 +778,11 @@ const ACT = {
   },
   runBooks() { ST.booksAt = Date.now(); stay(); },
   booksChart(t) { ST.booksChart = t.dataset.c; stay(); },
-  async gameLock(t) { const g = D.games.find(x => x.id === t.dataset.g); if (!g) return; await batch([{ op: 'set', col: 'games', id: g.id, data: { locked: !g.locked } }]); await syncWinLocks(); flash(`${team(g.away).abbr} @ ${team(g.home).abbr}: bets ${g.locked ? 'locked' : 'unlocked'}.`); },
+  async gameLock(t) { const g = D.games.find(x => x.id === t.dataset.g); if (!g) return; const lock = !g.locked;   // decide before saving: the live copy may or may not have updated by the time the save returns
+    await batch([{ op: 'set', col: 'games', id: g.id, data: { locked: lock } }]); await syncWinLocks(); flash(`${team(g.away).abbr} @ ${team(g.home).abbr}: bets ${lock ? 'locked' : 'unlocked'}.`); },
   async lockWeek() { const lg = L(), gs = D.games.filter(g => g.season === lg.season && g.week === lg.week && !played(g) && !g.locked); if (!gs.length) return flash('Every game this week is already locked or final.');
     await batch(gs.map(g => ({ op: 'set', col: 'games', id: g.id, data: { locked: true } }))); await syncWinLocks(); flash(`Locked bets on ${gs.length} ${wkName(lg.week)} game${gs.length === 1 ? '' : 's'} (and those teams' win totals). Other weeks stay open.`); },
-  async toggleBet() { await put('meta', 'league', { bettingOpen: !L().bettingOpen }); flash('Betting ' + (L().bettingOpen ? 'opened' : 'locked') + '.'); },
+  async toggleBet() { const open = !L().bettingOpen; await put('meta', 'league', { bettingOpen: open }); flash('Betting ' + (open ? 'opened' : 'locked') + '.'); },
   async saveScores() {
     const games = D.games.filter(g => g.season === L().season && g.week === L().week);
     const r = await saveScoresAndSettle(games); flash(`Saved ${r.saved} score${r.saved === 1 ? '' : 's'}; those games are locked and their wagers graded.`);
