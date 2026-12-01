@@ -2177,3 +2177,8 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .bgcol{grid-template-columns:minmax(0,1fr)}
 @media (max-width:359px){.bgh-alt{gap:4px}.bgh-alt .altbtn{padding:1px 5px;letter-spacing:.3px}.bgh-alt .altbtn:not(.on)::after{content:none}}
 .bk-auto{margin:10px 0 0;padding:8px 10px;border-radius:10px;background:rgba(245,184,46,.08);border:1px solid rgba(245,184,46,.25);line-height:1.45}
+/* Alt pill: same height as the other column labels on phones too (touch screens give buttons a 40px minimum);
+   an invisible larger tap area keeps it easy to hit. */
+.bgh .altbtn,.bgh-alt .altbtn{min-height:0;height:15px;line-height:13px;padding-top:0;padding-bottom:0;position:relative;overflow:visible}
+.bgh .altbtn::before{content:'';position:absolute;inset:-12px -8px}
+.bgh-alt{height:1.5em}
