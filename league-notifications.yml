@@ -5,6 +5,9 @@ name: League notifications
 #   - Sends free phone notifications through Firebase Cloud Messaging when the FIREBASE_SERVICE_ACCOUNT secret is
 #     set: league advances, commissioner news, kickoff reminders and kickoff invites. Device tokens are only read
 #     when there's something to send; what has been sent is remembered in push-state.json.
+#   - Discord (when the DISCORD_* secrets are set): posts every league-wide notification (advances, finals, news,
+#     awards, records, kickoffs) to a feed channel, and reads scores posted in the results thread so the commissioner
+#     can fill them in with one tap. It reacts ✅ to a score it matched and ❓ to one it couldn't.
 #   - Links YouTube broadcasts to games in videos.json (.github/broadcasts.py; checks YouTube every 3 hours).
 #   - Keeps season.json (a copy of the current season) and archive.json (past seasons) up to date, so visitors
 #     load those files for free and only read what changed from the database.
@@ -23,6 +26,10 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      # Discord (optional): the bot posts league notifications to a feed channel and reads scores from the results thread.
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_FEED: ${{ secrets.DISCORD_FEED }}
+      DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -258,7 +265,32 @@ jobs:
                           try: call(f"{base}/push/{dev['id']}", method='DELETE')   # phone uninstalled or turned it off
                           except Exception: pass
                       else: print('send failed', e.code, err[:200])
+              # ---- Discord: a bot token plus two channel ids (all GitHub secrets; nothing in the repo) ----
+              DTOK, DFEED, DRES = (os.environ.get(k, '').strip() for k in ('DISCORD_BOT_TOKEN', 'DISCORD_FEED', 'DISCORD_RESULTS'))
+              def dcall(path, body=None, method=None, tries=2):
+                  rq = urllib.request.Request('https://discord.com/api/v10' + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                      headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
+                  try:
+                      with urllib.request.urlopen(rq, timeout=20) as r:
+                          t = r.read(); return json.loads(t) if t else None
+                  except urllib.error.HTTPError as e:
+                      if e.code == 429 and tries > 1:   # rate limited: wait as asked, then try once more
+                          try: wait = float(json.loads(e.read() or b'{}').get('retry_after') or 1)
+                          except Exception: wait = 1.5
+                          time.sleep(min(wait, 10) + 0.2); return dcall(path, body, method, tries - 1)
+                      raise
+              posted = set()
+              def feed(title, body, url):
+                  # League-wide notifications are also posted to the Discord feed channel, once each.
+                  if not (DTOK and DFEED) or (title, body) in posted: return
+                  posted.add((title, body))
+                  em = {'title': title[:256], 'description': (body or '')[:4000], 'color': 0xF5B82E}
+                  if str(url).startswith('http'): em['url'] = url
+                  try: dcall(f'/channels/{DFEED}/messages', {'embeds': [em], 'allowed_mentions': {'parse': []}}); time.sleep(1.1)
+                  except urllib.error.HTTPError as e: print('discord feed failed', e.code, e.read().decode(errors='ignore')[:200])
+                  except Exception as e: print('discord feed failed', repr(e)[:200])
               def to(pref, title, body, url, uids=None, skip=(), tag=None, default=False):
+                  if uids is None: feed(title, body, url)   # everyone's news goes to Discord too; personal alerts don't
                   for d in devs():
                       if not (d.get('prefs') or {}).get(pref, default): continue
                       if uids is not None and d.get('uid') not in uids: continue
@@ -310,6 +342,7 @@ jobs:
                         try: auto = json.load(open('live.json')).get('notified')
                         except Exception: auto = None
                         if not (auto and now - lv['since'] < 30 * 60e3 and json.load(open('live.json')).get('live')):   # skip if the automatic check already sent one
+                            feed('🔴 OEC is live on YouTube', lv.get('title') or 'Tap to watch.', lv.get('url') or 'https://youtube.com/@originalentertainingcrackers/live')
                             for d in devs():
                                 if (d.get('prefs') or {}).get('live', True): send(d, '🔴 OEC is live on YouTube', lv.get('title') or 'Tap to watch.', lv.get('url') or 'https://youtube.com/@originalentertainingcrackers/live', 'live')
                         st['liveManual'] = lv['since']
@@ -425,6 +458,7 @@ jobs:
                     for g in finals:
                         if g['id'] in fsent: continue
                         title, body = headline(g)
+                        feed(title, body, f"{link}#game/{g['id']}")
                         for d in devs():
                             p = d.get('prefs') or {}
                             if not p.get('finals', True): continue
@@ -435,6 +469,70 @@ jobs:
                     if finals: st['final'] = max(int(g.get('playedAt') or 0) for g in finals)
                     elif 'final' not in st: st['final'] = int(now)
                     st['finSent'] = {k: v for k, v in fsent.items() if v > now - 14 * 86400e3}
+                # Discord results thread: scores people post there ("PUR 31 UNC 24", "Purdue 31, UNC 24" or
+                # "Purdue over UNC 31-24") are matched to this season's games and saved on the game as "reported".
+                # Nothing is graded here: the commissioner fills them in with one tap and saves as usual.
+                if DTOK and DRES:
+                    try:
+                        last = st.get('dscLast')
+                        if not last:   # first run: start from the newest message, so older posts aren't read
+                            m0 = dcall(f'/channels/{DRES}/messages?limit=1') or []
+                            st['dscLast'] = m0[0]['id'] if m0 else '0'
+                        else:
+                            raw = sorted(dcall(f'/channels/{DRES}/messages?after={last}&limit=50') or [], key=lambda m: int(m['id']))
+                            if raw: st['dscLast'] = raw[-1]['id']
+                            msgs = [m for m in raw if not (m.get('author') or {}).get('bot')]
+                            if msgs:
+                                se = int(lg.get('season') or 0)
+                                gs = [g for g in query('games', 'season', 'EQUAL', se) if not g.get('deleted')]
+                                norm = lambda x: re.sub(r'[^a-z0-9]', '', str(x or '').lower())
+                                keys = {}
+                                for g in gs:
+                                    for tid in (g.get('home'), g.get('away')):
+                                        if tid in keys or not tid: continue
+                                        tname(tid); t = teams.get(tid) or {}
+                                        keys[tid] = {k for k in (norm(t.get('abbr')), norm(t.get('name')), norm(tid), norm(t.get('coach'))) if k and k != 'cpu'}
+                                def who(name):
+                                    n = re.sub(r'^(final|finalscore|ft|score|result)', '', norm(name))
+                                    if len(n) < 2: return None
+                                    hit = [t for t, ks in keys.items() if n in ks]
+                                    if len(hit) != 1: hit = [t for t, ks in keys.items() if len(n) >= 3 and any(k.startswith(n) for k in ks)]
+                                    return hit[0] if len(hit) == 1 else None
+                                P1 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s*[:\-–]?\s*(\d{1,3})\b")
+                                P2 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s+(?:over|beat|beats|def\.?|defeats|tops)\s+([A-Za-z][A-Za-z.&' ]*?)\s+(\d{1,3})\s*[-–]\s*(\d{1,3})\b", re.I)
+                                commish = None
+                                for m in msgs:
+                                    found, unsure = [], False
+                                    for line in (m.get('content') or '').splitlines():
+                                        x = P2.search(line)
+                                        pr = [(x.group(1), x.group(3)), (x.group(2), x.group(4))] if x else [(n, v) for n, v in P1.findall(line) if who(n)][:2]
+                                        if len(pr) < 2:   # chatter is ignored; a line naming one league team with a number gets a ❓
+                                            if len(pr) == 1: unsure = True
+                                            continue
+                                        (n1, s1), (n2, s2) = pr; t1, t2 = who(n1), who(n2)
+                                        g = next((g for g in gs if t1 and t2 and {g.get('home'), g.get('away')} == {t1, t2}), None)
+                                        if not g or int(s1) == int(s2): unsure = True; continue
+                                        sc = {t1: int(s1), t2: int(s2)}; h, a = sc[g['home']], sc[g['away']]
+                                        if g.get('homeScore') is not None:   # already saved: just confirm or flag it
+                                            if int(g['homeScore']) != h or int(g['awayScore']) != a: unsure = True
+                                            else: found.append(None)
+                                            continue
+                                        au = m.get('author') or {}
+                                        by = au.get('global_name') or au.get('username') or ''
+                                        call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported", {'fields': {'reported': {'mapValue': {'fields': {
+                                            'h': {'integerValue': str(h)}, 'a': {'integerValue': str(a)}, 'by': {'stringValue': by[:40]},
+                                            'msg': {'stringValue': m['id']}, 'at': {'integerValue': str(int(now))}}}}}}, method='PATCH')
+                                        found.append((g, h, a, by))
+                                    for emo in (['✅'] if found else []) + (['❓'] if unsure else []):
+                                        try: dcall(f"/channels/{DRES}/messages/{m['id']}/reactions/{urllib.parse.quote(emo)}/@me", method='PUT'); time.sleep(0.4)
+                                        except Exception as e: print('discord reaction failed', repr(e)[:150])
+                                    for f in [f for f in found if f]:
+                                        g, h, a, by = f
+                                        if commish is None: commish = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
+                                        to('reports', '💬 Score posted in Discord', f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}" + (f' (from {by})' if by else '') + '. Tap to fill it in.',
+                                           link.replace('index.html', '') + 'admin.html', uids=commish, tag='rep' + g['id'], default=True)
+                    except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
+                    except Exception as e: print('discord results skipped:', repr(e)[:200])
                 # Welcome message for devices that just turned notifications on (confirms it works)
                 for d in query('push', 'welcomed', 'EQUAL', False):
                     send(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
