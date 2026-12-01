@@ -1956,3 +1956,5 @@ a.rb-r:hover{text-decoration:none;background:rgba(255,255,255,.03)}
 .dsc-rep{display:flex;align-items:center;gap:8px;margin:-2px 0 10px;padding:8px 10px;border-radius:10px;background:rgba(88,101,242,.12);border:1px solid rgba(88,101,242,.4);font-size:13px}
 .dsc-rep>span{flex:1;min-width:0}
 .dsc-rep b{white-space:nowrap}
+.fa-ic.dc{color:#8f9bff}
+.fa-ic[hidden]{display:none}

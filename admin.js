@@ -629,6 +629,10 @@ const views = {
         ${lg.announce?.text ? `<p class="muted small" style="margin:8px 0 0">Last sent: “${esc(lg.announce.text)}”</p>` : ''}
         <p class="muted small" style="margin:6px 0 0">Advances notify everyone on their own, with your Commissioner's Desk note. GitHub sends notifications within about 15 minutes; use <b>Send now</b> when you want it out right away.</p>` : '<p class="muted small" style="margin:0">Finish the notification setup below first.</p>'}</div>
       ${sendNowCard()}
+      <details class="card"${lg.discord ? '' : ' open'}><summary><b>Discord</b> <span class="muted small">${lg.discord ? 'button on the site' : 'add an invite link'}</span></summary>
+        <p class="muted small" style="margin-top:10px">Shows a Discord button next to YouTube and TikTok at the bottom of every page. In Discord: right-click the server name → <b>Invite People</b> → <b>Edit invite link</b> → set it to <b>never expire</b>, then copy it.</p>
+        <input id="stDiscord" value="${esc(lg.discord || '')}" placeholder="https://discord.gg/…" style="width:100%">
+        <div class="row" style="margin-top:8px"><button data-act="saveDiscord">Save link</button>${lg.discord ? '<button class="ghost sm" data-act="saveDiscord" data-clear="1">Remove button</button>' : ''}</div></details>
       <details class="card" ${lg.pushKey ? '' : 'open'}><summary><b>Notification setup</b> ${lg.pushKey ? '<span class="muted small">✅ done</span>' : '<span class="muted small">one time, free</span>'}</summary>
         <ol class="steps small" style="margin-top:10px">
           <li>Firebase console → ⚙️ Project settings → <b>Cloud Messaging</b> → Web configuration → <b>Generate key pair</b>. Copy the key and paste it below.</li>
@@ -1177,6 +1181,12 @@ const ACT = {
   async vidIgnore(t) { await put('meta', 'league', { vidIgnore: [...(L().vidIgnore || []), t.dataset.vid].slice(-300) }); stay('Hidden from this list.'); },
   async savePush() {
     await put('meta', 'league', { pushKey: $('#stPush').value.trim() }); flash('Notification key saved.');
+  },
+  async saveDiscord(t) {
+    let u = t.dataset.clear ? '' : ($('#stDiscord')?.value || '').trim();
+    if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+    if (u && !/^https:\/\/(www\.)?(discord\.gg|discord\.com\/invite)\/[\w-]+\/?$/i.test(u)) return flash('That doesn\'t look like a Discord invite link (discord.gg/… or discord.com/invite/…).');
+    await put('meta', 'league', { discord: u || null }); flash(u ? 'Discord button is on the site.' : 'Discord button removed.');
   },
   async announce() {
     const text = $('#annText').value.trim(); if (!text) return alert('Type a message first.');

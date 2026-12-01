@@ -2780,7 +2780,8 @@ function header() {
   const p = auth.profile;
   $('#acct').innerHTML = auth.user ? acctHtml(p) : '<a class="btn" href="#account">Log In</a>';
   $('#footAdmin').innerHTML = isCommish() ? ' · <a href="admin.html">Commissioner Tools</a>' : '';
-  const fa = $('#ftApp'); if (fa) fa.hidden = isStandalone();   // already on the Home Screen: no need to offer it
+  const fa = $('#ftApp'); if (fa) fa.hidden = isStandalone();
+  const dc = $('#ftDiscord'); if (dc) { const u = L.discord; dc.hidden = !u; if (u && dc.getAttribute('href') !== u) dc.href = u; }   // invite link set in Commissioner Tools   // already on the Home Screen: no need to offer it
 }
 // Header greeting: time of day on the viewer's device, their balance and next game.
 function greeting() { const h = new Date().getHours(); return h >= 4 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening'; }
