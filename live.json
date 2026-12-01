@@ -1,5 +1,15 @@
 {
- "live": false,
+ "live": true,
+ "videoId": "fwRf7_sa4y0",
+ "url": "https://www.youtube.com/watch?v=fwRf7_sa4y0",
+ "title": "LA Tech @ BC",
+ "streams": [
+  {
+   "videoId": "fwRf7_sa4y0",
+   "url": "https://www.youtube.com/watch?v=fwRf7_sa4y0",
+   "title": "LA Tech @ BC"
+  }
+ ],
  "notified": "NlaNi9fIxcY",
  "notifiedIds": [
   "OkBtvgGP_44",
@@ -12,5 +22,6 @@
   "4oO3fcQVaUY",
   "KlItECjecV4",
   "NlaNi9fIxcY"
- ]
+ ],
+ "checkedAt": 1796099242846
 }
