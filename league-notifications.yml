@@ -16,6 +16,11 @@ on:
   schedule:
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
+    inputs:
+      card:
+        description: 'Re-post a recap image to the Discord feed: week (the week that just ended), preview, or season. Leave empty for a normal run.'
+        required: false
+        default: ''
 permissions:
   contents: write
 concurrency:
@@ -30,6 +35,7 @@ jobs:
       DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
       DISCORD_FEED: ${{ secrets.DISCORD_FEED }}
       DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
+      CARD: ${{ github.event.inputs.card }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +45,7 @@ jobs:
           python3 -m pip install -q --break-system-packages google-auth requests pillow || python3 -m pip install -q google-auth requests pillow
           curl -sfL -o /tmp/oecfont-bi.ttf https://github.com/google/fonts/raw/main/ofl/barlowcondensed/BarlowCondensed-ExtraBoldItalic.ttf || true
           curl -sfL -o /tmp/oecfont-b.ttf https://github.com/google/fonts/raw/main/ofl/barlowcondensed/BarlowCondensed-SemiBold.ttf || true
+          for w in ExtraBold:x Black:k Bold:bo SemiBold:sb Medium:m; do curl -sfL -o /tmp/oecfont-${w#*:}.ttf https://github.com/google/fonts/raw/main/ofl/barlow/Barlow-${w%:*}.ttf || true; done
       - name: Send notifications and refresh archive
         run: |
           python3 - <<'PY'
@@ -354,6 +361,16 @@ jobs:
                               try: FC[(bi, size)] = ImageFont.truetype(f, size); break
                               except Exception: pass
                       return FC[(bi, size)]
+                  FD = {'x': ('/tmp/oecfont-x.ttf', 'Inter-ExtraBold.otf'), 'k': ('/tmp/oecfont-k.ttf', 'Inter-Black.otf'), 'b': ('/tmp/oecfont-bo.ttf', 'Inter-Bold.otf'),
+                        'sb': ('/tmp/oecfont-sb.ttf', 'Inter-SemiBold.otf'), 'm': ('/tmp/oecfont-m.ttf', 'Inter-Medium.otf'), 'h': ('/tmp/oecfont-bi.ttf', 'InterDisplay-BlackItalic.otf')}
+                  def font2(kind, size):
+                      # Barlow (the site's family) on GitHub; Inter, then the built-in font, if it isn't there.
+                      if (kind, size) not in FC:
+                          FC[(kind, size)] = font(kind == 'h', size)
+                          for f in (FD[kind][0], '/usr/share/fonts/opentype/inter/' + FD[kind][1]):
+                              try: FC[(kind, size)] = ImageFont.truetype(f, size); break
+                              except Exception: pass
+                      return FC[(kind, size)]
                   clean = lambda x: ''.join(ch for ch in str(x or '') if ord(ch) < 0x2190 or 0x2c00 <= ord(ch) < 0xfe00).strip()
                   name = lambda tid: str(T.get(tid, {}).get('name') or tid)
                   abbr = lambda tid: str(T.get(tid, {}).get('abbr') or str(tid)[:4]).upper()
@@ -465,29 +482,75 @@ jobs:
                       wk = sorted([g for g in gs if pick(g) and g.get('homeScore') is not None and g.get('awayScore') is not None], key=lambda g: str(g.get('id')))
                       if not wk: return
                       R = records(gs, W if ph == 'Regular Season' else 99)
-                      head = f'WEEK {W} RESULTS' if ph == 'Regular Season' else 'LEAGUE TITLE' if ph == 'Conference Championship' else 'BOWL SEASON'
+                      CONF = conf.upper()
+                      head = (f'WEEK {W} IN THE {CONF}' if CONF and len(CONF) <= 5 else f'WEEK {W} RESULTS') if ph == 'Regular Season' else 'LEAGUE TITLE' if ph == 'Conference Championship' else 'BOWL SEASON'
                       c = Card(head, f'SEASON {sn} · {S}'); d = c.d
                       gw = LG.get('gotw') or {}
                       if not (gw.get('season') == S and int(gw.get('week') or -1) == W): gw = st.get('gotwLast') or {}
                       gotw = gw.get('gameId') if gw.get('season') == S and int(gw.get('week') or -1) == W else ''
-                      for g in wk:
-                          hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_; y = c.y
-                          d.rounded_rectangle([pad, y, Wd - pad, y + 84], radius=14, fill=CARD, outline=(120, 92, 30) if g.get('id') == gotw else EDGE, width=3 if g.get('id') == gotw else 1)
-                          for i, (tid, sc, won, side) in enumerate(((g['away'], as_, not hw, 'away'), (g['home'], hs, hw, 'home'))):
-                              x0 = pad + 20 + i * 500
-                              c.plate(x0, y + 12, tid)
-                              fs = font(True, 48); d.text((x0 + 126, y + 16), str(sc), font=fs, fill=WHITE if won else (125, 115, 117))
-                              cx = x0 + 136 + d.textlength(str(sc), font=fs)
-                              r = R.get(tid) or {}
-                              d.text((cx, y + 18), c.fit(clean(g.get(side + 'Coach')) or coach(tid), font(False, 24), 340 - cx + x0), font=font(False, 24), fill=SOFT if won else DIM)
-                              if r: d.text((cx, y + 46), f"{r['w']}-{r['l']}", font=font(False, 22), fill=DIM)
-                          d.text((pad + 452, y + 26), 'vs' if g.get('neutral') else '@', font=font(False, 26), fill=DIM)
-                          ml = (g.get('lines') or {}).get('mlHome' if hw else 'mlAway')
-                          tags = (['GAME OF THE WEEK'] if g.get('id') == gotw else []) + (['FORFEIT'] if g.get('forfeit') else ['UPSET'] if isinstance(ml, (int, float)) and ml >= 120 else []) + (['BLOWOUT'] if abs(hs - as_) >= 35 and not g.get('forfeit') else [])
-                          tx = pad + 22
-                          for t in tags: tx += c.tag(tx, y - 14, t, bg=GOLD if t == 'GAME OF THE WEEK' else RED, fg=(20, 14, 10) if t == 'GAME OF THE WEEK' else WHITE, fs=18)
-                          c.y += 100
-                      # The week in Crackers: best bettor, how the league did, and coach-vs-coach challenges on these games.
+                      sc_ = lambda g: (int(g['homeScore']), int(g['awayScore']))
+                      hero = next((g for g in wk if g.get('id') == gotw), None) or max(wk, key=lambda g: (abs(sc_(g)[0] - sc_(g)[1]), str(g.get('id'))))
+                      label = ('LEAGUE TITLE GAME' if hero.get('type') == 'ccg' else clean(hero.get('bowl') or hero.get('name') or '').upper() or 'BOWL GAME' if hero.get('type') == 'bowl' else 'GAME OF THE WEEK' if hero.get('id') == gotw else 'BIGGEST WIN') + '  ·  FINAL'
+                      cname = lambda g, side: clean(g.get(side + 'Coach')) or coach(g[side])
+                      poss = lambda n: n + ("'" if n.endswith('s') else "'s")
+                      def dark(col, k=.45): return tuple(int(v * k) for v in col)
+                      # The headline game: both teams' colors side by side, the winner bright.
+                      y = c.y; d.text((pad, y), label, font=font2('b', 22), fill=GOLD); y += 40
+                      hw, bh = (Wd - 2 * pad) // 2, 230
+                      hs, as_ = sc_(hero); hwin = hs > as_
+                      for j, (side, sc, won) in enumerate((('away', as_, not hwin), ('home', hs, hwin))):
+                          tid = hero[side]; x = pad + j * hw; c1, ink, c2 = colors(tid)
+                          d.rectangle([x, y, x + hw, y + bh], fill=c1 if won else dark(c1)); d.rectangle([x, y + bh - 10, x + hw, y + bh], fill=c2 if won else dark(c2))
+                          tc = ink if won else (200, 190, 192); r = R.get(tid) or {}
+                          nm = c.fit(name(tid).upper(), font2('k', 34), hw - 40); f = font2('k', 34); d.text((x + (hw - d.textlength(nm, font=f)) / 2, y + 20), nm, font=f, fill=tc)
+                          f = font2('h', 112); s_ = str(sc); d.text((x + (hw - d.textlength(s_, font=f)) / 2, y + 58), s_, font=f, fill=tc)
+                          cc = cname(hero, side); sub = (f"Coach {cc}" if cc != 'CPU' else 'CPU') + (f" · {r['w']}-{r['l']}" if r else '')
+                          f = font2('m', 22); sub = c.fit(sub, f, hw - 30); d.text((x + (hw - d.textlength(sub, font=f)) / 2, y + 186), sub, font=f, fill=tc)
+                      d.ellipse([Wd / 2 - 34, y + bh / 2 - 34, Wd / 2 + 34, y + bh / 2 + 34], fill=(15, 11, 12), outline=GOLD, width=3)
+                      at = 'vs' if hero.get('neutral') else '@'; f = font2('h', 28); d.text((Wd / 2 - d.textlength(at, font=f) / 2, y + bh / 2 - 18), at, font=f, fill=GOLD)
+                      y += bh + 14
+                      ws, ls = ('home', 'away') if hwin else ('away', 'home'); mg = abs(hs - as_)
+                      who = lambda side: (poss(cname(hero, side)) + ' ' if cname(hero, side) != 'CPU' else '') + name(hero[side])
+                      verb = 'wins by forfeit over' if hero.get('forfeit') else 'rolls' if mg >= 28 else 'handles' if mg >= 14 else 'beats' if mg >= 7 else 'edges'
+                      cap = f"{who(ws)} {verb} {who(ls)}" + ('' if hero.get('forfeit') else f" by {mg}")
+                      f = font2('sb', 26); cap = c.fit(cap, f, Wd - 2 * pad); d.text((Wd / 2 - d.textlength(cap, font=f) / 2, y), cap, font=f, fill=SOFT); y += 60
+                      c.y = y
+                      # Everything else that week, one row per game: away on the left, home on the right, the winner bright.
+                      rest = [g for g in wk if g is not hero]
+                      if rest:
+                          c.chyron(f'AROUND THE {CONF}' if CONF and len(CONF) <= 5 else 'AROUND THE LEAGUE'); c.y += 2
+                          mid = Wd / 2
+                          for g in rest:
+                              y = c.y; ghs, gas = sc_(g); d.rounded_rectangle([pad, y, Wd - pad, y + 88], radius=14, fill=CARD, outline=EDGE)
+                              for j, (side, sc, won) in enumerate((('away', gas, gas > ghs), ('home', ghs, ghs > gas))):
+                                  tid = g[side]; nf = font2('x' if won else 'sb', 28); nc = WHITE if won else (150, 140, 142); sf = font2('h', 50); scc = WHITE if won else (110, 100, 102)
+                                  nm = c.fit(name(tid), nf, mid - pad - 190); cc = c.fit(cname(g, side), font2('m', 19), mid - pad - 190)
+                                  if j == 0:
+                                      c.plate(pad + 16, y + 20, tid, w=76, h=44, fs=22); d.text((pad + 106, y + 13), nm, font=nf, fill=nc); d.text((pad + 106, y + 50), cc, font=font2('m', 19), fill=DIM)
+                                      c.rtext(mid - 30, y + 14, str(sc), sf, scc)
+                                  else:
+                                      c.plate(Wd - pad - 92, y + 20, tid, w=76, h=44, fs=22); c.rtext(Wd - pad - 106, y + 13, nm, nf, nc); c.rtext(Wd - pad - 106, y + 50, cc, font2('m', 19), DIM)
+                                      d.text((mid + 30, y + 14), str(sc), font=sf, fill=scc)
+                              d.text((mid - d.textlength('–', font=font2('h', 30)) / 2, y + 26), '–', font=font2('h', 30), fill=DIM)
+                              if g.get('forfeit'): c.tag(mid - 46, y + 64, 'FORFEIT', fs=14)
+                              c.y += 102
+                          c.y += 6
+                      # The conference race: two columns, conference record.
+                      lt = [tid for tid, t in T.items() if t.get('conf') == conf]
+                      z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''}
+                      lt.sort(key=lambda t: (-(R.get(t, z)['cw'] / max(1, R.get(t, z)['cw'] + R.get(t, z)['cl'])), -R.get(t, z)['cw'], -(R.get(t, z)['pf'] - R.get(t, z)['pa']), name(t)))
+                      if lt:
+                          c.chyron('THE RACE'); c.y += 2
+                          half = (len(lt) + 1) // 2; cw = (Wd - 2 * pad - 24) // 2
+                          for i, tid in enumerate(lt):
+                              col, row = divmod(i, half); x = pad + col * (cw + 24); ry = c.y + row * 50; r = R.get(tid, z)
+                              d.rounded_rectangle([x, ry, x + cw, ry + 42], radius=8, fill=(22, 18, 19))
+                              d.text((x + 10, ry + 5), str(i + 1), font=font2('h', 26), fill=DIM)
+                              d.rectangle([x + 48, ry + 8, x + 54, ry + 34], fill=colors(tid)[0])
+                              d.text((x + 66, ry + 7), c.fit(name(tid), font2('sb', 25), cw - 150), font=font2('sb', 25), fill=WHITE)
+                              c.rtext(x + cw - 12, ry + 5, f"{r['cw']}-{r['cl']}", font2('h', 28), WHITE)
+                          c.y += half * 50 + 12
+                      # The week in Crackers, kept to a sentence or two.
                       ids = {g['id'] for g in wk}
                       try: net = bettors([w for w in query('wagers', 'season', 'EQUAL', S) if int(w.get('week') or -1) == W])
                       except Exception: net = {}
@@ -495,40 +558,15 @@ jobs:
                       except Exception: chs = []
                       lines = []
                       if net:
-                          top = max(net.values(), key=lambda r: r['p'])
-                          if top['p'] > 0: lines.append(('BETTOR OF THE WEEK', top['n'] or 'Coach', f"{sgn(top['p'])} · {top['w']}-{top['l']}"))
-                          tw_, tl_, tp_ = sum(r['w'] for r in net.values()), sum(r['l'] for r in net.values()), sum(r['p'] for r in net.values())
-                          lines.append(('LEAGUE BETTORS', f'{tw_}-{tl_}', f'{sgn(tp_)} Crackers'))
-                      for x in chs[:4]:
+                          top = max(net.values(), key=lambda r: r['p']); tw_, tl_ = sum(r['w'] for r in net.values()), sum(r['l'] for r in net.values())
+                          lines.append((f"Bettor of the week: {top['n'] or 'Coach'} {sgn(top['p'])} ({top['w']}-{top['l']})   ·   " if top['p'] > 0 else '') + f"League bettors went {tw_}-{tl_}")
+                      for x in chs[:3]:
                           g = next(g for g in wk if g['id'] == x['gameId']); win = g['home'] if int(g['homeScore']) > int(g['awayScore']) else g['away']
                           wn, ln = (clean(x.get('fromName')), clean(x.get('toName'))) if win == x.get('fromTeam') else (clean(x.get('toName')), clean(x.get('fromName')))
-                          lines.append(('CHALLENGE', f'{wn} beat {ln}', f"{int(x.get('amount') or 0):,} Crackers"))
-                      if lines:
-                          c.y += 6; c.chyron('THE WEEK IN CRACKERS')
-                          for i, (lab, big, small) in enumerate(lines):
-                              if i % 2 == 0: d.rectangle([pad, c.y - 6, Wd - pad, c.y + 50], fill=(22, 18, 19))
-                              d.text((pad + 14, c.y + 8), lab, font=font(False, 22), fill=GOLD)
-                              d.text((pad + 330, c.y), c.fit(big, font(True, 34), 380), font=font(True, 34), fill=WHITE)
-                              c.rtext(Wd - pad - 14, c.y + 8, small, font(False, 26), SOFT)
-                              c.y += 58
-                          c.y += 14
-                      lt = [tid for tid, t in T.items() if t.get('conf') == conf]
-                      z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''}
-                      lt.sort(key=lambda t: (-(R.get(t, z)['cw'] / max(1, R.get(t, z)['cw'] + R.get(t, z)['cl'])), -R.get(t, z)['cw'], -(R.get(t, z)['pf'] - R.get(t, z)['pa']), name(t)))
-                      c.chyron(f'{conf.upper()} STANDINGS' if conf else 'STANDINGS')
-                      d.text((Wd - pad - 384, c.y - 8), 'CONF', font=font(False, 20), fill=DIM); d.text((Wd - pad - 264, c.y - 8), 'OVERALL', font=font(False, 20), fill=DIM); c.rtext(Wd - pad - 12, c.y - 8, 'STREAK', font(False, 20), DIM)
-                      c.y += 22
-                      for i, tid in enumerate(lt):
-                          r = R.get(tid, z); y = c.y
-                          if i % 2 == 0: d.rectangle([pad, y - 4, Wd - pad, y + 46], fill=(22, 18, 19))
-                          d.text((pad + 12, y + 4), str(i + 1), font=font(True, 32), fill=DIM)
-                          c.plate(pad + 64, y, tid, w=86, h=42, fs=24)
-                          d.text((pad + 168, y + 4), c.fit(name(tid), font(False, 30), 400), font=font(False, 30), fill=(240, 236, 236))
-                          d.text((Wd - pad - 384, y + 4), f"{r['cw']}-{r['cl']}", font=font(True, 32), fill=WHITE)
-                          d.text((Wd - pad - 264, y + 8), f"{r['w']}-{r['l']}", font=font(False, 26), fill=SOFT)
-                          c.rtext(Wd - pad - 12, y + 8, r['st'] or '-', font(False, 26), (120, 200, 120) if r['st'][:1] == 'W' else (230, 110, 110) if r['st'] else DIM)
-                          c.y += 54
-                      c.y += 10
+                          lines.append(f"Challenge: {wn} beat {ln} for {int(x.get('amount') or 0):,} Crackers")
+                      for t_ in lines:
+                          f = font2('m', 23); d.text((pad, c.y), c.fit(t_, f, Wd - 2 * pad), font=f, fill=SOFT); c.y += 36
+                      c.y += 16
                       c.post(f'oec-s{sn}-{head.lower().replace(" ", "-")}.png', f'📸 **{head.title()}** · Season {sn}')
 
                   elif kind == 'season':
@@ -637,6 +675,27 @@ jobs:
               def weekly_card(oldkey):
                   parts = oldkey.split('|')
                   post_card('week', int(parts[0] or 0), int(parts[1] or 0) if len(parts) > 1 else 0, parts[2] if len(parts) > 2 else '')
+              def card_err(e):
+                  if isinstance(e, urllib.error.HTTPError):
+                      try: body = e.read().decode(errors='ignore')[:200]
+                      except Exception: body = ''
+                      return f"Discord said {e.code} {body} " + {403: '(the bot needs the Attach Files permission in the feed channel)', 401: '(the bot token is wrong)', 404: '(DISCORD_FEED is not a channel the bot can see)', 413: '(image too large)'}.get(e.code, '')
+                  return repr(e)[:300]
+              def try_card(kind, key):
+                  # Post a recap image. If it fails, the next runs try again (up to 6 times) instead of losing it.
+                  try_card.ran = True
+                  try:
+                      if kind == 'week': weekly_card(key)
+                      elif kind == 'season': post_card('season', int(key), results=(LG.get('awards') or {}).get('results'))
+                      elif kind == 'preview': post_card('preview', int(key))
+                      print(f'{kind} card done ({key})'); st.pop('cardRetry', None); return True
+                  except Exception as e:
+                      r = st.get('cardRetry') or {}
+                      n = (r.get('n') or 0) + 1 if (r.get('kind'), r.get('key')) == (kind, key) else 1
+                      print(f'{kind} card FAILED, try {n} of 6:', card_err(e))
+                      if n < 6: st['cardRetry'] = {'kind': kind, 'key': key, 'n': n}
+                      else: st.pop('cardRetry', None)
+                      return False
               # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
               if DTOK and DFEED and not st.get('feedOk'):
                   if feed('✅ OEC Hub Bot is connected', "League news will post here: advances, final scores, commissioner announcements, awards, broken records and kickoffs. Post scores in the Results thread (like `PUR 31 UNC 24` or `PUR FW`).", link + '#home'):
@@ -676,9 +735,8 @@ jobs:
                             st['pkOpen'] = pp['season']
                         to('advance', t, body, link + '#home', tag='advance')
                         # The week that just ended, as one image in the Discord feed (results + standings).
-                        if DTOK and DFEED and st.get('adv'):
-                            try: weekly_card(st['adv'])
-                            except Exception as e: print('weekly card skipped:', repr(e)[:300])
+                        if st.get('adv'): st['cardKey'] = st['adv']   # remembered for a manual re-post
+                        if DTOK and DFEED and st.get('adv'): try_card('week', st['adv'])
                         st['adv'] = advkey
                     # League awards announced (the commissioner finalized the season with winners)
                     aw = lg.get('awards') or {}
@@ -689,16 +747,14 @@ jobs:
                         to('advance', f"🏆 Season {n} Awards are in", (bits + '. ' if bits else '') + 'Tap to see every winner.', link + '#home', tag='awards', default=True)
                         # The season in one image for the Discord feed: champion, awards, best bettor, Cracker Pass leader.
                         if DTOK and DFEED:
-                            try: post_card('season', int(aw['season']), results=aw['results'])
-                            except Exception as e: print('season card skipped:', repr(e)[:300])
+                            try_card('season', int(aw['season']))
                         st['awards'] = aw['season']
                     # Season preview: once a season, when the new season's betting board (futures, win totals) is up, before the first final.
                     fu = lg.get('futures') or {}
                     if lg.get('phase') == 'Regular Season' and fu.get('season') == lg.get('season') and fu.get('odds') and st.get('preview') != lg.get('season'):
                         st['preview'] = lg.get('season')
                         if DTOK and DFEED:
-                            try: post_card('preview', int(lg['season']))
-                            except Exception as e: print('preview card skipped:', repr(e)[:300])
+                            try_card('preview', int(lg['season']))
                     # Remember this week's Game of the Week, so the results card can still mark it after the league moves on.
                     gw0 = lg.get('gotw') or {}
                     if gw0.get('gameId'): st['gotwLast'] = {'season': gw0.get('season'), 'week': gw0.get('week'), 'gameId': gw0.get('gameId')}
@@ -822,17 +878,32 @@ jobs:
                                     to('accolades', '🏅 New accolade' if k == 1 else f'🏅 {k} new accolades', f'+{max(0, p_ - op_):,} Crackers to your balance and Cracker Pass.', f'{link}#pass', uids={uid}, tag='acc', default=True)
                             newseen['u'][uid] = {'n': max(n, on), 'p': max(p_, op_), 'l': max(l, ol)}
                         st['acc'] = newseen
-                    # Record Book: the site keeps the league's all-time records on the league doc (recSnap). When a
-                    # record's value goes up and a new game, bet, streak or season holds it, everyone hears about it once.
+                    # Record Book: the site keeps the league's all-time records on the league doc (recSnap).
+                    # One-time marks (a game's points, a margin, a parlay, a long shot) are announced when they fall.
+                    # Running totals (career wins, best season record, win streak, best betting season) can grow every
+                    # week, so they are NOT announced as they go: one "season record book" note at the end of the season
+                    # lists the ones that changed.
+                    RUNNING = {'lwins', 'season', 'streak', 'bank'}
                     rsnap = lg.get('recSnap') or {}
                     if isinstance(rsnap, dict) and rsnap:
                         rseen = st.get('rec')
                         if isinstance(rseen, dict):
                             for k, v in rsnap.items():
                                 o = rseen.get(k)
-                                if o and float(v.get('v') or 0) > float(o.get('v') or 0) and str(v.get('id')) != str(o.get('id')):
+                                if k not in RUNNING and o and float(v.get('v') or 0) > float(o.get('v') or 0) and str(v.get('id')) != str(o.get('id')):
                                     to('records', f"📕 Record broken: {v.get('n')}", f"{v.get('d')} (old mark: {o.get('d')}).", f'{link}#history', tag='rec-' + k, default=True)
                         st['rec'] = {k: {'v': v.get('v'), 'id': v.get('id'), 'd': v.get('d')} for k, v in rsnap.items()}
+                        cs = int(lg.get('season') or 0)
+                        if lg.get('phase') != 'Offseason' and st.get('recStartSeason') != cs:   # where the running records stood when this season began
+                            st['recStart'] = {k: st['rec'][k] for k in RUNNING if k in st['rec']}; st['recStartSeason'] = cs
+                        if lg.get('phase') == 'Offseason' and not lg.get('pre') and st.get('recStartSeason') == cs and st.get('recSent') != cs:
+                            st['recSent'] = cs
+                            start = st.get('recStart') or {}
+                            moved = [v for k, v in rsnap.items() if k in RUNNING and (k not in start or float(v.get('v') or 0) > float((start.get(k) or {}).get('v') or 0))]
+                            if moved:
+                                n = cs - int(lg.get('firstSeason') or 2026) + 1
+                                lines = [f"{v.get('n')}: {v.get('d')}" for v in moved[:4]]
+                                to('records', f"📕 Season {n} in the record book", '\n'.join(lines), f'{link}#history', tag='rec-season', default=True)
                     # Final scores: a game is announced once, when its score is first saved (playedAt). Each device
                     # picks the teams it follows (empty list = every game). A big result gets a catchy headline.
                     fsince = int(st.get('final') or now - 6 * 3600e3)   # first run after this was added: look back 6 hours
@@ -976,6 +1047,25 @@ jobs:
                     push(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
                     try: call(f"{base}/push/{d['id']}?updateMask.fieldPaths=welcomed", {'fields': {'welcomed': {'booleanValue': True}}}, method='PATCH')
                     except Exception as e: print('welcome flag failed', e)
+                # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
+                if not fresh and DTOK and DFEED:
+                    want = (os.environ.get('CARD') or '').strip().lower()
+                    if want in ('week', 'preview', 'season'):
+                        st['recapCatchup'] = 1
+                        wk0 = int(LG.get('week') or 0)
+                        prev = f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None
+                        key = (st.get('cardKey') or prev) if want == 'week' else int((LG.get('awards') or {}).get('season') or 0) if want == 'season' else int(LG.get('season') or 0)
+                        if key: st.pop('cardRetry', None); try_card(want, key)
+                        else: print('Nothing to re-post for', want)
+                    elif not st.get('recapCatchup'):
+                        # One time, right after this update: post the recap for the week that just ended (it was
+                        # blocked before the bot could attach files). Never runs again after this.
+                        st['recapCatchup'] = 1
+                        wk0 = int(LG.get('week') or 0)
+                        key = st.get('cardKey') or (f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None)
+                        if key: try_card('week', key)
+                    elif st.get('cardRetry') and not getattr(try_card, 'ran', False):
+                        cr = st['cardRetry']; try_card(cr['kind'], cr['key'])
               finally:
                 try: flush()
                 except Exception as e: print('flush failed', repr(e)[:200])

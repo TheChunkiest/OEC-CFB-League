@@ -20,7 +20,8 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return;
   let u; try { u = new URL(r.url); } catch (err) { return; }
   const same = u.origin === self.location.origin;
-  if (same && (DATA.test(u.pathname) || u.searchParams.has('t'))) return;   // league data and freshness checks: always the network
+  if (same && (DATA.test(u.pathname) || u.searchParams.has('t'))) return;
+  if (u.searchParams.has('fresh')) return;   // a retry after a stalled load: straight from the network   // league data and freshness checks: always the network
   if (same && (r.mode === 'navigate' || /\.html$|\/$/.test(u.pathname))) { e.respondWith(pageFirst(r)); return; }
   // The site's own files with a version number, the Firebase code (its address includes its version) and fonts
   // never change at the same address, so they come straight from the phone once kept.

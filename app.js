@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=128';
+} from './core.js?v=129';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -394,7 +394,7 @@ const PAGES = {
     const L = D.league, s = L.season, c = D.games.find(g => g.season === s && g.type === 'ccg');
     const ver = [...document.scripts].map(x => x.src).filter(x => /app\.js/.test(x)).join(' ');
     const row = (k, v) => `<tr><td class="muted">${esc(k)}</td><td class="wrap">${esc(String(v))}</td></tr>`;
-    return `<h2>Debug</h2><div class="card"><table>${row('Script', ver || '?')}${row('Cache', DIAG.cache)}${row('Signed in', auth.profile ? auth.profile.name + ' (' + (auth.profile.role || 'coach') + ')' : 'no')}
+    return `<h2>Debug</h2><div class="card"><table>${row('Script', ver || '?')}${row('Cache', DIAG.cache)}${row('Last stall', (() => { try { return localStorage.getItem('oecLastStall') || 'none'; } catch (e) { return '?'; } })())}${row('Signed in', auth.profile ? auth.profile.name + ' (' + (auth.profile.role || 'coach') + ')' : 'no')}
       ${row('League', `season ${s} · week ${L.week} · ${L.phase} · finalWeek ${L.finalWeek}`)}${row('Futures open', JSON.stringify(L.futures && { s: L.futures.season, open: L.futures.open }))}
       ${row('season.json', `season ${DIAG.snapSeason} · T ${DIAG.snapT ? new Date(DIAG.snapT).toLocaleString() : '-'} · games ${DIAG.snapCounts.games ?? '-'}`)}
       ${row('Games this season', D.games.filter(g => g.season === s).length)}${row('Title game', c ? `${c.id} · wk ${c.week} · ${c.away} @ ${c.home}` : 'NOT LOADED')}
@@ -3177,6 +3177,13 @@ function runItBack(label = 'INSTANT REPLAY', after = 'BACK FROM THE REPLAY') {
   setTimeout(() => location.reload(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 520);
 }
 window.runItBack = runItBack;
+// Keep pop-ups inside the part of the screen you can actually see: when the phone keyboard opens, the visible area
+// shrinks (and iOS may shift it), so the sheet is sized to it and sits right above the keyboard.
+(function trackViewport() {
+  const vv = window.visualViewport; if (!vv) return;
+  const set = () => { const s = document.documentElement.style; s.setProperty('--vvh', vv.height + 'px'); s.setProperty('--vvt', vv.offsetTop + 'px'); };
+  vv.addEventListener('resize', set); vv.addEventListener('scroll', set); set();
+})();
 // Bottom sheets (every pop-up on phones): drag the grab bar, or anywhere once the sheet is scrolled to its top, down
 // to dismiss. A short drag springs back. Sliders and text boxes keep their own touches.
 (function sheetSwipe() {
@@ -3196,7 +3203,10 @@ window.runItBack = runItBack;
     const stuck = () => { if (c0 && c0.scrollHeight <= c0.clientHeight + 1 && e.cancelable && !e.target.closest('input[type=range]')) e.preventDefault(); };
     if (!card) { if (vert) stuck(); return; }
     const ny = e.touches[0].clientY - y0, nx = e.touches[0].clientX - x0;
-    if (mode === 0) { if (Math.abs(ny) < 8 && Math.abs(nx) < 8) return; vert = Math.abs(ny) > Math.abs(nx); mode = ny > 0 && vert && card.scrollTop <= 0 ? 1 : -1; }
+    if (mode === 0) { if (Math.abs(ny) < 8 && Math.abs(nx) < 8) return; vert = Math.abs(ny) > Math.abs(nx);
+      // A list inside the sheet that's scrolled down scrolls back up first (e.g. search results).
+      let inner = false; for (let el = e.target; el && el !== card; el = el.parentElement) if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) { inner = true; break; }
+      mode = ny > 0 && vert && card.scrollTop <= 0 && !inner ? 1 : -1; }
     if (mode < 0) { if (vert) stuck(); return; }
     dy = Math.max(0, ny); e.preventDefault();
     card.style.transition = 'none'; card.style.transform = `translateY(${dy}px)`;
@@ -3421,6 +3431,8 @@ document.addEventListener('toggle', e => { const d = e.target; if (d && d.datase
 let loadWatch = setTimeout(function stuck() {
   hideSplash();
   let last = 0; try { last = +sessionStorage.getItem('oecStuck') || 0; } catch (e) { }
+  // Fix what it was waiting on before reloading: the database connection, or the Firebase code itself.
+  try { const s = DIAG.step; if (s === 'league' || s === 'listeners' || s === 'season.json') localStorage.setItem('oecLP', Date.now()); if (s === 'firebase' || s === 'start') sessionStorage.setItem('oecFresh', '1'); localStorage.setItem('oecLastStall', s + ' ' + new Date().toISOString()); } catch (e) { }
   if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } runItBack('RESETTING THE CLOCK', 'SECOND SNAP'); return; }
   $('#view').innerHTML = `<div class="card review"><div class="rv-ball" aria-hidden="true">🏈</div><div class="rv-tag">UNDER REVIEW</div><p>The connection is slow right now. The officials are still looking at it.</p><button onclick="runItBack('RUNNING IT BACK', 'BACK FROM THE REVIEW')">Run it back</button><p class="muted small" style="margin:10px 0 0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
 }, 12000);

@@ -35,7 +35,9 @@ async function fbInit() {
   if (fb) return fb;
   const base = `https://www.gstatic.com/firebasejs/${FBV}/`;
   DIAG.step = 'firebase';
-  const [app, au, fs] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]);
+  // After a load that stalled while fetching this code, the next try skips the phone's kept copy (?fresh).
+  let fresh = ''; try { if (sessionStorage.getItem('oecFresh')) { fresh = '?fresh=' + Date.now(); sessionStorage.removeItem('oecFresh'); } } catch (e) { }
+  const [app, au, fs] = await Promise.all([import(base + 'firebase-app.js' + fresh), import(base + 'firebase-auth.js' + fresh), import(base + 'firebase-firestore.js' + fresh)]);
   const a = app.initializeApp(firebaseConfig);
   // In-memory cache only. The on-device (IndexedDB) cache could get stuck missing a document (a new game never
   // showed up after a reload), and season.json already keeps page loads cheap: each visit reads only what
@@ -43,7 +45,11 @@ async function fbInit() {
   // iPhone Home Screen apps can leave indexedDB.databases() hanging forever, so the cleanup gets half a second at most.
   try { if (indexedDB.databases) { const list = await Promise.race([indexedDB.databases(), new Promise(r => setTimeout(() => r([]), 500))]); list.forEach(d => { if (d.name && d.name.startsWith('firestore/')) indexedDB.deleteDatabase(d.name); }); } } catch (e) { }
   let db;
-  try { db = fs.initializeFirestore(a, { localCache: fs.memoryLocalCache(), experimentalAutoDetectLongPolling: true }); DIAG.cache = 'memory'; }
+  // Some phones (mostly iPhone Home Screen apps coming back from the background) get a database connection that
+  // never answers. When a load stalls waiting on the database, this device switches to the plain long-polling
+  // connection, which doesn't have that problem, for the next two weeks.
+  let lp = false; try { lp = Date.now() - (+localStorage.getItem('oecLP') || 0) < 14 * 864e5; } catch (e) { }
+  try { db = fs.initializeFirestore(a, { localCache: fs.memoryLocalCache(), ...(lp ? { experimentalForceLongPolling: true } : { experimentalAutoDetectLongPolling: true }) }); DIAG.cache = 'memory' + (lp ? ' · long polling' : ''); }
   catch (e) { db = fs.getFirestore(a); DIAG.cache = 'default (' + (e.message || e) + ')'; }
   fb = { au, fs, auth: au.getAuth(a), db, app: a, base };
   return fb;
