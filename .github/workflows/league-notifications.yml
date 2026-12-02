@@ -16,6 +16,11 @@ on:
   schedule:
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
+    inputs:
+      card:
+        description: 'Re-post a recap image to the Discord feed: week (the week that just ended), preview, or season. Leave empty for a normal run.'
+        required: false
+        default: ''
 permissions:
   contents: write
 concurrency:
@@ -30,6 +35,7 @@ jobs:
       DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
       DISCORD_FEED: ${{ secrets.DISCORD_FEED }}
       DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
+      CARD: ${{ github.event.inputs.card }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -637,6 +643,27 @@ jobs:
               def weekly_card(oldkey):
                   parts = oldkey.split('|')
                   post_card('week', int(parts[0] or 0), int(parts[1] or 0) if len(parts) > 1 else 0, parts[2] if len(parts) > 2 else '')
+              def card_err(e):
+                  if isinstance(e, urllib.error.HTTPError):
+                      try: body = e.read().decode(errors='ignore')[:200]
+                      except Exception: body = ''
+                      return f"Discord said {e.code} {body} " + {403: '(the bot needs the Attach Files permission in the feed channel)', 401: '(the bot token is wrong)', 404: '(DISCORD_FEED is not a channel the bot can see)', 413: '(image too large)'}.get(e.code, '')
+                  return repr(e)[:300]
+              def try_card(kind, key):
+                  # Post a recap image. If it fails, the next runs try again (up to 6 times) instead of losing it.
+                  try_card.ran = True
+                  try:
+                      if kind == 'week': weekly_card(key)
+                      elif kind == 'season': post_card('season', int(key), results=(LG.get('awards') or {}).get('results'))
+                      elif kind == 'preview': post_card('preview', int(key))
+                      print(f'{kind} card done ({key})'); st.pop('cardRetry', None); return True
+                  except Exception as e:
+                      r = st.get('cardRetry') or {}
+                      n = (r.get('n') or 0) + 1 if (r.get('kind'), r.get('key')) == (kind, key) else 1
+                      print(f'{kind} card FAILED, try {n} of 6:', card_err(e))
+                      if n < 6: st['cardRetry'] = {'kind': kind, 'key': key, 'n': n}
+                      else: st.pop('cardRetry', None)
+                      return False
               # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
               if DTOK and DFEED and not st.get('feedOk'):
                   if feed('✅ OEC Hub Bot is connected', "League news will post here: advances, final scores, commissioner announcements, awards, broken records and kickoffs. Post scores in the Results thread (like `PUR 31 UNC 24` or `PUR FW`).", link + '#home'):
@@ -676,9 +703,8 @@ jobs:
                             st['pkOpen'] = pp['season']
                         to('advance', t, body, link + '#home', tag='advance')
                         # The week that just ended, as one image in the Discord feed (results + standings).
-                        if DTOK and DFEED and st.get('adv'):
-                            try: weekly_card(st['adv'])
-                            except Exception as e: print('weekly card skipped:', repr(e)[:300])
+                        if st.get('adv'): st['cardKey'] = st['adv']   # remembered for a manual re-post
+                        if DTOK and DFEED and st.get('adv'): try_card('week', st['adv'])
                         st['adv'] = advkey
                     # League awards announced (the commissioner finalized the season with winners)
                     aw = lg.get('awards') or {}
@@ -689,16 +715,14 @@ jobs:
                         to('advance', f"🏆 Season {n} Awards are in", (bits + '. ' if bits else '') + 'Tap to see every winner.', link + '#home', tag='awards', default=True)
                         # The season in one image for the Discord feed: champion, awards, best bettor, Cracker Pass leader.
                         if DTOK and DFEED:
-                            try: post_card('season', int(aw['season']), results=aw['results'])
-                            except Exception as e: print('season card skipped:', repr(e)[:300])
+                            try_card('season', int(aw['season']))
                         st['awards'] = aw['season']
                     # Season preview: once a season, when the new season's betting board (futures, win totals) is up, before the first final.
                     fu = lg.get('futures') or {}
                     if lg.get('phase') == 'Regular Season' and fu.get('season') == lg.get('season') and fu.get('odds') and st.get('preview') != lg.get('season'):
                         st['preview'] = lg.get('season')
                         if DTOK and DFEED:
-                            try: post_card('preview', int(lg['season']))
-                            except Exception as e: print('preview card skipped:', repr(e)[:300])
+                            try_card('preview', int(lg['season']))
                     # Remember this week's Game of the Week, so the results card can still mark it after the league moves on.
                     gw0 = lg.get('gotw') or {}
                     if gw0.get('gameId'): st['gotwLast'] = {'season': gw0.get('season'), 'week': gw0.get('week'), 'gameId': gw0.get('gameId')}
@@ -976,6 +1000,17 @@ jobs:
                     push(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
                     try: call(f"{base}/push/{d['id']}?updateMask.fieldPaths=welcomed", {'fields': {'welcomed': {'booleanValue': True}}}, method='PATCH')
                     except Exception as e: print('welcome flag failed', e)
+                # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
+                if not fresh and DTOK and DFEED:
+                    want = (os.environ.get('CARD') or '').strip().lower()
+                    if want in ('week', 'preview', 'season'):
+                        wk0 = int(LG.get('week') or 0)
+                        prev = f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None
+                        key = (st.get('cardKey') or prev) if want == 'week' else int((LG.get('awards') or {}).get('season') or 0) if want == 'season' else int(LG.get('season') or 0)
+                        if key: st.pop('cardRetry', None); try_card(want, key)
+                        else: print('Nothing to re-post for', want)
+                    elif st.get('cardRetry') and not getattr(try_card, 'ran', False):
+                        cr = st['cardRetry']; try_card(cr['kind'], cr['key'])
               finally:
                 try: flush()
                 except Exception as e: print('flush failed', repr(e)[:200])
