@@ -17,7 +17,7 @@ on:
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
     inputs:
-      card: week
+      card:
         description: 'Re-post a recap image to the Discord feed: week (the week that just ended), preview, or season. Leave empty for a normal run.'
         required: false
         default: ''
@@ -1004,11 +1004,19 @@ jobs:
                 if not fresh and DTOK and DFEED:
                     want = (os.environ.get('CARD') or '').strip().lower()
                     if want in ('week', 'preview', 'season'):
+                        st['recapCatchup'] = 1
                         wk0 = int(LG.get('week') or 0)
                         prev = f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None
                         key = (st.get('cardKey') or prev) if want == 'week' else int((LG.get('awards') or {}).get('season') or 0) if want == 'season' else int(LG.get('season') or 0)
                         if key: st.pop('cardRetry', None); try_card(want, key)
                         else: print('Nothing to re-post for', want)
+                    elif not st.get('recapCatchup'):
+                        # One time, right after this update: post the recap for the week that just ended (it was
+                        # blocked before the bot could attach files). Never runs again after this.
+                        st['recapCatchup'] = 1
+                        wk0 = int(LG.get('week') or 0)
+                        key = st.get('cardKey') or (f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None)
+                        if key: try_card('week', key)
                     elif st.get('cardRetry') and not getattr(try_card, 'ran', False):
                         cr = st['cardRetry']; try_card(cr['kind'], cr['key'])
               finally:
