@@ -834,7 +834,7 @@ function bankStrip(me, s, bk = bankroll(me.id)) {
   const nOpen = D.wagers.filter(w => w.uid === me.id && w.season === s && w.status === 'open' && !w.deleted).length;
   const onMine = (location.hash.slice(1) || '').split('/')[0] === 'mybets';
   return `<div class="bankstrip card">
-    <div class="bk"><span>Crackers to bet</span><b>${bk.balance.toLocaleString()}</b><small>${bk.acc ? `incl. +${bk.acc.toLocaleString()} from accolades` : `${(START_CREDITS + (bk.relief || 0)).toLocaleString()} to start`}</small></div>
+    <div class="bk"><span><i class="bk-long">Crackers </i>to bet</span><b>${bk.balance.toLocaleString()}</b><small>${bk.acc ? `+${bk.acc.toLocaleString()} from accolades` : `${(START_CREDITS + (bk.relief || 0)).toLocaleString()} to start`}</small></div>
     <${onMine ? 'div' : 'a href="#mybets"'} class="bk"><span>Open bets</span><b>${nOpen}</b><small>${bk.open ? bk.open.toLocaleString() + ' riding' : 'nothing riding'}${onMine ? '' : ' ›'}</small></${onMine ? 'div' : 'a'}>
     <div class="bk"><span>Season profit</span><b class="${bk.net > 0 ? 'win' : bk.net < 0 ? 'loss' : ''}">${bk.net > 0 ? '+' : ''}${bk.net.toLocaleString()}</b><small>${bk.w}-${bk.l}${bk.p ? '-' + bk.p : ''} record</small></div></div>`;
 }

@@ -2241,3 +2241,16 @@ html:has(#modal .modal){overflow:hidden}
 .modal .card{overscroll-behavior:contain}
 .modal .card input[type=range]{touch-action:pan-x}
 @media (max-width:767px){.modal .card::before{width:44px;height:5px;margin-left:-22px;top:9px}}
+/* Pop-ups fit the visible screen (above the keyboard when it's open) */
+@media (max-width:767px){
+  .modal{top:var(--vvt,0px);bottom:auto;height:var(--vvh,100%)}
+  .modal .card{max-height:calc(var(--vvh,100vh) - 10px)}
+  /* Search takes the whole visible area: box at the top, results scroll underneath, all above the keyboard */
+  .modal .card.qsearch{height:calc(var(--vvh,100vh) - 10px);max-height:none;width:100%}
+  .qsearch .qs-out{flex:1;min-height:0;-webkit-overflow-scrolling:touch}
+}
+@media (max-width:767px){.modal .card{margin-bottom:0}}
+/* Bankroll strip notes wrap to a second line instead of cutting off */
+.bankstrip .bk small{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25}
+@media (max-width:360px){.bankstrip .bk{padding:10px 8px}.bankstrip .bk span{font-size:9px;letter-spacing:.2px}.bankstrip .bk-long{display:none}}
+.bankstrip .bk-long{font-style:normal}
