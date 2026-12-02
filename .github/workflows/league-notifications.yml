@@ -17,7 +17,7 @@ on:
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
     inputs:
-      card:
+      card: week
         description: 'Re-post a recap image to the Discord feed: week (the week that just ended), preview, or season. Leave empty for a normal run.'
         required: false
         default: ''
