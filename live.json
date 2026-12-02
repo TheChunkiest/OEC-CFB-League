@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "oRdxgFMmY28",
- "url": "https://www.youtube.com/watch?v=oRdxgFMmY28",
- "title": "S4 UK @ UM",
- "streams": [
-  {
-   "videoId": "oRdxgFMmY28",
-   "url": "https://www.youtube.com/watch?v=oRdxgFMmY28",
-   "title": "S4 UK @ UM"
-  }
- ],
+ "live": false,
  "notified": "oRdxgFMmY28",
  "notifiedIds": [
   "ZIiNV2zaP1I",
@@ -22,6 +12,5 @@
   "NlaNi9fIxcY",
   "fwRf7_sa4y0",
   "oRdxgFMmY28"
- ],
- "checkedAt": 1796179905797
+ ]
 }
