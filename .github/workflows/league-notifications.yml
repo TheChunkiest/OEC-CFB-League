@@ -1038,8 +1038,8 @@ jobs:
                                     for f in [f for f in found if f]:
                                         g, h, a, by = f
                                         if commish is None: commish = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
-                                        to('reports', '💬 Score posted in Discord', (f"{ab(g.get(a))} force win over {ab(g.get('away' if a == 'home' else 'home'))}" if h is None else f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}") + (f' (from {by})' if by else '') + '. Tap to fill it in.',
-                                           link.replace('index.html', '') + 'admin.html', uids=commish, tag='rep' + g['id'], default=True)
+                                        to('reports', '💬 Score posted in Discord', (f"{ab(g.get(a))} force win over {ab(g.get('away' if a == 'home' else 'home'))}" if h is None else f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}") + (f' (from {by})' if by else '') + '. Tap to confirm it.',
+                                           link.replace('index.html', '') + 'admin.html#rep', uids=commish, tag='rep' + g['id'], default=True)
                     except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('discord results skipped:', repr(e)[:200])
                 # Welcome message for devices that just turned notifications on (confirms it works)
