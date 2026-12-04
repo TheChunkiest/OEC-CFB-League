@@ -493,7 +493,7 @@ const cached = (key, fn) => { if (!memo.has(key)) memo.set(key, fn()); return me
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const half = x => { const v = Math.round(x * 2) / 2; return v === 0 ? 0 : v; };
 const round5 = x => Math.round(x / 5) * 5;
-function Phi(z) { // normal CDF
+export function Phi(z) { // normal CDF
   const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2);
   const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
   return z > 0 ? 1 - p : p;
@@ -557,7 +557,8 @@ export function ratings(season, upto) {
 //  1) how far the posted line sits from the model's projected margin/total,
 //  2) key numbers (3, 7, 10, 14) where games land more often, so pushes are likelier,
 //  3) recent form — teams beating expectations draw "public" money, so their side costs more.
-const KEYS = { 3: 0.09, 7: 0.06, 10: 0.04, 14: 0.035 }, SIG_T = 15.5, SIG_TT = 10.5;
+const KEYS = { 3: 0.09, 7: 0.06, 10: 0.04, 14: 0.035 }, SIG_T = 15.5;
+export const SIG_TT = 10.5;
 const avgLast = (arr, n = 3) => { const a = arr.slice(-n); return a.length ? a.reduce((s, x) => s + x.v, 0) / a.length : 0; };
 function juicePair(q) {
   const one = x => { const v = clamp(x + 0.0238, 0.43, 0.6); return v >= 0.5 ? -Math.max(100, round5(100 * v / (1 - v))) : Math.max(100, round5(100 * (1 - v) / v)); };

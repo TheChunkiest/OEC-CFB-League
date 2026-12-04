@@ -5,8 +5,8 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=129';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
+} from './core.js?v=130';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -960,24 +960,37 @@ function popularCard() {
 /* ---- Hidden Value: an overlooked bet the scoring averages like better than the line does ----
    The lines come from the ratings model, so the second opinion is a plain scoring-average projection:
    each side's points = (its points per game + opponent's points allowed per game) / 2, plus home field.
-   When that projection beats the posted spread/total by 2+ points (or says an underdog wins outright),
-   and few coaches are on it this week, it's a candidate. Fewer bets on it ranks higher. */
-const VALUE_MIN_EDGE = 2;
+   When that projection beats the posted spread/total by 1+ point (or says an underdog wins outright),
+   and few coaches are on it this week, it's a candidate. Fewer bets on it ranks higher. When nothing gets
+   there, the best pick with at least half a point is shown instead, so the card has something most weeks. Every pick
+   must have a better chance on the averages than its price implies; the card shows both numbers.
+   (Loosened Dec 2026: the lines now tune themselves from results, so big gaps are rarer.) */
+const VALUE_MIN_EDGE = 1, VALUE_LEAN = 0.5;
+// The price's implied chance next to the chance the season averages give it, so the edge is plain to see.
+const valueChance = v => { if (!v) return null; const C = calib(), m = v.projH - v.projA, t = v.projH + v.projA, ln = lineVal(v.l, v.market);
+  const p = v.market === 'spread' ? Phi((m + v.l.spread) / C.sig) : v.market === 'ml' ? Phi(m / C.sig) : v.market === 'total' ? Phi((t - ln) / C.sigT)
+    : Phi(((v.market === 'tth' ? v.projH : v.projA) - ln) / SIG_TT);
+  return v.market === 'total' || v.market === 'tth' || v.market === 'tta' ? (v.pick === 'over' ? p : 1 - p) : (v.pick === 'home' ? p : 1 - p); };
+const impliedOf = o => o < 0 ? -o / (100 - o) : 100 / (o + 100);
+const valuePct = v => { const pa = valueChance(v); if (pa == null) return ''; const pi = impliedOf(v.odds);
+  return `<li class="vpct">The price implies <b>${Math.round(pi * 100)}%</b> · season averages give it <b>${Math.round(pa * 100)}%</b></li>`; };
 function valuePick(games) {
   const L = D.league, s = L.season, counts = {};
   D.wagers.filter(w => w.season === s && w.status !== 'void').forEach(w => (w.market === 'parlay' ? (w.legs || []) : [w]).forEach(l => { const k = selKey(l); counts[k] = (counts[k] || 0) + 1; }));
   const best = [];
   games.filter(g => !played(g) && L.bettingOpen && g.week >= L.week && !ownGame(g)).forEach(g => {
     const l = lineOf(g); if (!l) return;
-    const PH = teamProfile(g.home, s), PA = teamProfile(g.away, s); if (PH.gp < 2 || PA.gp < 2) return;
+    const PH = teamProfile(g.home, s), PA = teamProfile(g.away, s); if (PH.gp < 1 || PA.gp < 1 || PH.gp + PA.gp < 3) return;
     const ppg = P => P.pf / P.gp, papg = P => P.pa / P.gp;
     const projH = (ppg(PH) + papg(PA)) / 2 + (g.neutral ? 0 : 1.25), projA = (ppg(PA) + papg(PH)) / 2 - (g.neutral ? 0 : 1.25);
     const margin = projH - projA, tot = projH + projA;
     const add = (market, pick, edge, why) => {
       const sel = { gameId: g.id, market, pick }, odds = market === 'ml' ? (pick === 'home' ? l.mlHome : l.mlAway) : juiceOf(l, market, pick);
-      if (edge < VALUE_MIN_EDGE || odds < -135) return;
+      if (edge < VALUE_LEAN || odds < -150) return;
       const n = counts[selKey(sel)] || 0;
-      best.push({ g, l, market, pick, odds, edge, n, why, projH, projA, PH, PA, score: edge - 1.5 * n + (odds > 0 ? 0.5 : 0) });
+      const cand = { g, l, market, pick, odds, edge, n, why, projH, projA, PH, PA, score: edge - 1.5 * n + (odds > 0 ? 0.5 : 0) };
+      if (valueChance(cand) <= impliedOf(odds)) return;   // the averages have to like it more than the price does
+      best.push(cand);
     };
     add('spread', 'home', margin + l.spread, 'spread'); add('spread', 'away', -(margin + l.spread), 'spread');
     add('total', 'over', tot - l.total, 'total'); add('total', 'under', l.total - tot, 'total');
@@ -986,8 +999,9 @@ function valuePick(games) {
     if (l.mlAway >= 120 && margin < 0) add('ml', 'away', -margin + 1, 'ml');
     if (l.mlHome >= 120 && margin > 0) add('ml', 'home', margin + 1, 'ml');
   });
-  best.sort((x, y) => y.score - x.score);
-  return best[0] || null;
+  const real = best.filter(x => x.edge >= VALUE_MIN_EDGE), pool = real.length ? real : best;
+  pool.sort((x, y) => y.score - x.score);
+  return pool[0] ? { ...pool[0], lean: !real.length } : null;
 }
 function valueCard(games) {
   const L = D.league; if (L.phase === PHASES.PRE || L.phase === PHASES.POST) return '';
@@ -1034,7 +1048,7 @@ function valueCard(games) {
     : mine ? '<span class="pill open">✓ You\'re on this</span>' : `<button class="gold" data-value="${esc(g.id)}|${market}|${pick}">Bet it</button>`;
   return `<div class="card popular value">${head}
     <div class="vtop"><div style="min-width:0"><div class="pop-title">${esc(row.t)}</div><div class="muted small">${esc(row.s)}</div></div><div class="big vodds">${fmtOdds(odds)}</div></div>
-    <ul class="vwhy">${why.map(w => `<li>${w}</li>`).join('')}<li>${n === 0 ? 'No one in the league has bet it yet.' : `Only <b>${n}</b> bet${n === 1 ? '' : 's'} on it so far.`}</li></ul>
+    <ul class="vwhy">${valuePct(v)}${why.map(w => `<li>${w}</li>`).join('')}<li>${n === 0 ? 'No one in the league has bet it yet.' : `Only <b>${n}</b> bet${n === 1 ? '' : 's'} on it so far.`}</li></ul>
     <div class="vfoot">${btn}</div></div>`;
 }
 function betPopular() {

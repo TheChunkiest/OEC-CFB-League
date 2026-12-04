@@ -2258,3 +2258,5 @@ html:has(#modal .modal){overflow:hidden}
 .dsc-rep{flex-wrap:wrap}
 .dsc-rep>span{flex:1 1 100%}
 .dsc-rep [data-act="confirmReport"]{flex:1}
+.vwhy li.vpct{color:var(--gold)}
+.vwhy li.vpct b{color:#fff}
