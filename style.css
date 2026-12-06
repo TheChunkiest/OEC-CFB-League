@@ -2260,3 +2260,7 @@ html:has(#modal .modal){overflow:hidden}
 .dsc-rep [data-act="confirmReport"]{flex:1}
 .vwhy li.vpct{color:var(--gold)}
 .vwhy li.vpct b{color:#fff}
+/* Linked broadcasts: the whole list, scrolling inside its own box */
+.vscroll{max-height:min(60vh,560px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;padding:0 12px;margin-top:8px}
+.vscroll .vrow:first-child{border-top:0}
+.vdate{opacity:.75;white-space:nowrap}
