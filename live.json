@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "pM-wowIQG_4",
- "url": "https://www.youtube.com/watch?v=pM-wowIQG_4",
- "title": "S4, W4: WYO @ #7 PUR",
- "streams": [
-  {
-   "videoId": "pM-wowIQG_4",
-   "url": "https://www.youtube.com/watch?v=pM-wowIQG_4",
-   "title": "S4, W4: WYO @ #7 PUR"
-  }
- ],
+ "live": false,
  "notified": "pM-wowIQG_4",
  "notifiedIds": [
   "HakDMpJWDRs",
@@ -22,6 +12,5 @@
   "oRdxgFMmY28",
   "4fkxNN88yoo",
   "pM-wowIQG_4"
- ],
- "checkedAt": 1796526839449
+ ]
 }
