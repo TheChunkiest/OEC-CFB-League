@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "4fkxNN88yoo",
- "url": "https://www.youtube.com/watch?v=4fkxNN88yoo",
- "title": "LA Tech @ Tulsa",
- "streams": [
-  {
-   "videoId": "4fkxNN88yoo",
-   "url": "https://www.youtube.com/watch?v=4fkxNN88yoo",
-   "title": "LA Tech @ Tulsa"
-  }
- ],
+ "live": false,
  "notified": "4fkxNN88yoo",
  "notifiedIds": [
   "RHj5SJJ92Kg",
@@ -22,6 +12,5 @@
   "fwRf7_sa4y0",
   "oRdxgFMmY28",
   "4fkxNN88yoo"
- ],
- "checkedAt": 1796519497834
+ ]
 }
