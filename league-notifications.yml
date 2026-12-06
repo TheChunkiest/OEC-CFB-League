@@ -1221,9 +1221,17 @@ jobs:
                     st['finSent'] = {k: v for k, v in fsent.items() if v > now - 14 * 86400e3}
                 # Discord results thread: scores people post there ("PUR 31 UNC 24", "Purdue 31, UNC 24" or
                 # "Purdue over UNC 31-24") are matched to this season's games and saved on the game as "reported".
+                # Each write also stamps "upd": the site only downloads game docs changed since its snapshot, so
+                # without it the report never reaches the Commissioner page.
                 # Nothing is graded here: the commissioner fills them in with one tap and saves as usual.
                 if DTOK and DRES:
                     try:
+                        if not st.get('updFix1'):   # one time: reports saved before the upd stamp existed, so the site sees them
+                            st['updFix1'] = 1
+                            for g in query('games', 'season', 'EQUAL', int(lg.get('season') or 0)):
+                                if g.get('reported') and g.get('homeScore') is None and not g.get('deleted'):
+                                    call(f"{base}/games/{g['id']}?updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}}}, method='PATCH')
+                                    print('report made visible:', g['id'])
                         last = st.get('dscLast')
                         if not last:   # first run: start from the newest message, so older posts aren't read
                             m0 = dcall(f'/channels/{DRES}/messages?limit=1') or []
@@ -1267,7 +1275,7 @@ jobs:
                                                 else: unsure = True
                                                 continue
                                             au = m.get('author') or {}; by = au.get('global_name') or au.get('username') or ''
-                                            call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported", {'fields': {'reported': {'mapValue': {'fields': {
+                                            call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'reported': {'mapValue': {'fields': {
                                                 'ff': {'stringValue': side}, 'by': {'stringValue': by[:40]}, 'msg': {'stringValue': m['id']}, 'at': {'integerValue': str(int(now))}}}}}}, method='PATCH')
                                             found.append((g, None, side, by)); continue
                                         x = P2.search(line)
@@ -1285,7 +1293,7 @@ jobs:
                                             continue
                                         au = m.get('author') or {}
                                         by = au.get('global_name') or au.get('username') or ''
-                                        call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported", {'fields': {'reported': {'mapValue': {'fields': {
+                                        call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'reported': {'mapValue': {'fields': {
                                             'h': {'integerValue': str(h)}, 'a': {'integerValue': str(a)}, 'by': {'stringValue': by[:40]},
                                             'msg': {'stringValue': m['id']}, 'at': {'integerValue': str(int(now))}}}}}}, method='PATCH')
                                         found.append((g, h, a, by))
