@@ -2264,3 +2264,25 @@ html:has(#modal .modal){overflow:hidden}
 .vscroll{max-height:min(60vh,560px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;padding:0 12px;margin-top:8px}
 .vscroll .vrow:first-child{border-top:0}
 .vdate{opacity:.75;white-space:nowrap}
+/* Reporter editor (Commissioner → Settings → Discord) */
+.rep-row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:start;padding:12px 0;border-top:1px solid var(--line)}
+.rep-row:first-child{border-top:0}
+.rep-av{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:italic 900 19px/1 var(--cond);box-shadow:inset 0 0 0 3px rgba(255,255,255,.25)}
+.rep-f{display:grid;gap:6px;min-width:0}
+.rep-l{display:flex;gap:6px;min-width:0}
+.rep-l>input,.rep-l>select{min-width:0;flex:1}
+.rep-at{display:flex;align-items:center;flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding-left:8px;background:rgba(0,0,0,.25)}
+.rep-at span{color:var(--muted);font-weight:700}
+.rep-at input{border:0;background:transparent;min-width:0;width:100%;padding-left:2px}
+.rep-ini{flex:0 0 64px!important;text-transform:uppercase;text-align:center}
+.rep-l input[type=color]{flex:0 0 44px;padding:2px;height:38px}
+.rep-f textarea{width:100%;min-height:52px;resize:vertical;font-size:14px}
+.rep-del{align-self:start}
+.rep-f>input{width:100%;font-weight:700}
+.rep-beat{display:flex;align-items:center;gap:8px}
+.rep-beat select{flex:1;min-width:0}
+.rep-f textarea{min-height:72px}
+.rep-react{display:flex;align-items:flex-start;gap:8px;font-size:14px;font-weight:600;line-height:1.3}
+.rep-react input{margin-top:2px;flex:none;width:18px;height:18px}
+.rep-f .rep-react{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;margin:0}
+.rep-f .rep-react span{flex:1;min-width:0}

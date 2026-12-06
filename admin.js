@@ -396,6 +396,49 @@ function broadcastCard() {
     ${linked.length ? `<details style="margin-top:12px" data-keepopen="lnk" ${ST.open?.lnk ? 'open' : ''}><summary class="muted small">Linked broadcasts (${linked.length}): tap to review</summary><p class="muted small" style="margin-top:6px">A game can have several parts if a stream restarted. Link another video to the same game to add a part. Newest uploads first.</p><div class="vscroll">${linked.map(g => `<div class="vrow"><div><b>${esc(glabel(g))}</b>${vidsOfGame(g).map((id, i, a) => `<span class="muted small vpart">${a.length > 1 ? `Part ${i + 1}: ` : ''}${vt(id)}${upDate(id) ? ` <span class="vdate">· ${upDate(id)}</span>` : ''} <a href="#" data-act="vidUnlink" data-gid="${esc(g.id)}" data-vid="${esc(id)}" title="Unlink">✕</a></span>`).join('')}</div></div>`).join('')}</div></details>` : ''}
   </details>`;
 }
+// ---- OEC 𝕏 reporters: who tweets in the Discord feed, how often ----
+const REP_BEATS = [['news', 'Breaking news'], ['stats', 'Stats'], ['gossip', 'Gossip & rumors'], ['betting', 'Betting'], ['history', 'History & records'], ['hype', 'Hype'], ['blog', 'Blog bro (a bit of everything)']];
+const DEFAULT_REPORTERS = [
+  { id: 'chip', name: 'Chip Crackerton', handle: 'CrackerInsider', color: '#1D9BF0', beat: 'news', voice: 'The senior OEC insider. Breaking-news voice; big news starts with 🚨. Confident, a bit dramatic.' },
+  { id: 'stat', name: 'Dr. Stat Padd', handle: 'OECAnalytics', color: '#8B5CF6', beat: 'stats', voice: 'A numbers nerd. Loves a per-game average and a percentage. Dry and precise, sneaky funny.' },
+  { id: 'rhonda', name: 'Rhonda Rumors', handle: 'TailgateTea', color: '#EC4899', beat: 'gossip', voice: 'A gossip reporter. "Hearing that...", "sources close to the program...". Messy and playful.' },
+  { id: 'vinny', name: 'Vegas Vinny', handle: 'BookieVinny', color: '#22C55E', beat: 'betting', voice: 'The sportsbook guy. Talks odds, Crackers and bad beats; roasts bad bettors.' },
+  { id: 'grandpa', name: 'Grandpa Gridiron', handle: 'BackInMyDay', color: '#F59E0B', beat: 'history', voice: 'An old-timer. Compares everything to the old days, grumpy but lovable.' },
+  { id: 'mascot', name: 'OEC Mascot Cam', handle: 'OECMascotCam', color: '#E11D2A', beat: 'hype', voice: 'A chaotic hype account. ALL-CAPS energy, emojis, very short.' },
+  { id: 'bartab', name: 'Bar Tab Sports', handle: 'BarTabSports', color: '#E7E5E4', beat: 'blog', ini: 'BTS', react: true, voice: "A loud, rowdy sports-blog bro account. Huge overreactions, hot takes, 'greatest win in league history' energy, gives games and bets out-of-10 grades, calls things certified bangers or absolute disasters." }];
+const repIni = r => (r.ini || '').trim().slice(0, 3) || (String(r.name || '').match(/[A-Za-z0-9]+/g) || []).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+const repInk = c => { const h = String(c || '#888888').replace('#', ''), n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16) || 0; return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) > 160 ? '#140e0a' : '#fff'; };
+function repRow(r) {
+  return `<div class="rep-row" data-rid="${esc(r.id)}">
+    <div class="rep-av" style="background:${esc(r.color)};color:${repInk(r.color)}">${esc(repIni(r))}</div>
+    <div class="rep-f">
+      <input data-rk="name" maxlength="32" value="${esc(r.name)}" placeholder="Name" aria-label="Name">
+      <div class="rep-l"><span class="rep-at"><span>@</span><input data-rk="handle" maxlength="20" value="${esc(r.handle)}" placeholder="handle" aria-label="Handle"></span>
+        <input data-rk="ini" maxlength="3" value="${esc(r.ini || '')}" placeholder="${esc(repIni({ name: r.name }))}" aria-label="Picture letters" title="Letters on the picture" class="rep-ini">
+        <input type="color" data-rk="color" value="${esc(r.color)}" aria-label="Color"></div>
+      <label class="rep-beat"><span class="muted small">Beat</span><select data-rk="beat" aria-label="Beat">${REP_BEATS.map(([k, t]) => `<option value="${k}"${r.beat === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="rep-react"><input type="checkbox" data-rk="react"${r.react ? ' checked' : ''}><span>⚡ Reacts to big results</span></label>
+      <textarea data-rk="voice" maxlength="240" rows="3" placeholder="Personality: how they talk, what they're like">${esc(r.voice || '')}</textarea>
+    </div>
+    <button class="sm ghost rep-del" data-act="repDel" title="Remove">✕</button></div>`;
+}
+function reportersCard(lg) {
+  const f = (lg.tweets || {}).freq || 'normal', list = (lg.reporters && lg.reporters.length ? lg.reporters : DEFAULT_REPORTERS);
+  return `<h3 style="margin-top:16px">Reporter tweets 𝕏</h3>
+    <p class="muted small" style="margin-top:0">Made-up reporters post short takes in the feed channel at random times, built on real league stats. Never between 1 and 9 AM.</p>
+    <div class="row">${[['off', 'Off'], ['quiet', 'About 1 a day'], ['normal', '2–3 a day'], ['busy', '4–6 a day']].map(([k, t]) => `<button class="sm${f === k ? ' gold' : ' ghost'}" data-act="saveTweets" data-f="${k}">${t}</button>`).join('')}</div>
+    <details style="margin-top:12px" data-keepopen="reps" ${ST.open?.reps ? 'open' : ''}><summary><b>Reporters (${list.length})</b> <span class="muted small">names, handles, personalities</span></summary>
+      <p class="muted small" style="margin:8px 0">The <b>beat</b> decides what each one tweets about. The personality is how they write. The profile picture is drawn from the letters and color. Reporters with <b>⚡ Reacts to big results</b> post right after a big final; if none has it, the Blog bro or Breaking news reporter does.</p>
+      <div id="repList">${list.map(repRow).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="sm ghost" data-act="repAdd">+ Add reporter</button><button class="sm gold" data-act="repSave">Save reporters</button>${lg.reporters ? '<button class="sm ghost" data-act="repReset">Back to the starting six</button>' : ''}</div>
+    </details>`;
+}
+document.addEventListener('input', e => {
+  const row = e.target.closest && e.target.closest('.rep-row'); if (!row) return;
+  const g = k => row.querySelector(`[data-rk="${k}"]`).value, av = row.querySelector('.rep-av'), c = g('color');
+  av.textContent = repIni({ name: g('name'), ini: g('ini') }); av.style.background = c; av.style.color = repInk(c);
+  row.querySelector('[data-rk="ini"]').placeholder = repIni({ name: g('name') });
+});
 const views = {
   advance() {
     const lg = L(), body = views.advanceBody();
@@ -653,7 +696,8 @@ const views = {
       <details class="card"${lg.discord ? '' : ' open'}><summary><b>Discord</b> <span class="muted small">${lg.discord ? 'button on the site' : 'add an invite link'}</span></summary>
         <p class="muted small" style="margin-top:10px">Shows a Discord button next to YouTube and TikTok at the bottom of every page. In Discord: right-click the server name → <b>Invite People</b> → <b>Edit invite link</b> → set it to <b>never expire</b>, then copy it.</p>
         <input id="stDiscord" value="${esc(lg.discord || '')}" placeholder="https://discord.gg/…" style="width:100%">
-        <div class="row" style="margin-top:8px"><button data-act="saveDiscord">Save link</button>${lg.discord ? '<button class="ghost sm" data-act="saveDiscord" data-clear="1">Remove button</button>' : ''}</div></details>
+        <div class="row" style="margin-top:8px"><button data-act="saveDiscord">Save link</button>${lg.discord ? '<button class="ghost sm" data-act="saveDiscord" data-clear="1">Remove button</button>' : ''}</div>
+        ${reportersCard(lg)}</details>
       <details class="card" ${lg.pushKey ? '' : 'open'}><summary><b>Notification setup</b> ${lg.pushKey ? '<span class="muted small">✅ done</span>' : '<span class="muted small">one time, free</span>'}</summary>
         <ol class="steps small" style="margin-top:10px">
           <li>Firebase console → ⚙️ Project settings → <b>Cloud Messaging</b> → Web configuration → <b>Generate key pair</b>. Copy the key and paste it below.</li>
@@ -1225,6 +1269,28 @@ const ACT = {
   async savePush() {
     await put('meta', 'league', { pushKey: $('#stPush').value.trim() }); flash('Notification key saved.');
   },
+  repAdd() {
+    const box = $('#repList'); if (box.querySelectorAll('.rep-row').length >= 12) return flash('12 reporters max.');
+    const cols = ['#06B6D4', '#84CC16', '#F97316', '#A855F7', '#14B8A6', '#EAB308', '#3B82F6', '#F43F5E'];
+    box.insertAdjacentHTML('beforeend', repRow({ id: 'r' + Date.now().toString(36), name: '', handle: '', color: cols[Math.floor(Math.random() * cols.length)], beat: 'news', voice: '' }));
+    box.lastElementChild.querySelector('[data-rk="name"]').focus();
+  },
+  repDel(t) { const row = t.closest('.rep-row'); if (row && $('#repList').querySelectorAll('.rep-row').length > 1) row.remove(); else flash('Keep at least one reporter.'); },
+  async repSave() {
+    const rows = [...document.querySelectorAll('#repList .rep-row')], seen = new Set(), list = [];
+    for (const row of rows) {
+      const g = k => row.querySelector(`[data-rk="${k}"]`).value.trim();
+      const name = g('name').slice(0, 32), handle = g('handle').replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 20);
+      if (!name && !handle) continue;
+      if (!name || !handle) return flash('Every reporter needs a name and a handle.');
+      if (seen.has(handle.toLowerCase())) return flash(`@${handle} is used twice.`); seen.add(handle.toLowerCase());
+      list.push({ id: row.dataset.rid, name, handle, color: g('color') || '#888888', beat: g('beat') || 'news', voice: g('voice').slice(0, 240), ini: g('ini').slice(0, 3), react: row.querySelector('[data-rk="react"]').checked });
+    }
+    if (!list.length) return flash('Add at least one reporter.');
+    await put('meta', 'league', { reporters: list }); flash(`Saved ${list.length} reporter${list.length === 1 ? '' : 's'}. The bot uses them from its next tweet.`);
+  },
+  async repReset() { if (!confirm('Replace your reporters with the starting six?')) return; await put('meta', 'league', { reporters: null }); flash('Back to the starting six.'); },
+  async saveTweets(t) { await put('meta', 'league', { tweets: { freq: t.dataset.f } }); flash(t.dataset.f === 'off' ? 'Reporter tweets are off.' : 'Reporter tweets: ' + t.textContent + '.'); },
   async saveDiscord(t) {
     let u = t.dataset.clear ? '' : ($('#stDiscord')?.value || '').trim();
     if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
