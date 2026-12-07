@@ -39,7 +39,11 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     timeout-minutes: 8
     steps:
+      # Always start from the newest commit, so a run that waited in line reads the latest memory (push-state.json)
+      # instead of the copy from when it was queued, and never repeats what the run before it already posted.
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Notification tools
         if: env.SA != ''
         run: |
