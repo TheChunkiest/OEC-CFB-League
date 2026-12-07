@@ -708,6 +708,10 @@ jobs:
                   {'id': 'krav', 'name': "Krav's Burner", 'handle': 'KravsBurner', 'color': '#3F3F46', 'beat': 'trash', 'ini': 'KB', 'swears': True, 'voice': "A vulgar burner account that talks nonstop trash. Crude, petty, swears constantly, clowns on everyone's losses and bad bets, never gives credit."},
                   {'id': 'bartab', 'name': 'Bar Tab Sports', 'handle': 'BarTabSports', 'color': '#E7E5E4', 'beat': 'blog', 'ini': 'BTS', 'react': True, 'voice': "A loud, rowdy sports-blog bro account. Huge overreactions, hot takes, \'greatest win in league history\' energy, gives games and bets out-of-10 grades, calls things certified bangers or absolute disasters."},
               ]
+              TONES = {'straight': "Tone: straight. Report it like a real insider or analyst would: informative and to the point. No roasting, insults or trash talk; the personality comes from the delivery, not from jokes at anyone's expense.",
+                       'playful': "Tone: playful. Light jokes and gentle ribbing are fine, but no harsh roasting or real trash talk.",
+                       'savage': "Tone: savage. Real trash talk is welcome: roast bad losses, bad defenses and bad bets with sharp jokes."}
+              def tone(r): return r.get('tone') if r.get('tone') in TONES else {'news': 'straight', 'stats': 'straight', 'betting': 'savage', 'blog': 'savage', 'trash': 'savage'}.get(r.get('beat'), 'playful')
               def reporters():
                   # The commissioner's lineup (Commissioner page → Settings → Discord → Reporters), or the starting six.
                   rs = [r for r in (LG.get('reporters') or []) if isinstance(r, dict) and str(r.get('name') or '').strip()]
@@ -913,9 +917,10 @@ jobs:
                   key = os.environ.get('GEMINI_API_KEY', '').strip()
                   if not key: return None
                   r = R[pid]
-                  others = ', '.join(f"{k} = {v['name']} (@{v['handle']}){' [SWEARS]' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items() if k != pid)
+                  others = ', '.join(f"{k} = {v['name']} (@{v['handle']}) [tone: {tone(v)}]{' [SWEARS]' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items() if k != pid)
                   task = (f"You're reacting live to a game that just went final. Use only these facts, and invent no other scores or numbers: {fact}" if live else
                           f"Use only this fact, and invent no other scores, records or numbers: {fact}" if fact else
+                          "No stats this time: a short news-style item about league life (practice reports, recruiting buzz, what you're hearing around the league, the sportsbook). Don't state any scores, results, records or numbers." if tone(r) == 'straight' else
                           "No stats this time: a fun post about league life (rumors, hype, banter, rivalries, Wi-Fi, recruiting, the sportsbook). Don't state any scores, results, records or numbers.")
                   past = (st.get('tweetHist') or {}).get(pid) or []
                   fmt = random.choice(TW_FORMATS)
@@ -924,10 +929,10 @@ jobs:
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
                             f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
                             + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
-                            "Rules: at most 240 characters; at most 2 hashtags. Real trash talk is welcome: roast bad losses, bad defenses and bad bets with sharp jokes. "
+                            "Rules: at most 240 characters; at most 2 hashtags. " + TONES[tone(r)] + " "
                             "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
                             + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
-                            + "In a reply, only accounts marked [SWEARS] may swear. "
+                            + "A reply follows the replying account's own tone, and only accounts marked [SWEARS] may swear in one. "
                             "Don't mention AI. No quotation marks around the post.\n"
                             f"About one time in four, add a short reply from one other reporter ({others}).\n"
                             'Return JSON only: {"text": "...", "reply": null} or {"text": "...", "reply": {"who": "<key>", "text": "..."}}')
