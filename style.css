@@ -2286,3 +2286,6 @@ html:has(#modal .modal){overflow:hidden}
 .rep-react input{margin-top:2px;flex:none;width:18px;height:18px}
 .rep-f .rep-react{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;margin:0}
 .rep-f .rep-react span{flex:1;min-width:0}
+
+.story-row{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line)}
+.story-row:first-child{border-top:0}

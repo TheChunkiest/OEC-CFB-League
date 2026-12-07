@@ -55,6 +55,17 @@ async function loadPushState(force) {
   if (!force && Date.now() - psAt < 60000) return; psAt = Date.now();
   try { const r = await fetch('push-state.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) PS = await r.json(); } catch (e) { return; }
   const el = $('#sendNow'); if (el) el.outerHTML = sendNowCard();
+  const sl = $('#storyList'); if (sl) sl.innerHTML = storyList();
+}
+function storyList() {
+  // What the bot has running (from push-state.json, which the bot saves after each run).
+  if (!PS) return '<span class="muted small">Loading…</span>';
+  const S = PS.stories || {}, open = S.open || [], done = (S.done || []).slice(-5).reverse(), lg = L();
+  const idea = lg.stories?.idea, ideaWaiting = idea?.text && idea.id !== S.ideaUsed;
+  return (open.length ? open.map(s => `<div class="story-row"><b>🧵 ${esc(s.title)}</b><span class="muted small">${s.arc === 'season' ? 'Season-long, wraps up in bowl season' : `Wraps up by ${wkName(s.closeWk)}`} · ${s.n || 0} update${s.n === 1 ? '' : 's'}${(s.cast || []).length ? ' · ' + esc(s.cast.join(', ')) : ''}</span>${s.summary ? `<span class="small">${esc(s.summary)}</span>` : ''}</div>`).join('')
+    : '<p class="muted small" style="margin:4px 0">No storyline running yet. The first one starts with an upcoming tweet during the regular season.</p>')
+    + (ideaWaiting ? `<p class="small" style="margin:6px 0">⏳ Next up, your idea: “${esc(idea.text)}”</p>` : '')
+    + (done.length ? `<p class="muted small" style="margin:8px 0 0">Finished: ${done.map(esc).join(' · ')}</p>` : '');
 }
 function pendingNotes() {
   const lg = L(); if (!lg.pushKey || !PS) return [];
@@ -433,11 +444,18 @@ function reportersCard(lg) {
   const f = (lg.tweets || {}).freq || 'normal', list = (lg.reporters && lg.reporters.length ? lg.reporters : DEFAULT_REPORTERS);
   return `<h3 style="margin-top:16px">Reporter tweets 𝕏</h3>
     <p class="muted small" style="margin-top:0">Made-up reporters post short takes in the feed channel at random times, built on real league stats. Never between 1 and 9 AM.</p>
-    <div class="row">${[['off', 'Off'], ['quiet', 'About 1 a day'], ['normal', '2–3 a day'], ['busy', '4–6 a day']].map(([k, t]) => `<button class="sm${f === k ? ' gold' : ' ghost'}" data-act="saveTweets" data-f="${k}">${t}</button>`).join('')}</div>
+    <div class="row">${[['off', 'Off'], ['quiet', '1–2 a day'], ['normal', '3–5 a day'], ['busy', '6–8 a day']].map(([k, t]) => `<button class="sm${f === k ? ' gold' : ' ghost'}" data-act="saveTweets" data-f="${k}">${t}</button>`).join('')}</div>
     <details style="margin-top:12px" data-keepopen="reps" ${ST.open?.reps ? 'open' : ''}><summary><b>Reporters (${list.length})</b> <span class="muted small">names, handles, personalities</span></summary>
       <p class="muted small" style="margin:8px 0">The <b>beat</b> decides what each one tweets about. The personality is how they write. The profile picture is drawn from the letters and color. Reporters with <b>⚡ Reacts to big results</b> post right after a big final; if none has it, the Blog bro or Breaking news reporter does.</p>
       <div id="repList">${list.map(repRow).join('')}</div>
       <div class="row" style="margin-top:10px"><button class="sm ghost" data-act="repAdd">+ Add reporter</button><button class="sm gold" data-act="repSave">Save reporters</button>${lg.reporters ? '<button class="sm ghost" data-act="repReset">Back to the starting six</button>' : ''}</div>
+    </details>
+    <details style="margin-top:12px" data-keepopen="stories" ${ST.open?.stories ? 'open' : ''}><summary><b>Storylines 🧵</b> <span class="muted small">running league drama</span></summary>
+      <p class="muted small" style="margin:8px 0">The reporters run made-up league subplots that play out over the season: one season-long story that wraps up in bowl season, plus shorter side stories of 3–5 weeks. Each update is a news post with a reaction or two replying to it, about once a day, in place of one of the day's regular tweets. The stories work in the cast's real results.</p>
+      <div class="row">${[[true, 'On'], [false, 'Off']].map(([v, t]) => `<button class="sm${(lg.stories?.on !== false) === v ? ' gold' : ' ghost'}" data-act="saveStories" data-on="${v ? 1 : 0}">${t}</button>`).join('')}</div>
+      <div id="storyList" style="margin-top:10px">${storyList()}</div>
+      <textarea id="storyIdea" maxlength="300" rows="2" style="width:100%;margin-top:10px" placeholder="Optional: an idea for the next storyline (like “Dayce's punter is secretly a CPU”)"></textarea>
+      <div class="row" style="margin-top:6px"><button class="sm" data-act="storyIdea">Start this storyline next</button></div>
     </details>`;
 }
 document.addEventListener('input', e => {
@@ -1297,6 +1315,11 @@ const ACT = {
     await put('meta', 'league', { reporters: list }); flash(`Saved ${list.length} reporter${list.length === 1 ? '' : 's'}. The bot uses them from its next tweet.`);
   },
   async repReset() { if (!confirm('Replace your reporters with the starting six?')) return; await put('meta', 'league', { reporters: null }); flash('Back to the starting six.'); },
+  async saveStories(t) { await put('meta', 'league', { stories: { on: t.dataset.on === '1' } }); flash(t.dataset.on === '1' ? 'Storylines are on.' : 'Storylines are off. Running ones pause where they are.'); },
+  async storyIdea() {
+    const text = ($('#storyIdea')?.value || '').trim(); if (!text) return flash('Type a storyline idea first.');
+    await put('meta', 'league', { stories: { idea: { id: Date.now().toString(36), text: text.slice(0, 300) } } }); flash('Saved. The next storyline post starts it (regular season only).');
+  },
   async saveTweets(t) { await put('meta', 'league', { tweets: { freq: t.dataset.f } }); flash(t.dataset.f === 'off' ? 'Reporter tweets are off.' : 'Reporter tweets: ' + t.textContent + '.'); },
   async saveDiscord(t) {
     let u = t.dataset.clear ? '' : ($('#stDiscord')?.value || '').trim();

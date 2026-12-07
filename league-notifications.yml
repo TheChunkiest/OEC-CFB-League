@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       card:
-        description: 'Post to the Discord feed now: week (last week''s recap image), preview, season, or tweet (one reporter tweet). Leave empty for a normal run.'
+        description: 'Post to the Discord feed now: week (last week''s recap image), preview, season, tweet (one reporter tweet) or story (the next storyline post). Leave empty for a normal run.'
         required: false
         default: ''
 permissions:
@@ -748,7 +748,7 @@ jobs:
                   rq = urllib.request.Request(f'https://discord.com/api/v10/channels/{chan}/messages', data=body, method='POST',
                       headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': f'multipart/form-data; boundary={bnd}', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
                   with urllib.request.urlopen(rq, timeout=30) as r: t = r.read(); return json.loads(t) if t else None
-              TWEET_FREQ = {'quiet': ((10, 20), 2), 'normal': ((3, 8), 3), 'busy': ((1.5, 4), 6)}
+              TWEET_FREQ = {'quiet': ((10, 18), 2), 'normal': ((3, 5), 5), 'busy': ((1.7, 2.6), 8)}
 
               def value_plays(S, WK, G, T):
                   # Same idea as the site's Hidden Value: season scoring averages vs this week's posted lines. A play needs the
@@ -976,10 +976,10 @@ jobs:
                   rp_ = int(likes * random.uniform(0.01, 0.06)) if reach != 'small' else random.choice([0, 0, 1, 2])
                   pl = lambda n, w: f"{tw_k(n)} {w}{'' if n == 1 else 's'}"
                   return f"OEC 𝕏 · {pl(rts, 'repost')} · {pl(likes, 'like')}" + (f" · {pl(rp_, 'reply').replace('replys', 'replies')}" if rp_ else '')
-              def tw_send(R, p, text, ref=None):
+              def tw_send(R, p, text, ref=None, tag=None):
                   r = R[p]
                   e = {'description': str(text).strip()[:400], 'color': colint(r.get('color')), 'author': {'name': f"{str(r['name'])[:40]} ✔ @{str(r.get('handle') or '')[:24]}", 'icon_url': 'attachment://av.png'},
-                       'footer': {'text': tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                       'footer': {'text': (f"{tag} · " if tag else '') + tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
                   pl = {'embeds': [e], 'allowed_mentions': {'parse': [], 'replied_user': False}}
                   if ref: pl['message_reference'] = {'message_id': ref, 'fail_if_not_exists': False}
                   return dsend(DFEED, pl, [('av.png', avatar_png(r))])
@@ -1051,6 +1051,196 @@ jobs:
                   st['tweetSeen'] = (st.get('tweetSeen', []) + [v['key'] for v in plays])[-60:]
                   print('picks posted:', R[pid]['name'], len(plays))
                   return True
+              # ---- Storylines: running league subplots told across days by several reporters (news breaks it, gossip spins it,
+              # a savage account says something ridiculous). One season-long story plus shorter side stories; all wrap up by the
+              # end of the season. Needs Gemini (without it, the slot goes to a normal tweet).
+              SAFE_RULES = ("Keep it about football, the league, recruiting, coaching and the sportsbook: nothing about anyone's real life, looks, family, job or intelligence; "
+                            "no slurs, nothing sexual, no real-world crimes or drugs. It's obvious league fiction for friends, so keep it fun. ")
+              def gem_json(prompt):
+                  key = os.environ.get('GEMINI_API_KEY', '').strip()
+                  if not key: return None
+                  body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
+                          'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
+                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                      try:
+                          rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
+                                                      headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
+                          with urllib.request.urlopen(rq, timeout=50) as res_: res = json.loads(res_.read())
+                          txt = ''.join(p.get('text', '') for p in res['candidates'][0]['content']['parts'])
+                          j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
+                          if isinstance(j, dict): return j
+                      except Exception as e: print('story writer:', model, repr(e)[:160])
+                  return None
+              def story_lineup(R):
+                  return '\n'.join(f"- {k} = {v['name']} (@{v.get('handle')}), beat {v.get('beat')}, tone {tone(v)}{', SWEARS' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items())
+              def story_posts(R, j, last_lead=None):
+                  # The AI's posts, checked: real accounts, no one replying to themselves, 1–3 posts.
+                  out = []
+                  for p in (j.get('posts') or [])[:3]:
+                      if not isinstance(p, dict): continue
+                      who, text = str(p.get('who') or ''), str(p.get('text') or '').strip()
+                      if who not in R or not text or (out and out[-1][0] == who): continue
+                      out.append((who, text[:300]))
+                  return out
+              def story_coaches():
+                  # The league's human coaches (no CPU teams).
+                  return sorted({str(t.get('coach')).strip() for t in docs('teams') if str(t.get('coach') or '').strip() and str(t.get('coach')).strip().upper() != 'CPU'
+                                 and t.get('conf') == LG.get('conference') and not t.get('deleted')})
+              def story_pick_coaches(n, skip=()):
+                  # Spread the spotlight: coaches who've been in fewer storylines are much more likely to be picked next.
+                  feat = story_state().get('feat') or {}
+                  pool = [c for c in story_coaches() if c.lower() not in {x.lower() for x in skip}]
+                  out = []
+                  while pool and len(out) < n:
+                      c = random.choices(pool, weights=[1 / (1 + feat.get(x, 0)) ** 2 for x in pool])[0]; out.append(c); pool.remove(c)
+                  return out
+              def story_feature(names, w):
+                  S = story_state(); feat = S.setdefault('feat', {})
+                  for c in names: feat[c] = feat.get(c, 0) + w
+              def story_cast(names, fallback):
+                  # The AI's cast, matched to real coach names (falls back to the coaches it was asked to use).
+                  known = {c.lower(): c for c in story_coaches()}
+                  out = [known[str(c).strip().lower().replace('coach ', '')] for c in (names or []) if str(c).strip().lower().replace('coach ', '') in known]
+                  return list(dict.fromkeys(out))[:3] or list(fallback)[:2]
+              def story_state():
+                  return st.setdefault('stories', {'open': [], 'done': []})
+              def story_cast_news(s, T, G):
+                  # Real finals involving the storyline's coaches since its last update, plus their records, for the AI to weave in.
+                  names = {str(c).strip().lower() for c in s.get('cast') or []}
+                  tids = {t['id'] for t in T.values() if str(t.get('coach') or '').strip().lower() in names}
+                  if not tids: return ''
+                  nm = lambda t: str(T.get(t, {}).get('name') or t)
+                  fin = [g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and (g['home'] in tids or g['away'] in tids)]
+                  rec = {}
+                  for g in fin:
+                      for tid, me, op in ((g['home'], g['homeScore'], g['awayScore']), (g['away'], g['awayScore'], g['homeScore'])):
+                          if tid in tids: r = rec.setdefault(tid, [0, 0]); r[0 if int(me) > int(op) else 1] += 1
+                  new = [g for g in fin if int(g.get('week') or 0) >= int(s.get('lastWk', s['start'][1]))]
+                  bits = [f"Week {g.get('week')}: {nm(g['away'])} {g['awayScore']} at {nm(g['home'])} {g['homeScore']}{' (forfeit)' if g.get('forfeit') else ''}" for g in new[-4:]]
+                  recs = [f"{nm(t)} (Coach {T[t].get('coach')}) is {w}-{l}" for t, (w, l) in rec.items()]
+                  up = [g for g in G if g.get('homeScore') is None and (g['home'] in tids or g['away'] in tids) and int(g.get('week') or 0) >= int(LG.get('week') or 0)]
+                  nxt = [f"Week {g.get('week')}: {nm(g['away'])} at {nm(g['home'])}" for g in sorted(up, key=lambda g: int(g.get('week') or 0))[:2]]
+                  return ('Real results involving the cast since the last update: ' + ('; '.join(bits) if bits else 'none') + '. Records this season: ' + ('; '.join(recs) or 'no games yet')
+                          + ('. Coming up: ' + '; '.join(nxt) if nxt else '') + '.')
+              def story_publish(R, s, posts, final=False):
+                  tag = f"🧵 {s['title']}" + (' · final chapter' if final else '')
+                  ref, first = s.get('msg'), None
+                  for i, (who, text) in enumerate(posts):
+                      if i: time.sleep(random.uniform(3, 8))
+                      m = tw_send(R, who, text, ref, tag=tag); tw_remember(who, text)
+                      if m and m.get('id'):
+                          ref = m['id']; first = first or m['id']
+                  if first: s['msg'] = first   # the next chapter replies to this one, so the story reads as a thread
+                  s['recent'] = (s.get('recent', []) + [f"{R[w]['name']}: {t}" for w, t in posts])[-8:]
+                  s['lead'] = posts[0][0]; s['last'] = time.time(); s['lastWk'] = int(LG.get('week') or 0); s['n'] = s.get('n', 0) + 1
+                  wk = f"{LG.get('season')}-{LG.get('week')}"; s['wk'] = {wk: (s.get('wk') or {}).get(wk, 0) + 1}
+              def story_start(kind, idea=None):
+                  R = reporters(); S = story_state()
+                  season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                  if kind == 'season': close, span = fw, f"the rest of the season (it resolves during bowl season, after week {fw})"
+                  else:
+                      close = min(fw, wk + random.randint(3, 5)); span = f"about {close - wk} league weeks (wraps up by week {close})"
+                  facts = [f for _, _, f in tweet_facts()][:8]
+                  busy = {c for x in S['open'] for c in x.get('cast') or []}
+                  picks = story_pick_coaches(2, busy)
+                  who = (f"Build it around Coach {picks[0]}" + (f", with Coach {picks[1]} as a second character" if len(picks) > 1 else '') + " (spread the spotlight: these coaches haven't been featured much). ") if picks else ''
+                  prompt = (f"You're the writers' room for 'OEC 𝕏', a made-up social media feed in the Discord of a friends' online College Football 27 dynasty league called the OEC "
+                            f"(Original Entertaining Crackers; the play-money currency is Crackers). Invent a new running storyline: a funny soap-opera league subplot that plays out over {span}, "
+                            f"told through posts from these accounts:\n{story_lineup(R)}\n"
+                            f"The coaches are: {tw_coaches()}. It's Season {season}, Week {wk}; the regular season ends after week {fw}.\n"
+                            + (f"Real league facts you can build on (optional; never invent other scores or records): {' | '.join(facts)}\n" if facts else '')
+                            + (f"The commissioner asked for this storyline: {idea}\nIf the idea names coaches, use them; otherwise: {who}\n" if idea else
+                               "Ideas: a coach on the hot seat, a recruiting war over a 5-star, a Wi-Fi scandal, a leaked playbook, a sportsbook audit, a feud that builds to a scheduled matchup, "
+                               f"a mysterious new assistant, a cursed trophy, a mascot gone rogue. {who}Tie it to their real games when you can.\n")
+                            + (f"Don't repeat these earlier storylines: {'; '.join(S.get('done', [])[-12:])}\n" if S.get('done') else '')
+                            + "Write the opening: 2 or 3 posts. The first breaks the story, from a straight insider/news account or a gossip account. Then 1 or 2 different accounts react, "
+                            "each replying to the post before it (for example gossip spins it, then a savage account says something ridiculous). Each post at most 240 characters, "
+                            "in that account's own voice and tone; only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES +
+                            "No hashtags beyond one per post. Don't mention AI.\n"
+                            'Return JSON only: {"title": "2-5 word name for the storyline", "cast": ["coach name", ...], "summary": "what has happened so far, 1-2 sentences", '
+                            '"plan": "where it is headed and how it will end, 2-3 sentences (private, never posted)", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
+                  j = gem_json(prompt)
+                  posts = story_posts(R, j or {})
+                  if not j or not posts or not str(j.get('title') or '').strip(): return False
+                  s = {'id': f"{season}-{wk}-{random.randint(0, 36 ** 5):x}", 'title': str(j['title']).strip()[:48], 'arc': kind, 'season': season, 'start': [season, wk], 'closeWk': close,
+                       'cast': story_cast(j.get('cast'), picks), 'summary': str(j.get('summary') or '')[:400], 'plan': str(j.get('plan') or '')[:500]}
+                  story_publish(R, s, posts)
+                  story_feature(s['cast'], 2)
+                  S['open'].append(s); S['lastStart'] = time.time()
+                  print('storyline started:', s['title'], kind, 'closes week', close)
+                  return True
+              def story_final(s):
+                  ph = LG.get('phase'); season = int(LG.get('season') or 0)
+                  if s.get('season') != season or ph == 'Offseason': return True
+                  if s.get('arc') == 'season': return ph in ('Postseason',) or s.get('n', 0) >= 30
+                  return ph != 'Regular Season' or int(LG.get('week') or 0) >= int(s.get('closeWk') or 0) or s.get('n', 0) >= 9
+              def story_beat(s):
+                  R = reporters(); S = story_state()
+                  season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                  final = story_final(s)
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
+                  G = [g for g in query('games', 'season', 'EQUAL', s.get('season') or season) if not g.get('deleted')]
+                  left = (f"It should wrap up around week {s['closeWk']} ({max(0, s['closeWk'] - wk)} league weeks from now)." if s.get('arc') != 'season' else
+                          f"This is the season-long storyline: it builds through week {fw} and resolves in bowl season, so keep threads open and escalate slowly.")
+                  lead = R.get(s.get('lead'), {}).get('name', '')
+                  cameo = story_pick_coaches(1, s.get('cast') or []) if not final and random.random() < 0.5 else []
+                  prompt = (f"You're the writers' room for 'OEC 𝕏', a made-up social media feed in the Discord of a friends' online College Football 27 dynasty league called the OEC "
+                            f"(Original Entertaining Crackers; play-money currency: Crackers). Continue this running storyline.\n"
+                            f"Storyline: {s['title']}. Cast: {', '.join(s.get('cast') or []) or 'see the posts'}{' (earlier cameos: ' + ', '.join(dict.fromkeys(s['cameos'])) + ')' if s.get('cameos') else ''}. So far: {s.get('summary')}\nPlan (private): {s.get('plan')}\n"
+                            f"Its recent posts, oldest first: {json.dumps(s.get('recent', [])[-6:], ensure_ascii=False)}\n"
+                            f"The accounts:\n{story_lineup(R)}\nThe coaches are: {tw_coaches()}. It's Season {season}, Week {wk}{'' if LG.get('phase') == 'Regular Season' else ' (' + str(LG.get('phase')) + ')'}.\n"
+                            f"{story_cast_news(s, T, G)} If a real result fits the story, react to it; never invent scores or records.\n"
+                            + ("THIS IS THE FINALE: resolve the storyline now with a satisfying, funny payoff and close it out for good. " if final else
+                               f"{left} Move it forward with something new: a twist, a fresh rumor, an escalation, a denial, or a reaction to a real result. Don't just repeat earlier posts. ")
+                            + (f"Work Coach {cameo[0]} into this update in a small way: a cameo, a quote, a rumor, getting dragged into it or picking a side. Keep the main cast at the center. " if cameo else '')
+                            + f"Write 1 to 3 posts. The first moves the story forward (pick the account that fits best{', not ' + lead + ' this time' if lead and not final else ''}). "
+                            "Then 0 to 2 different accounts react, each replying to the post before it. Each post at most 240 characters, in that account's own voice and tone; "
+                            "only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES + "At most one hashtag per post. Don't mention AI.\n"
+                            'Return JSON only: {"summary": "updated so-far summary, 1-3 sentences", "plan": "updated private plan", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
+                  j = gem_json(prompt)
+                  posts = story_posts(R, j or {})
+                  if not posts: return False
+                  story_publish(R, s, posts, final)
+                  story_feature(cameo, 1); s['cameos'] = (s.get('cameos', []) + cameo)[-6:]
+                  s['summary'] = str(j.get('summary') or s.get('summary'))[:400]; s['plan'] = str(j.get('plan') or s.get('plan'))[:500]
+                  if final:
+                      S['open'] = [x for x in S['open'] if x['id'] != s['id']]
+                      S['done'] = (S.get('done', []) + [f"{s['title']} ({s.get('season')})"])[-20:]
+                  print('storyline', 'finale' if final else 'update', s['title'], len(posts), 'posts')
+                  return True
+              def story_due(now, force=False):
+                  # What storyline post (if any) should take this tweet slot: ('beat', story), ('start', kind, idea) or None.
+                  SL = LG.get('stories') or {}
+                  if SL.get('on') is False: return None
+                  S = story_state(); ph = LG.get('phase'); season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                  # Storylines stay a side dish: most tweets are still about the games, stats and betting.
+                  gap = {'quiet': 40, 'busy': 10}.get((LG.get('tweets') or {}).get('freq'), 20) * 3600
+                  wrap = [s for s in S['open'] if story_final(s)]
+                  if wrap and (force or now - wrap[0].get('last', 0) >= 4 * 3600): return ('beat', wrap[0])   # finales don't wait a day
+                  if now - S.get('lastPost', 0) < gap and not force: return None
+                  wkk = f"{season}-{wk}"
+                  due = sorted([s for s in S['open'] if (force or now - s.get('last', 0) >= 16 * 3600) and (s.get('wk') or {}).get(wkk, 0) < 2], key=lambda s: s.get('last', 0))
+                  if due: return ('beat', due[0])
+                  idea = SL.get('idea') if isinstance(SL.get('idea'), dict) else None
+                  if idea and str(idea.get('text') or '').strip() and idea.get('id') != S.get('ideaUsed') and ph == 'Regular Season' and wk < fw:
+                      return ('start', 'side', idea)
+                  if ph != 'Regular Season' or len(S['open']) >= 2 or (not force and now - S.get('lastStart', 0) < 36 * 3600): return None
+                  if not any(s.get('arc') == 'season' and s.get('season') == season for s in S['open']) and S.get('seasonArc') != season and wk <= fw - 4: return ('start', 'season', None)
+                  if wk <= fw - 3: return ('start', 'side', None)
+                  return None
+              def post_story(now, force=False):
+                  d = story_due(now, force)
+                  if not d: return False
+                  S = story_state()
+                  if d[0] == 'beat': ok = story_beat(d[1])
+                  else:
+                      idea = d[2]
+                      ok = story_start(d[1], str(idea['text'])[:300] if idea else None)
+                      if ok and idea: S['ideaUsed'] = idea.get('id')
+                      if ok and d[1] == 'season': S['seasonArc'] = int(LG.get('season') or 0)
+                  if ok:
+                      S['lastPost'] = now
+                  return ok
               def tweet_due(now):
                   # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 9 AM Central.
                   (lo, hi), _ = TWEET_FREQ.get((LG.get('tweets') or {}).get('freq') or 'normal', TWEET_FREQ['normal'])
@@ -1434,7 +1624,7 @@ jobs:
                 # OEC 𝕏: a reporter "tweet" at a random time, as often as the commissioner set it (Settings → Discord).
                 if not fresh and DTOK and DFEED:
                     tf = (LG.get('tweets') or {}).get('freq') or 'normal'
-                    want_t = (os.environ.get('CARD') or '').strip().lower() == 'tweet'
+                    want_c = (os.environ.get('CARD') or '').strip().lower(); want_t = want_c in ('tweet', 'story')
                     if tf != 'off' or want_t:
                         nowt = time.time(); day = time.strftime('%Y-%m-%d', time.gmtime(nowt - 6 * 3600))
                         cnt = st.get('tweetDay') or {}
@@ -1446,6 +1636,9 @@ jobs:
                                 if not want_t and LG.get('phase') == 'Regular Season' and st.get('picksWk') != wkk and LG.get('bettingOpen'):
                                     st['picksWk'] = wkk
                                     if not post_picks(): post_tweet()
+                                # A storyline chapter takes about one slot a day (Run workflow → card: story posts one now).
+                                elif (want_c == 'story' or not want_t) and post_story(nowt, force=want_c == 'story'): pass
+                                elif want_c == 'story': print('no storyline post right now (storylines off, or the writer failed)')
                                 else: post_tweet()
                                 st['tweetDay'] = {day: cnt.get(day, 0) + 1}
                             except Exception as e: print('tweet failed:', card_err(e))
