@@ -1,0 +1,1722 @@
+name: League notifications
+# Runs every 5 minutes, at :03, :08, :13 … (off the :00/:05 marks, when GitHub is busiest and delays scheduled jobs
+# the most). GitHub can still run late; the commissioner can start it right away with "Run workflow" (Send now in
+# Commissioner Tools):
+#   - Sends free phone notifications through Firebase Cloud Messaging when the FIREBASE_SERVICE_ACCOUNT secret is
+#     set: league advances, commissioner news, kickoff reminders and kickoff invites. Device tokens are only read
+#     when there's something to send; what has been sent is remembered in push-state.json.
+#   - Discord (when the DISCORD_* secrets are set): posts every league-wide notification (advances, finals, news,
+#     awards, records, kickoffs) to a feed channel, and reads scores posted in the results thread so the commissioner
+#     can fill them in with one tap. It reacts ✅ to a score it matched and ❓ to one it couldn't.
+#   - Links YouTube broadcasts to games in videos.json (.github/broadcasts.py; checks YouTube every 3 hours).
+#   - Keeps season.json (a copy of the current season) and archive.json (past seasons) up to date, so visitors
+#     load those files for free and only read what changed from the database.
+# A typical run reads about 4 documents; more only when something actually happened.
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      card:
+        description: 'Post to the Discord feed now: week (last week''s recap image), preview, season, tweet (one reporter tweet) or story (the next storyline post). Leave empty for a normal run.'
+        required: false
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: league-notifications
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      # Discord (optional): the bot posts league notifications to a feed channel and reads scores from the results thread.
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_FEED: ${{ secrets.DISCORD_FEED }}
+      DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
+      CARD: ${{ github.event.inputs.card }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Notification tools
+        if: env.SA != ''
+        run: |
+          python3 -m pip install -q --break-system-packages google-auth requests pillow || python3 -m pip install -q google-auth requests pillow
+          curl -sfL -o /tmp/oecfont-bi.ttf https://github.com/google/fonts/raw/main/ofl/barlowcondensed/BarlowCondensed-ExtraBoldItalic.ttf || true
+          curl -sfL -o /tmp/oecfont-b.ttf https://github.com/google/fonts/raw/main/ofl/barlowcondensed/BarlowCondensed-SemiBold.ttf || true
+          for w in ExtraBold:x Black:k Bold:bo SemiBold:sb Medium:m; do curl -sfL -o /tmp/oecfont-${w#*:}.ttf https://github.com/google/fonts/raw/main/ofl/barlow/Barlow-${w%:*}.ttf || true; done
+      - name: Send notifications and refresh archive
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time, glob, random, math, urllib.request, urllib.parse, urllib.error
+          from datetime import datetime, timezone
+
+          cfg = open('firebase-config.js').read()
+          pid = re.search(r'projectId\s*:\s*["\']([^"\']+)', cfg).group(1)
+          key = re.search(r'apiKey\s*:\s*["\']([^"\']+)', cfg).group(1)
+          base = f'https://firestore.googleapis.com/v1/projects/{pid}/databases/(default)/documents'
+
+          def val(v):
+              if 'stringValue' in v: return v['stringValue']
+              if 'integerValue' in v: return int(v['integerValue'])
+              if 'doubleValue' in v: return float(v['doubleValue'])
+              if 'booleanValue' in v: return v['booleanValue']
+              if 'nullValue' in v: return None
+              if 'arrayValue' in v: return [val(x) for x in v['arrayValue'].get('values', [])]
+              if 'mapValue' in v: return {k: val(x) for k, x in v['mapValue'].get('fields', {}).items()}
+              return None
+
+          def docs(col):
+              out, tok = [], ''
+              while True:
+                  q = {'pageSize': 300, 'key': key}
+                  if tok: q['pageToken'] = tok
+                  with urllib.request.urlopen(f'{base}/{col}?' + urllib.parse.urlencode(q), timeout=30) as r:
+                      d = json.load(r)
+                  for x in d.get('documents', []):
+                      f = {k: val(v) for k, v in x.get('fields', {}).items()}
+                      f['id'] = x['name'].rsplit('/', 1)[1]
+                      out.append(f)
+                  tok = d.get('nextPageToken')
+                  if not tok: return out
+
+          def one(path):
+              try:
+                  with urllib.request.urlopen(f'{base}/{path}?key={key}', timeout=30) as r:
+                      return {k: val(v) for k, v in json.load(r).get('fields', {}).items()}
+              except Exception:
+                  return {}
+
+          now = time.time() * 1000
+          LG = one('meta/league')   # read once per run and shared below
+          # Only kickoffs inside the reminder window (next 45 minutes), so most runs read nothing here.
+          rng = lambda op, v: {'fieldFilter': {'field': {'fieldPath': 'time'}, 'op': op, 'value': {'integerValue': str(int(v))}}}
+          body = {'structuredQuery': {'from': [{'collectionId': 'invites'}], 'where': {'compositeFilter': {'op': 'AND', 'filters': [rng('GREATER_THAN', now), rng('LESS_THAN_OR_EQUAL', now + 45 * 60e3)]}}}}
+          req = urllib.request.Request(f'{base}:runQuery?key={key}', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
+          with urllib.request.urlopen(req, timeout=30) as r:
+              rows = json.load(r)
+          invites = []
+          for row in rows:
+              x = row.get('document')
+              if not x: continue
+              f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; invites.append(f)
+          first = 2026
+          teams = {}
+
+          # Latest accepted invite per game = its kickoff.
+          kick = {}
+          for i in invites:
+              if i.get('status') != 'accepted' or not i.get('time'): continue
+              cur = kick.get(i['gameId'])
+              if not cur or (i.get('respondedAt') or 0) > (cur.get('respondedAt') or 0): kick[i['gameId']] = i
+
+          def tname(tid):
+              if tid not in teams: teams[tid] = one(f'teams/{tid}')
+              return (teams.get(tid) or {}).get('name') or tid
+          repo = os.environ.get('GITHUB_REPOSITORY', '')
+          site = f"https://{repo.split('/')[0].lower()}.github.io/{repo.split('/')[1]}/index.html" if '/' in repo else ''
+          gcache = {}
+          def game(gid):
+              if gid not in gcache: gcache[gid] = one(f'games/{gid}')
+              return gcache[gid]
+          # The old calendar files are no longer used (phone notifications replaced them).
+          import shutil
+          if os.path.isdir('cal'): shutil.rmtree('cal')
+
+          # Past-season archive (games + bets never change once a season is over). The site loads these from
+          # archive.json instead of the database. Rebuilt at most once a day, so most runs read nothing here.
+          try: arch_age = now - (json.load(open('archive.json')).get('generatedAt') or 0)
+          except Exception: arch_age = 1e18
+          try: arch_season = json.load(open('archive.json')).get('season')
+          except Exception: arch_season = None
+          def slim(d):
+              # Alt-spread price ladders only matter until a game is final; drop them from the snapshots after that.
+              ln = d.get('lines')
+              if isinstance(ln, dict) and 'alt' in ln and (d.get('homeScore') is not None or not ln.get('alt')):
+                  d = dict(d); d['lines'] = {k: v for k, v in ln.items() if k != 'alt'}
+              return d
+          def rebuild_archive():
+            lg = LG; cur = int(lg.get('season') or 0); fs0 = int(lg.get('firstSeason') or 2026)
+            def past(col):
+                q = {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': 'season'}, 'op': 'LESS_THAN', 'value': {'integerValue': str(cur)}}}}}
+                rq = urllib.request.Request(f'{base}:runQuery?key={key}', data=json.dumps(q).encode(), headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(rq, timeout=60) as r: res = json.load(r)
+                out = []
+                for row in res:
+                    x = row.get('document')
+                    if not x: continue
+                    f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
+                return sorted((slim(d) for d in out if not d.get('deleted')), key=lambda d: d['id'])
+            if cur:
+                arch = {'generatedAt': int(now), 'season': cur, 'seasons': list(range(fs0, cur)), 'games': past('games'), 'wagers': past('wagers'), 'challenges': past('challenges')}
+                old_arch = {}
+                try: old_arch = json.load(open('archive.json'))
+                except Exception: pass
+                same = {k: old_arch.get(k) for k in ('season', 'seasons', 'games', 'wagers', 'challenges')} == {k: arch[k] for k in ('season', 'seasons', 'games', 'wagers', 'challenges')}
+                if same and old_arch: arch['generatedAt'] = int(now)
+                json.dump(arch, open('archive.json', 'w'), separators=(',', ':'))
+                print(f"archive: {len(arch['games'])} games, {len(arch['wagers'])} bets from seasons {arch['seasons']}")
+          if arch_age > 7 * 24 * 3600e3 or arch_season != int(LG.get('season') or 0):   # past seasons don't change
+              rebuild_archive()
+
+          # ---------------- Current-season snapshot (season.json) ----------------
+          # Visitors load this file (free, from GitHub) and only read documents changed since it was made.
+          # Each run asks the database how many documents changed since (1 read per collection); the file is
+          # rebuilt once 25+ changed, or any changed and it's 6+ hours old, or the season rolled over.
+          SNAPC = ['games', 'wagers', 'gotw', 'invites', 'teams', 'users', 'history', 'challenges']
+          SEASONALC = {'games', 'wagers', 'gotw', 'invites', 'challenges'}
+          def iso(ms): return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(ms / 1000)) + 'Z'
+          def post(url, body):
+              rq = urllib.request.Request(f'{url}?key={key}', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
+              with urllib.request.urlopen(rq, timeout=60) as r: return json.load(r)
+          def changed_since(col, T):
+              res = post(f'{base}:runAggregationQuery', {'structuredAggregationQuery': {'aggregations': [{'alias': 'n', 'count': {}}],
+                  'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(T)}}}}}})
+              for row in res:
+                  f = (row.get('result') or {}).get('aggregateFields', {}).get('n')
+                  if f: return int(f.get('integerValue', 0))
+              return 0
+          def season_docs(col, cur):
+              res = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': 'season'}, 'op': 'GREATER_THAN_OR_EQUAL' if col == 'games' else 'EQUAL', 'value': {'integerValue': str(cur)}}}}})   # games: next season's schedule too
+              out = []
+              for row in res:
+                  x = row.get('document')
+                  if not x: continue
+                  f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
+              return out
+          try:
+              cur = int(LG.get('season') or 0)
+              try: snapf = json.load(open('season.json'))
+              except Exception: snapf = {}
+              rebuild = not snapf or snapf.get('season') != cur or not snapf.get('T')
+              # Live updates never wait on this file (visitors read changes directly), so checking the change
+              # counts about every 30 minutes is plenty.
+              if not rebuild and int(now / 60e3) % 30 >= 10: print('season.json: not checking this run')
+              elif not rebuild:
+                  n = sum(changed_since(c, snapf['T']) for c in SNAPC)
+                  rebuild = n >= 25 or (n > 0 and now - snapf.get('generatedAt', 0) > 6 * 3600e3)
+                  print(f'season.json: {n} documents changed since it was built')
+              if rebuild and cur and snapf.get('T'):
+                  # Edits to past-season games or bets (a broadcast linked to an old game, a fixed score) only reach
+                  # visitors through the "changed since" listeners until the archive is rebuilt. Moving the snapshot
+                  # time forward would drop them, so put them in archive.json first.
+                  try:
+                      old_past = 0
+                      for c in ('games', 'wagers', 'challenges'):
+                          res = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': c}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(snapf['T'])}}}}})
+                          old_past += sum(1 for row in res if row.get('document') and int(val(row['document'].get('fields', {}).get('season', {'integerValue': '0'})) or 0) < cur)
+                      if old_past:
+                          print(f'archive: {old_past} past-season change(s) since the last snapshot; rebuilding')
+                          rebuild_archive()
+                  except Exception as e:
+                      print('archive refresh skipped:', repr(e)[:200])
+              if rebuild and cur:
+                  T = int(now - 5 * 60e3)   # small overlap so nothing written during the build is missed
+                  out = {'season': cur, 'firstSeason': int(LG.get('firstSeason') or 0) or None, 'T': T, 'generatedAt': int(now)}
+                  for c in SNAPC:
+                      rows = season_docs(c, cur) if c in SEASONALC else docs(c)
+                      out[c] = sorted((slim({k: v for k, v in d.items() if k != 'upd'}) for d in rows if not d.get('deleted')), key=lambda d: d['id'])
+                  json.dump(out, open('season.json', 'w'), separators=(',', ':'))
+                  print('season.json rebuilt: ' + ', '.join(f'{c} {len(out[c])}' for c in SNAPC))
+          except Exception as e:
+              print('season.json skipped:', repr(e)[:300])
+
+          # ---------------- Phone notifications ----------------
+          def notify():
+              from google.oauth2 import service_account
+              from google.auth.transport.requests import Request
+              creds = service_account.Credentials.from_service_account_info(json.loads(os.environ['SA']),
+                  scopes=['https://www.googleapis.com/auth/firebase.messaging', 'https://www.googleapis.com/auth/datastore'])
+              creds.refresh(Request())
+              H = {'Authorization': f'Bearer {creds.token}', 'Content-Type': 'application/json'}
+              def call(url, body=None, method=None):
+                  rq = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=H, method=method)
+                  with urllib.request.urlopen(rq, timeout=30) as r: return json.load(r)
+              def query(col, field, op, value):
+                  v = {'booleanValue': value} if isinstance(value, bool) else {'integerValue': str(value)}
+                  rows = call(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': field}, 'op': op, 'value': v}}}})
+                  out = []
+                  for row in rows:
+                      x = row.get('document')
+                      if not x: continue
+                      f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
+                  return out
+
+              try: st = json.load(open('push-state.json'))
+              except Exception: st = {}
+              fresh = not st
+              lg = LG
+              advkey = f"{lg.get('season')}|{lg.get('week')}|{lg.get('phase')}" + ('|pre' if lg.get('pre') else '')
+              ann = (lg.get('announce') or {})
+              link = site or './index.html'
+              def ab(tid): t = teams.get(tid) or one(f'teams/{tid}'); teams[tid] = t; return (t or {}).get('abbr') or tname(tid)
+              def uid_of(tid): tname(tid); return (teams.get(tid) or {}).get('uid')
+
+              devices = None
+              def devs():
+                  nonlocal devices
+                  if devices is None: devices = [d for d in docs_auth('push')]
+                  return devices
+              def docs_auth(col):
+                  out, tok = [], ''
+                  while True:
+                      q = {'pageSize': 300}
+                      if tok: q['pageToken'] = tok
+                      d = call(f'{base}/{col}?' + urllib.parse.urlencode(q))
+                      for x in d.get('documents', []):
+                          f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
+                      tok = d.get('nextPageToken')
+                      if not tok: return out
+              sent = 0
+              # Everything a device should get in one run is collected first, then sent as ONE notification
+              # (several finals, or a final plus an accolade, arrive as a single short digest instead of a flood).
+              outbox = {}
+              def send(dev, title, body, url, tag=None):
+                  o = outbox.setdefault(dev['id'], {'dev': dev, 'items': []})
+                  if not any(x[0] == title and x[1] == body for x in o['items']): o['items'].append((title, body, url, tag or ''))
+              def flush():
+                  for o in outbox.values():
+                      it = o['items']
+                      if not it: continue
+                      if len(it) == 1: push(o['dev'], *it[0]); continue
+                      fin = [x for x in it if x[3].startswith('f')]
+                      line = lambda x: (x[1].replace('Final: ', '').split(' · ')[0] if x[3].startswith('f') else x[0])
+                      title = f'🏁 {len(it)} final scores' if len(fin) == len(it) else f'🏈 OEC Hub · {len(it)} updates'
+                      lines = [line(x) for x in it[:4]] + ([f'+{len(it) - 4} more'] if len(it) > 4 else [])
+                      urls = {x[2] for x in it}
+                      push(o['dev'], title, '\n'.join(lines), urls.pop() if len(urls) == 1 else link + ('#schedule' if len(fin) == len(it) else '#home'), 'dg' + str(int(now) // 1000))
+                  outbox.clear()
+              def push(dev, title, body, url, tag=None):
+                  nonlocal sent
+                  msg = {'message': {'token': dev['token'], 'data': {'title': title, 'body': body, 'link': url, 'tag': tag or ''},
+                         'webpush': {'headers': {'Urgency': 'high', 'TTL': '21600'}}}}
+                  try:
+                      call(f'https://fcm.googleapis.com/v1/projects/{pid}/messages:send', msg); sent += 1
+                  except urllib.error.HTTPError as e:
+                      err = e.read().decode(errors='ignore')
+                      if e.code == 404 or 'UNREGISTERED' in err or ('INVALID_ARGUMENT' in err and 'token' in err.lower()):
+                          try: call(f"{base}/push/{dev['id']}", method='DELETE')   # phone uninstalled or turned it off
+                          except Exception: pass
+                      else: print('send failed', e.code, err[:200])
+              # ---- Discord: a bot token plus two channel ids (all GitHub secrets; nothing in the repo) ----
+              DTOK, DFEED, DRES = (os.environ.get(k, '').strip() for k in ('DISCORD_BOT_TOKEN', 'DISCORD_FEED', 'DISCORD_RESULTS'))
+              def dcall(path, body=None, method=None, tries=2):
+                  rq = urllib.request.Request('https://discord.com/api/v10' + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                      headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
+                  try:
+                      with urllib.request.urlopen(rq, timeout=20) as r:
+                          t = r.read(); return json.loads(t) if t else None
+                  except urllib.error.HTTPError as e:
+                      if e.code == 429 and tries > 1:   # rate limited: wait as asked, then try once more
+                          try: wait = float(json.loads(e.read() or b'{}').get('retry_after') or 1)
+                          except Exception: wait = 1.5
+                          time.sleep(min(wait, 10) + 0.2); return dcall(path, body, method, tries - 1)
+                      raise
+              posted = set()
+              def feed(title, body, url):
+                  # League-wide notifications are also posted to the Discord feed channel, once each.
+                  if not (DTOK and DFEED) or (title, body) in posted: return False
+                  posted.add((title, body))
+                  em = {'title': title[:256], 'description': (body or '')[:4000], 'color': 0xF5B82E}
+                  if str(url).startswith('http'): em['url'] = url
+                  try: dcall(f'/channels/{DFEED}/messages', {'embeds': [em], 'allowed_mentions': {'parse': []}}); time.sleep(1.1); return True
+                  except urllib.error.HTTPError as e:
+                      err = e.read().decode(errors='ignore')
+                      print('DISCORD FEED FAILED', e.code, err[:200], {401: '(the bot token is wrong)', 403: '(the bot is missing a permission in the feed channel)', 404: '(DISCORD_FEED is not a channel the bot can see)'}.get(e.code, ''))
+                  except Exception as e: print('DISCORD FEED FAILED', repr(e)[:200])
+                  return False
+              def dupload(chan, png, name, title):
+                  # Discord file upload: a multipart message with the image and a short caption.
+                  bnd = 'oec' + str(int(time.time() * 1000))
+                  pj = json.dumps({'content': title, 'allowed_mentions': {'parse': []}, 'attachments': [{'id': 0, 'filename': name}]})
+                  body = (f'--{bnd}\r\nContent-Disposition: form-data; name="payload_json"\r\nContent-Type: application/json\r\n\r\n{pj}\r\n'
+                          f'--{bnd}\r\nContent-Disposition: form-data; name="files[0]"; filename="{name}"\r\nContent-Type: image/png\r\n\r\n').encode() + png + f'\r\n--{bnd}--\r\n'.encode()
+                  rq = urllib.request.Request(f'https://discord.com/api/v10/channels/{chan}/messages', data=body, method='POST',
+                      headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': f'multipart/form-data; boundary={bnd}', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
+                  with urllib.request.urlopen(rq, timeout=30) as r: r.read()
+              def post_card(kind, S, W=0, ph='', results=None):
+                  # Image recaps for the Discord feed, all in the site's broadcast style: 'week' (scores + standings),
+                  # 'season' (champion, awards, leaders) and 'preview' (the field, odds and the opener before Week 1).
+                  from PIL import Image, ImageDraw, ImageFont
+                  import io
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
+                  prog = open('programs.js').read() if os.path.exists('programs.js') else ''
+                  try: C2 = json.loads(re.search(r'const COLOR2 = (\{.*?\});', prog).group(1))
+                  except Exception: C2 = {}
+                  C1 = {k: c for k, c in re.findall(r"'([^']+)': \{ name: \"[^\"]+\",(?: alias: true,)? color: '(#[0-9a-fA-F]{6})'", prog)}
+                  def hexrgb(h, d=(110, 110, 110)):
+                      h = str(h or '').lstrip('#'); return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) if len(h) == 6 else d
+                  def lum(c):
+                      f = [v / 255 for v in c]; f = [v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4 for v in f]; return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]
+                  def colors(tid):
+                      t = T.get(tid, {}); c1 = hexrgb(t.get('color') or C1.get(str(t.get('name', '')).lower())); c2 = hexrgb(t.get('color2') or C2.get(str(t.get('name', '')).lower()), None)
+                      plain = (0, 0, 0) if (.299 * c1[0] + .587 * c1[1] + .114 * c1[2]) > 150 else (255, 255, 255)
+                      c2 = c2 or plain; x, y = lum(c1), lum(c2); return c1, (c2 if (max(x, y) + .05) / (min(x, y) + .05) >= 2.4 else plain), c2
+                  FC = {}
+                  def font(bi, size):
+                      if (bi, size) not in FC:
+                          FC[(bi, size)] = ImageFont.load_default()
+                          for f in (['/tmp/oecfont-bi.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-BoldOblique.ttf'] if bi else ['/tmp/oecfont-b.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf']):
+                              try: FC[(bi, size)] = ImageFont.truetype(f, size); break
+                              except Exception: pass
+                      return FC[(bi, size)]
+                  FD = {'x': ('/tmp/oecfont-x.ttf', 'Inter-ExtraBold.otf'), 'k': ('/tmp/oecfont-k.ttf', 'Inter-Black.otf'), 'b': ('/tmp/oecfont-bo.ttf', 'Inter-Bold.otf'),
+                        'sb': ('/tmp/oecfont-sb.ttf', 'Inter-SemiBold.otf'), 'm': ('/tmp/oecfont-m.ttf', 'Inter-Medium.otf'), 'h': ('/tmp/oecfont-bi.ttf', 'InterDisplay-BlackItalic.otf')}
+                  def font2(kind, size):
+                      # Barlow (the site's family) on GitHub; Inter, then the built-in font, if it isn't there.
+                      if (kind, size) not in FC:
+                          FC[(kind, size)] = font(kind == 'h', size)
+                          for f in (FD[kind][0], '/usr/share/fonts/opentype/inter/' + FD[kind][1]):
+                              try: FC[(kind, size)] = ImageFont.truetype(f, size); break
+                              except Exception: pass
+                      return FC[(kind, size)]
+                  clean = lambda x: ''.join(ch for ch in str(x or '') if ord(ch) < 0x2190 or 0x2c00 <= ord(ch) < 0xfe00).strip()
+                  name = lambda tid: str(T.get(tid, {}).get('name') or tid)
+                  abbr = lambda tid: str(T.get(tid, {}).get('abbr') or str(tid)[:4]).upper()
+                  coach = lambda tid: clean(T.get(tid, {}).get('coach')) or 'CPU'
+                  sgn = lambda n: f"{'+' if n >= 0 else '-'}{abs(int(n)):,}"
+                  odds = lambda o: f"{'+' if o > 0 else ''}{int(o)}"
+                  conf = LG.get('conference') or ''
+                  sn = S - int(LG.get('firstSeason') or 2026) + 1
+                  Wd, pad = 1080, 48
+                  GOLD, RED, WHITE, SOFT, DIM, CARD, EDGE = (245, 184, 46), (225, 29, 42), (255, 255, 255), (205, 195, 197), (150, 140, 142), (26, 20, 22), (60, 48, 50)
+
+                  def records(gs, upto=None):
+                      # Per team: conference and overall record, points for and against, and the current streak.
+                      R = {}
+                      for g in sorted(gs, key=lambda g: (int(g.get('week') or 0), str(g.get('id')))):
+                          if g.get('homeScore') is None or g.get('awayScore') is None: continue
+                          typ = g.get('type') or 'reg'
+                          if upto is not None and (typ != 'reg' or int(g.get('week') or 0) > upto): continue
+                          hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
+                          for tid, won, opp, pf, pa in ((g['home'], hw, g['away'], hs, as_), (g['away'], not hw, g['home'], as_, hs)):
+                              r = R.setdefault(tid, {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''})
+                              r['w' if won else 'l'] += 1; r['pf'] += pf; r['pa'] += pa
+                              if typ == 'reg' and conf and T.get(tid, {}).get('conf') == conf and T.get(opp, {}).get('conf') == conf: r['cw' if won else 'cl'] += 1
+                              k = 'W' if won else 'L'; r['st'] = k + str(int(r['st'][1:]) + 1) if r['st'][:1] == k else k + '1'
+                      return R
+
+                  class Card:
+                      def __init__(c, head, sub):
+                          c.im = Image.new('RGB', (Wd, 6000), (15, 11, 12)); c.d = d = ImageDraw.Draw(c.im)
+                          for x in range(0, Wd, 108): d.line([(x, 0), (x, 6000)], fill=(24, 30, 24), width=2)   # yard lines
+                          d.rectangle([0, 0, Wd, 200], fill=(40, 10, 14)); d.rectangle([0, 200, Wd, 206], fill=RED); d.rectangle([0, 206, Wd, 210], fill=GOLD)
+                          try:
+                              lg_img = Image.open('logo.png').convert('RGBA'); lg_img.thumbnail((150, 150)); c.im.paste(lg_img, (pad, 25), lg_img)
+                          except Exception: pass
+                          d.text((pad + 175, 48), 'OEC CFB LEAGUE HUB', font=font(True, 34), fill=GOLD)
+                          f = font(True, 68 if d.textlength(head, font=font(True, 68)) < Wd - pad * 2 - 175 else 56)
+                          d.text((pad + 175, 88), head, font=f, fill=WHITE)
+                          d.text((pad + 178, 162), sub, font=font(False, 24), fill=(190, 178, 180))
+                          c.y = 240
+                      def plate(c, x, y, tid, w=110, h=60, fs=34):
+                          c1, ink, c2 = colors(tid); d = c.d; d.rounded_rectangle([x, y, x + w, y + h], radius=10 if h > 40 else 7, fill=c1)
+                          d.rectangle([x + 3, y + h - max(5, h // 7) - 3, x + w - 3, y + h - 3], fill=c2)
+                          f = font(True, fs); ab_ = abbr(tid); tw = d.textlength(ab_, font=f)
+                          d.text((x + (w - tw) / 2, y + (h - max(5, h // 7) - fs) / 2 - 2), ab_, font=f, fill=ink)
+                      def tag(c, x, y, text, bg=RED, fg=WHITE, fs=20):
+                          f = font(True, fs); tw = c.d.textlength(text, font=f)
+                          c.d.rounded_rectangle([x, y, x + tw + 20, y + fs + 10], radius=5, fill=bg); c.d.text((x + 10, y + 3), text, font=f, fill=fg)
+                          return tw + 28
+                      def rtext(c, xr, y, text, f, fill): c.d.text((xr - c.d.textlength(text, font=f), y), text, font=f, fill=fill)
+                      def fit(c, text, f, w):
+                          text = str(text)
+                          while text and c.d.textlength(text, font=f) > w: text = text[:-2] + '…' if len(text) > 2 else ''
+                          return text
+                      def chyron(c, text):
+                          f = font(True, 36); tw = c.d.textlength(text, font=f)
+                          c.d.polygon([(pad, c.y), (pad + tw + 60, c.y), (pad + tw + 40, c.y + 50), (pad, c.y + 50)], fill=RED); c.d.text((pad + 16, c.y + 5), text, font=f, fill=WHITE)
+                          c.y += 70
+                      def box(c, label, big, small, tid=None):
+                          d = c.d; y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 100], radius=14, fill=CARD, outline=EDGE)
+                          x = pad + 24
+                          if tid: c.plate(x, y + 22, tid, w=96, h=56, fs=30); x += 116
+                          d.text((x, y + 14), label, font=font(False, 22), fill=GOLD)
+                          d.text((x, y + 42), c.fit(clean(big), font(True, 40), 470 if small else 800), font=font(True, 40), fill=WHITE)
+                          if small: c.rtext(Wd - pad - 24, y + 52, small, font(False, 26), SOFT)
+                          c.y += 116
+                      def tiles(c, items):
+                          # Up to three small stat tiles in a row: (label, team id, value, detail)
+                          n = len(items); gap = 16; w = (Wd - pad * 2 - gap * (n - 1)) / n; d = c.d
+                          for i, (label, tid, val, det) in enumerate(items):
+                              x = pad + i * (w + gap); d.rounded_rectangle([x, c.y, x + w, c.y + 150], radius=14, fill=CARD, outline=EDGE)
+                              d.text((x + 18, c.y + 12), label, font=font(False, 21), fill=GOLD)
+                              c.plate(x + 18, c.y + 48, tid, w=86, h=50, fs=26)
+                              d.text((x + 118, c.y + 46), str(val), font=font(True, 40), fill=WHITE)
+                              d.text((x + 18, c.y + 110), c.fit(det, font(False, 22), w - 36), font=font(False, 22), fill=SOFT)
+                          c.y += 166
+                      def champ(c, h, label, extra=''):
+                          if not h.get('champTeam'): return
+                          d = c.d; y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 170], radius=16, fill=(42, 32, 12), outline=GOLD, width=3)
+                          d.text((pad + 24, y + 16), label, font=font(True, 30), fill=GOLD)
+                          c.plate(pad + 24, y + 62, h['champTeam'], w=150, h=84, fs=48)
+                          d.text((pad + 196, y + 56), c.fit(name(h['champTeam']), font(True, 54), 560), font=font(True, 54), fill=WHITE)
+                          if extra: c.rtext(Wd - pad - 24, y + 70, extra, font(True, 40), GOLD)
+                          sub = f"Coach {clean(h.get('champCoach'))}" if h.get('champCoach') else ''
+                          if h.get('champScore') is not None and h.get('runnerTeam'):
+                              sub += f"{' · ' if sub else ''}beat {abbr(h['runnerTeam'])} {h.get('champScore')}-{h.get('runnerScore')} in the title game"
+                          d.text((pad + 198, y + 122), c.fit(sub, font(False, 26), Wd - pad * 2 - 220), font=font(False, 26), fill=(220, 210, 212))
+                          c.y += 190
+                      def post(c, fname, title):
+                          H = c.y + 50; im = c.im.crop((0, 0, Wd, H)); d = ImageDraw.Draw(im)
+                          d.text((pad, H - 46), site.replace('https://', '').replace('/index.html', '') if site else 'OEC CFB League Hub', font=font(False, 24), fill=DIM)
+                          buf = io.BytesIO(); im.save(buf, 'PNG', optimize=True)
+                          dupload(DFEED, buf.getvalue(), fname, title)
+
+                  def bettors(ws):
+                      # Net Crackers and W-L per bettor over settled wagers.
+                      net = {}
+                      for w in ws:
+                          if w.get('deleted') or w.get('status') in (None, 'open', 'void', 'pending'): continue
+                          r = net.setdefault(w.get('uid'), {'n': clean(w.get('coach')), 'p': 0, 'w': 0, 'l': 0})
+                          r['p'] += int(w.get('payout') or 0); r['n'] = r['n'] or clean(w.get('coach'))
+                          if w.get('status') in ('won', 'cashed'): r['w'] += 1
+                          elif w.get('status') == 'lost': r['l'] += 1
+                      return net
+
+                  if kind == 'week':
+                      if not S or ph not in ('Regular Season', 'Conference Championship', 'Postseason'): return
+                      gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                      pick = (lambda g: (g.get('type') or 'reg') == 'reg' and int(g.get('week') or -1) == W) if ph == 'Regular Season' else (lambda g: g.get('type') == 'ccg') if ph == 'Conference Championship' else (lambda g: g.get('type') == 'bowl')
+                      wk = sorted([g for g in gs if pick(g) and g.get('homeScore') is not None and g.get('awayScore') is not None], key=lambda g: str(g.get('id')))
+                      if not wk: return
+                      R = records(gs, W if ph == 'Regular Season' else 99)
+                      CONF = conf.upper()
+                      head = (f'WEEK {W} IN THE {CONF}' if CONF and len(CONF) <= 5 else f'WEEK {W} RESULTS') if ph == 'Regular Season' else 'LEAGUE TITLE' if ph == 'Conference Championship' else 'BOWL SEASON'
+                      c = Card(head, f'SEASON {sn} · {S}'); d = c.d
+                      gw = LG.get('gotw') or {}
+                      if not (gw.get('season') == S and int(gw.get('week') or -1) == W): gw = st.get('gotwLast') or {}
+                      gotw = gw.get('gameId') if gw.get('season') == S and int(gw.get('week') or -1) == W else ''
+                      sc_ = lambda g: (int(g['homeScore']), int(g['awayScore']))
+                      hero = next((g for g in wk if g.get('id') == gotw), None) or max(wk, key=lambda g: (abs(sc_(g)[0] - sc_(g)[1]), str(g.get('id'))))
+                      label = ('LEAGUE TITLE GAME' if hero.get('type') == 'ccg' else clean(hero.get('bowl') or hero.get('name') or '').upper() or 'BOWL GAME' if hero.get('type') == 'bowl' else 'GAME OF THE WEEK' if hero.get('id') == gotw else 'BIGGEST WIN') + '  ·  FINAL'
+                      cname = lambda g, side: clean(g.get(side + 'Coach')) or coach(g[side])
+                      poss = lambda n: n + ("'" if n.endswith('s') else "'s")
+                      def dark(col, k=.45): return tuple(int(v * k) for v in col)
+                      # The headline game: both teams' colors side by side, the winner bright.
+                      y = c.y; d.text((pad, y), label, font=font2('b', 22), fill=GOLD); y += 40
+                      hw, bh = (Wd - 2 * pad) // 2, 230
+                      hs, as_ = sc_(hero); hwin = hs > as_
+                      for j, (side, sc, won) in enumerate((('away', as_, not hwin), ('home', hs, hwin))):
+                          tid = hero[side]; x = pad + j * hw; c1, ink, c2 = colors(tid)
+                          d.rectangle([x, y, x + hw, y + bh], fill=c1 if won else dark(c1)); d.rectangle([x, y + bh - 10, x + hw, y + bh], fill=c2 if won else dark(c2))
+                          tc = ink if won else (200, 190, 192); r = R.get(tid) or {}
+                          nm = c.fit(name(tid).upper(), font2('k', 34), hw - 40); f = font2('k', 34); d.text((x + (hw - d.textlength(nm, font=f)) / 2, y + 20), nm, font=f, fill=tc)
+                          f = font2('h', 112); s_ = str(sc); d.text((x + (hw - d.textlength(s_, font=f)) / 2, y + 58), s_, font=f, fill=tc)
+                          cc = cname(hero, side); sub = (f"Coach {cc}" if cc != 'CPU' else 'CPU') + (f" · {r['w']}-{r['l']}" if r else '')
+                          f = font2('m', 22); sub = c.fit(sub, f, hw - 30); d.text((x + (hw - d.textlength(sub, font=f)) / 2, y + 186), sub, font=f, fill=tc)
+                      d.ellipse([Wd / 2 - 34, y + bh / 2 - 34, Wd / 2 + 34, y + bh / 2 + 34], fill=(15, 11, 12), outline=GOLD, width=3)
+                      at = 'vs' if hero.get('neutral') else '@'; f = font2('h', 28); d.text((Wd / 2 - d.textlength(at, font=f) / 2, y + bh / 2 - 18), at, font=f, fill=GOLD)
+                      y += bh + 14
+                      ws, ls = ('home', 'away') if hwin else ('away', 'home'); mg = abs(hs - as_)
+                      who = lambda side: (poss(cname(hero, side)) + ' ' if cname(hero, side) != 'CPU' else '') + name(hero[side])
+                      verb = 'wins by forfeit over' if hero.get('forfeit') else 'rolls' if mg >= 28 else 'handles' if mg >= 14 else 'beats' if mg >= 7 else 'edges'
+                      cap = f"{who(ws)} {verb} {who(ls)}" + ('' if hero.get('forfeit') else f" by {mg}")
+                      f = font2('sb', 26); cap = c.fit(cap, f, Wd - 2 * pad); d.text((Wd / 2 - d.textlength(cap, font=f) / 2, y), cap, font=f, fill=SOFT); y += 60
+                      c.y = y
+                      # Everything else that week, one row per game: away on the left, home on the right, the winner bright.
+                      rest = [g for g in wk if g is not hero]
+                      if rest:
+                          c.chyron(f'AROUND THE {CONF}' if CONF and len(CONF) <= 5 else 'AROUND THE LEAGUE'); c.y += 2
+                          mid = Wd / 2
+                          for g in rest:
+                              y = c.y; ghs, gas = sc_(g); d.rounded_rectangle([pad, y, Wd - pad, y + 88], radius=14, fill=CARD, outline=EDGE)
+                              for j, (side, sc, won) in enumerate((('away', gas, gas > ghs), ('home', ghs, ghs > gas))):
+                                  tid = g[side]; nf = font2('x' if won else 'sb', 28); nc = WHITE if won else (150, 140, 142); sf = font2('h', 50); scc = WHITE if won else (110, 100, 102)
+                                  nm = c.fit(name(tid), nf, mid - pad - 190); cc = c.fit(cname(g, side), font2('m', 19), mid - pad - 190)
+                                  if j == 0:
+                                      c.plate(pad + 16, y + 20, tid, w=76, h=44, fs=22); d.text((pad + 106, y + 13), nm, font=nf, fill=nc); d.text((pad + 106, y + 50), cc, font=font2('m', 19), fill=DIM)
+                                      c.rtext(mid - 30, y + 14, str(sc), sf, scc)
+                                  else:
+                                      c.plate(Wd - pad - 92, y + 20, tid, w=76, h=44, fs=22); c.rtext(Wd - pad - 106, y + 13, nm, nf, nc); c.rtext(Wd - pad - 106, y + 50, cc, font2('m', 19), DIM)
+                                      d.text((mid + 30, y + 14), str(sc), font=sf, fill=scc)
+                              d.text((mid - d.textlength('–', font=font2('h', 30)) / 2, y + 26), '–', font=font2('h', 30), fill=DIM)
+                              if g.get('forfeit'): c.tag(mid - 46, y + 64, 'FORFEIT', fs=14)
+                              c.y += 102
+                          c.y += 6
+                      # The conference race: two columns, conference record.
+                      lt = [tid for tid, t in T.items() if t.get('conf') == conf]
+                      z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''}
+                      lt.sort(key=lambda t: (-(R.get(t, z)['cw'] / max(1, R.get(t, z)['cw'] + R.get(t, z)['cl'])), -R.get(t, z)['cw'], -(R.get(t, z)['pf'] - R.get(t, z)['pa']), name(t)))
+                      if lt:
+                          c.chyron('THE RACE'); c.y += 2
+                          half = (len(lt) + 1) // 2; cw = (Wd - 2 * pad - 24) // 2
+                          for i, tid in enumerate(lt):
+                              col, row = divmod(i, half); x = pad + col * (cw + 24); ry = c.y + row * 50; r = R.get(tid, z)
+                              d.rounded_rectangle([x, ry, x + cw, ry + 42], radius=8, fill=(22, 18, 19))
+                              d.text((x + 10, ry + 5), str(i + 1), font=font2('h', 26), fill=DIM)
+                              d.rectangle([x + 48, ry + 8, x + 54, ry + 34], fill=colors(tid)[0])
+                              d.text((x + 66, ry + 7), c.fit(name(tid), font2('sb', 25), cw - 150), font=font2('sb', 25), fill=WHITE)
+                              c.rtext(x + cw - 12, ry + 5, f"{r['cw']}-{r['cl']}", font2('h', 28), WHITE)
+                          c.y += half * 50 + 12
+                      # The week in Crackers, kept to a sentence or two.
+                      ids = {g['id'] for g in wk}
+                      try: net = bettors([w for w in query('wagers', 'season', 'EQUAL', S) if int(w.get('week') or -1) == W])
+                      except Exception: net = {}
+                      try: chs = [x for x in query('challenges', 'season', 'EQUAL', S) if x.get('gameId') in ids and x.get('status') == 'accepted']
+                      except Exception: chs = []
+                      lines = []
+                      if net:
+                          top = max(net.values(), key=lambda r: r['p']); tw_, tl_ = sum(r['w'] for r in net.values()), sum(r['l'] for r in net.values())
+                          lines.append((f"Bettor of the week: {top['n'] or 'Coach'} {sgn(top['p'])} ({top['w']}-{top['l']})   ·   " if top['p'] > 0 else '') + f"League bettors went {tw_}-{tl_}")
+                      for x in chs[:3]:
+                          g = next(g for g in wk if g['id'] == x['gameId']); win = g['home'] if int(g['homeScore']) > int(g['awayScore']) else g['away']
+                          wn, ln = (clean(x.get('fromName')), clean(x.get('toName'))) if win == x.get('fromTeam') else (clean(x.get('toName')), clean(x.get('fromName')))
+                          lines.append(f"Challenge: {wn} beat {ln} for {int(x.get('amount') or 0):,} Crackers")
+                      for t_ in lines:
+                          f = font2('m', 23); d.text((pad, c.y), c.fit(t_, f, Wd - 2 * pad), font=f, fill=SOFT); c.y += 36
+                      c.y += 16
+                      c.post(f'oec-s{sn}-{head.lower().replace(" ", "-")}.png', f'📸 **{head.title()}** · Season {sn}')
+
+                  elif kind == 'season':
+                      h = one(f'history/{S}') or {}
+                      gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                      R = records(gs); RR = records(gs, 99)
+                      cr = R.get(h.get('champTeam')) if h.get('champTeam') else None
+                      tl = ((LG.get('prePicks') or {}).get('tally') or {}) if (LG.get('prePicks') or {}).get('season') == S else {}
+                      c = Card(f'SEASON {sn} IN REVIEW', str(S)); d = c.d
+                      c.champ(h, 'LEAGUE CHAMPION', f"{cr['w']}-{cr['l']}" if cr else '')
+                      if h.get('champTeam') and tl.get('n'):
+                          k = len((tl.get('champ') or {}).get(h['champTeam']) or [])
+                          d.text((pad + 24, c.y - 14), f"Preseason pick of {k} of {tl['n']} coaches" if k else f"Nobody picked them in the preseason", font=font(False, 22), fill=DIM); c.y += 34
+                      rows = [r for r in (results or []) if isinstance(r, dict) and r.get('winner')]
+                      if rows:
+                          c.chyron('SEASON AWARDS')
+                          for i, r in enumerate(rows):
+                              y = c.y
+                              if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 54], fill=(22, 18, 19))
+                              d.text((pad + 14, y + 10), c.fit(clean(r.get('award')).upper().replace('PLAYER OF THE YEAR', 'PLAYER OF YEAR'), font(False, 22), 400), font=font(False, 22), fill=GOLD)
+                              tid = r.get('team')
+                              if tid and tid in T: c.plate(Wd - pad - 96, y, tid, w=84, h=44, fs=24)
+                              d.text((pad + 430, y + 4), c.fit(clean(r.get('winner')), font(True, 34), 440), font=font(True, 34), fill=WHITE)
+                              c.y += 66
+                          c.y += 10
+                      # By the numbers, over the regular season: best record, best offense, best defense.
+                      lg_t = [t for t in RR if T.get(t, {}).get('conf') == conf and RR[t]['w'] + RR[t]['l']] or list(RR)
+                      if lg_t:
+                          gp = lambda t: max(1, RR[t]['w'] + RR[t]['l'])
+                          br = max(lg_t, key=lambda t: (RR[t]['w'] / gp(t), RR[t]['pf'] - RR[t]['pa']))
+                          of = max(lg_t, key=lambda t: RR[t]['pf'] / gp(t)); df = min(lg_t, key=lambda t: RR[t]['pa'] / gp(t))
+                          c.chyron('REGULAR SEASON LEADERS')
+                          c.tiles([('BEST RECORD', br, f"{RR[br]['w']}-{RR[br]['l']}", f"{sgn(RR[br]['pf'] - RR[br]['pa'])} point differential"),
+                                   ('TOP OFFENSE', of, f"{RR[of]['pf'] / gp(of):.1f}", 'points a game'),
+                                   ('TOP DEFENSE', df, f"{RR[df]['pa'] / gp(df):.1f}", 'allowed a game')])
+                      U = {u['id']: u for u in docs('users')}
+                      uname = lambda uid, fb='': clean((U.get(uid) or {}).get('name')) or fb or 'Coach'
+                      net = bettors([w for w in query('wagers', 'season', 'EQUAL', S)])
+                      if net:
+                          uid, r = max(net.items(), key=lambda kv: kv[1]['p']); c.box('BEST BETTOR', uname(uid, r['n']), f"{sgn(r['p'])} Crackers · {r['w']}-{r['l']}")
+                      try: chs = [x for x in query('challenges', 'season', 'EQUAL', S) if x.get('status') == 'accepted']
+                      except Exception: chs = []
+                      cn = {}
+                      G = {g['id']: g for g in gs}
+                      for x in chs:
+                          g = G.get(x.get('gameId'))
+                          if not g or g.get('homeScore') is None: continue
+                          win = g['home'] if int(g['homeScore']) > int(g['awayScore']) else g['away']; a = int(x.get('amount') or 0)
+                          for uid, team_, nm in ((x.get('from'), x.get('fromTeam'), x.get('fromName')), (x.get('to'), x.get('toTeam'), x.get('toName'))):
+                              r = cn.setdefault(uid, {'n': clean(nm), 'p': 0, 'w': 0, 'l': 0}); r['p'] += a if team_ == win else -a; r['w' if team_ == win else 'l'] += 1
+                      if cn:
+                          uid, r = max(cn.items(), key=lambda kv: kv[1]['p'])
+                          if r['p'] > 0: c.box('CHALLENGE KING', r['n'] or uname(uid), f"{sgn(r['p'])} Crackers · {r['w']}-{r['l']}")
+                      snap = LG.get('accSnap') or {}
+                      if snap.get('season') == S and snap.get('u'):
+                          uid, v = max(snap['u'].items(), key=lambda kv: (kv[1].get('p') or 0))
+                          art = clean(v.get('a') or ''); c.box('CRACKER PASS LEADER', uname(uid), f"Level {v.get('l') or 0}{' · ' + art if art else ''}")
+                      c.post(f'oec-season-{sn}-review.png', f'🏆 **Season {sn} in Review**')
+
+                  elif kind == 'preview':
+                      gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                      if any(g.get('homeScore') is not None for g in gs): return   # only before the first final
+                      prev = [g for g in query('games', 'season', 'EQUAL', S - 1) if not g.get('deleted')]
+                      RP = records(prev)
+                      oldc = {}
+                      for g in sorted(prev, key=lambda g: int(g.get('week') or 0)):
+                          for side in ('home', 'away'):
+                              if g.get(side + 'Coach'): oldc[g[side]] = clean(g[side + 'Coach'])
+                      F = ((LG.get('futures') or {}).get('odds') or {}) if (LG.get('futures') or {}).get('season') == S else {}
+                      WT = ((LG.get('winTotals') or {}).get('odds') or {}) if (LG.get('winTotals') or {}).get('season') == S else {}
+                      prob = lambda o: (-o / (-o + 100) if o < 0 else 100 / (o + 100)) if isinstance(o, (int, float)) else 0
+                      field = [tid for tid, t in T.items() if t.get('conf') == conf] or list(T)
+                      field.sort(key=lambda t: (-prob(F.get(t)), -int(T[t].get('ovr') or 0), name(t)))
+                      c = Card(f'SEASON {sn} PREVIEW', f"{S}{' · ' + conf.upper() if conf else ''}"); d = c.d
+                      c.champ(one(f'history/{S - 1}') or {}, 'DEFENDING CHAMPION')
+                      c.chyron('THE FIELD')
+                      cols = [('OVR', 530), ('LAST YR', 620), ('TITLE', 760), ('WIN O/U', 885)]
+                      for lab, x in cols: d.text((pad + x, c.y - 8), lab, font=font(False, 20), fill=DIM)
+                      c.y += 22
+                      for i, tid in enumerate(field):
+                          t = T[tid]; y = c.y; r = RP.get(tid)
+                          if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 60], fill=(22, 18, 19))
+                          c.plate(pad + 10, y + 2, tid, w=86, h=50, fs=26)
+                          d.text((pad + 112, y - 2), c.fit(name(tid), font(True, 32), 330), font=font(True, 32), fill=WHITE)
+                          cc = coach(tid); new = oldc.get(tid) and cc != 'CPU' and oldc[tid].lower() != cc.lower()
+                          d.text((pad + 113, y + 34), c.fit(cc, font(False, 21), 230), font=font(False, 21), fill=SOFT)
+                          if new: c.tag(pad + 113 + min(230, d.textlength(cc, font=font(False, 21))) + 10, y + 33, 'NEW', bg=GOLD, fg=(20, 14, 10), fs=15)
+                          d.text((pad + 530, y + 8), str(t.get('ovr') or '-'), font=font(True, 34), fill=WHITE)
+                          d.text((pad + 620, y + 12), f"{r['w']}-{r['l']}" if r else '-', font=font(False, 26), fill=SOFT)
+                          o = F.get(tid); d.text((pad + 760, y + 10), odds(o) if isinstance(o, (int, float)) else '-', font=font(True, 30), fill=GOLD if i == 0 and o is not None else WHITE)
+                          wt = WT.get(tid) or {}; d.text((pad + 900, y + 12), f"{wt.get('line'):g}" if isinstance(wt.get('line'), (int, float)) else '-', font=font(False, 26), fill=SOFT)
+                          c.y += 70
+                      c.y += 10
+                      op = LG.get('opener') or {}
+                      og = next((g for g in gs if g.get('id') == op.get('gameId')), None) if op.get('season') == S else None
+                      if og:
+                          y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 110], radius=14, fill=CARD, outline=EDGE)
+                          d.text((pad + 24, y + 14), f"SEASON OPENER · WEEK {og.get('week')}", font=font(False, 22), fill=GOLD)
+                          c.plate(pad + 24, y + 44, og['away'], w=86, h=50, fs=26); d.text((pad + 124, y + 50), '@' if not og.get('neutral') else 'vs', font=font(False, 28), fill=DIM)
+                          c.plate(pad + 164, y + 44, og['home'], w=86, h=50, fs=26)
+                          d.text((pad + 274, y + 50), c.fit(f"{coach(og['away'])} vs {coach(og['home'])}", font(True, 34), 600), font=font(True, 34), fill=WHITE)
+                          c.y += 126
+                      d.text((pad, c.y), 'League Champion futures and win totals are open on the hub.', font=font(False, 24), fill=SOFT); c.y += 40
+                      c.post(f'oec-season-{sn}-preview.png', f'🏈 **Season {sn} Preview**')
+
+              def weekly_card(oldkey):
+                  parts = oldkey.split('|')
+                  post_card('week', int(parts[0] or 0), int(parts[1] or 0) if len(parts) > 1 else 0, parts[2] if len(parts) > 2 else '')
+              def card_err(e):
+                  if isinstance(e, urllib.error.HTTPError):
+                      try: body = e.read().decode(errors='ignore')[:200]
+                      except Exception: body = ''
+                      return f"Discord said {e.code} {body} " + {403: '(the bot needs the Attach Files permission in the feed channel)', 401: '(the bot token is wrong)', 404: '(DISCORD_FEED is not a channel the bot can see)', 413: '(image too large)'}.get(e.code, '')
+                  return repr(e)[:300]
+              def try_card(kind, key):
+                  # Post a recap image. If it fails, the next runs try again (up to 6 times) instead of losing it.
+                  try_card.ran = True
+                  try:
+                      if kind == 'week': weekly_card(key)
+                      elif kind == 'season': post_card('season', int(key), results=(LG.get('awards') or {}).get('results'))
+                      elif kind == 'preview': post_card('preview', int(key))
+                      print(f'{kind} card done ({key})'); st.pop('cardRetry', None); return True
+                  except Exception as e:
+                      r = st.get('cardRetry') or {}
+                      n = (r.get('n') or 0) + 1 if (r.get('kind'), r.get('key')) == (kind, key) else 1
+                      print(f'{kind} card FAILED, try {n} of 6:', card_err(e))
+                      if n < 6: st['cardRetry'] = {'kind': kind, 'key': key, 'n': n}
+                      else: st.pop('cardRetry', None)
+                      return False
+              # ---- OEC 𝕏: made-up "reporters" posting short stat takes to the Discord feed at random times ----
+              DEFAULT_REPORTERS = [
+                  {'id': 'chip', 'name': 'Chip Crackerton', 'handle': 'CrackerInsider', 'color': '#1D9BF0', 'beat': 'news', 'voice': 'the senior OEC insider. Breaking-news voice; big news starts with 🚨. Confident, a bit dramatic.'},
+                  {'id': 'stat', 'name': 'Dr. Stat Padd', 'handle': 'OECAnalytics', 'color': '#8B5CF6', 'beat': 'stats', 'voice': 'a numbers nerd. Loves a per-game average and a percentage. Dry and precise, sneaky funny.'},
+                  {'id': 'rhonda', 'name': 'Rhonda Rumors', 'handle': 'TailgateTea', 'color': '#EC4899', 'beat': 'gossip', 'voice': 'a gossip reporter. "Hearing that...", "sources close to the program...". Messy and playful.'},
+                  {'id': 'vinny', 'name': 'Vegas Vinny', 'handle': 'BookieVinny', 'color': '#22C55E', 'beat': 'betting', 'voice': 'the sportsbook guy. Talks odds, Crackers and bad beats; roasts bad bettors.'},
+                  {'id': 'grandpa', 'name': 'Grandpa Gridiron', 'handle': 'BackInMyDay', 'color': '#F59E0B', 'beat': 'history', 'voice': 'an old-timer. Compares everything to the old days, grumpy but lovable.'},
+                  {'id': 'mascot', 'name': 'OEC Mascot Cam', 'handle': 'OECMascotCam', 'color': '#E11D2A', 'beat': 'hype', 'voice': 'a chaotic hype account. ALL-CAPS energy, emojis, very short.'},
+                  {'id': 'krav', 'name': "Krav's Burner", 'handle': 'KravsBurner', 'color': '#3F3F46', 'beat': 'trash', 'ini': 'KB', 'swears': True, 'voice': "A vulgar burner account that talks nonstop trash. Crude, petty, swears constantly, clowns on everyone's losses and bad bets, never gives credit."},
+                  {'id': 'bartab', 'name': 'Bar Tab Sports', 'handle': 'BarTabSports', 'color': '#E7E5E4', 'beat': 'blog', 'ini': 'BTS', 'react': True, 'voice': "A loud, rowdy sports-blog bro account. Huge overreactions, hot takes, \'greatest win in league history\' energy, gives games and bets out-of-10 grades, calls things certified bangers or absolute disasters."},
+              ]
+              TONES = {'straight': "Tone: straight. Report it like a real insider or analyst would: informative and to the point. No roasting, insults or trash talk; the personality comes from the delivery, not from jokes at anyone's expense.",
+                       'playful': "Tone: playful. Light jokes and gentle ribbing are fine, but no harsh roasting or real trash talk.",
+                       'savage': "Tone: savage. Real trash talk is welcome: roast bad losses, bad defenses and bad bets with sharp jokes."}
+              def tone(r): return r.get('tone') if r.get('tone') in TONES else {'news': 'straight', 'stats': 'straight', 'betting': 'savage', 'blog': 'savage', 'trash': 'savage'}.get(r.get('beat'), 'playful')
+              def reporters():
+                  # The commissioner's lineup (Commissioner page → Settings → Discord → Reporters), or the starting six.
+                  rs = [r for r in (LG.get('reporters') or []) if isinstance(r, dict) and str(r.get('name') or '').strip()]
+                  return {str(r.get('id') or i): r for i, r in enumerate(rs or DEFAULT_REPORTERS)}
+              KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog', 'trash'], 'stat': ['stats', 'history', 'trash'], 'game': ['news', 'hype', 'gossip', 'blog', 'trash'], 'upcoming': ['news', 'gossip', 'betting', 'blog', 'trash'],
+                            'bet': ['betting', 'gossip', 'blog', 'trash'], 'pick': ['betting', 'blog'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
+              def colint(c):
+                  try: return int(str(c).lstrip('#')[:6], 16)
+                  except Exception: return 0xF5B82E
+              def avatar_png(r):
+                  # A round profile picture: the reporter's color with their initials (or the ones the commissioner typed).
+                  from PIL import Image, ImageDraw, ImageFont
+                  import io
+                  ini = str(r.get('ini') or '').strip()[:3] or ''.join(w[0] for w in re.findall(r"[A-Za-z0-9]+", str(r.get('name')))[:2]).upper() or '?'
+                  c = colint(r.get('color')); bg = ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+                  fg = (20, 14, 10) if (.299 * bg[0] + .587 * bg[1] + .114 * bg[2]) > 160 else (255, 255, 255)
+                  S = 256; im = Image.new('RGBA', (S, S), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+                  d.ellipse([0, 0, S - 1, S - 1], fill=bg); d.ellipse([10, 10, S - 11, S - 11], outline=(255, 255, 255, 70), width=6)
+                  f = None
+                  for path in ('/tmp/oecfont-bi.ttf', '/usr/share/fonts/opentype/inter/InterDisplay-BlackItalic.otf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf'):
+                      try: f = ImageFont.truetype(path, 120 if len(ini) < 3 else 92); break
+                      except Exception: pass
+                  f = f or ImageFont.load_default()
+                  bb = d.textbbox((0, 0), ini, font=f); d.text(((S - (bb[2] - bb[0])) / 2 - bb[0], (S - (bb[3] - bb[1])) / 2 - bb[1] - 4), ini, font=f, fill=fg)
+                  buf = io.BytesIO(); im.resize((128, 128), Image.LANCZOS).save(buf, 'PNG'); return buf.getvalue()
+              def dsend(chan, payload, files):
+                  # A Discord message with attached files (here: the reporter's profile picture, used by the embed).
+                  bnd = 'oec' + str(int(time.time() * 1000))
+                  payload = dict(payload, attachments=[{'id': i, 'filename': n} for i, (n, _) in enumerate(files)])
+                  body = f'--{bnd}\r\nContent-Disposition: form-data; name="payload_json"\r\nContent-Type: application/json\r\n\r\n{json.dumps(payload)}\r\n'.encode()
+                  for i, (n, b) in enumerate(files):
+                      body += f'--{bnd}\r\nContent-Disposition: form-data; name="files[{i}]"; filename="{n}"\r\nContent-Type: image/png\r\n\r\n'.encode() + b + b'\r\n'
+                  body += f'--{bnd}--\r\n'.encode()
+                  rq = urllib.request.Request(f'https://discord.com/api/v10/channels/{chan}/messages', data=body, method='POST',
+                      headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': f'multipart/form-data; boundary={bnd}', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
+                  with urllib.request.urlopen(rq, timeout=30) as r: t = r.read(); return json.loads(t) if t else None
+              TWEET_FREQ = {'quiet': ((10, 18), 2), 'normal': ((3, 5), 5), 'busy': ((1.7, 2.6), 8)}
+
+              def value_plays(S, WK, G, T):
+                  # Same idea as the site's Hidden Value: season scoring averages vs this week's posted lines. A play needs the
+                  # averages to beat the line by 1+ point AND to give it a better chance than its price implies.
+                  if not LG.get('bettingOpen'): return []
+                  fin = [g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and not g.get('forfeit')]
+                  P = {}
+                  for g in fin:
+                      for tid, pf, pa in ((g['home'], int(g['homeScore']), int(g['awayScore'])), (g['away'], int(g['awayScore']), int(g['homeScore']))):
+                          r = P.setdefault(tid, [0, 0, 0]); r[0] += 1; r[1] += pf; r[2] += pa
+                  Phi = lambda z: 0.5 * (1 + math.erf(z / math.sqrt(2)))
+                  imp = lambda o: -o / (100 - o) if o < 0 else 100 / (o + 100)
+                  ab = lambda t: str(T.get(t, {}).get('abbr') or T.get(t, {}).get('name') or t)
+                  out = []
+                  for g in G:
+                      l = g.get('lines') or {}
+                      if g.get('homeScore') is not None or int(g.get('week') or -1) != WK or l.get('spread') is None or l.get('total') is None: continue
+                      H, A = P.get(g['home']), P.get(g['away'])
+                      if not H or not A or H[0] + A[0] < 3: continue
+                      hf = 0 if g.get('neutral') else 1.25
+                      ph = (H[1] / H[0] + A[2] / A[0]) / 2 + hf; pa_ = (A[1] / A[0] + H[2] / H[0]) / 2 - hf
+                      m, tot, sg, sp = ph - pa_, ph + pa_, float(l.get('sg') or 19), float(l['spread'])
+                      cands = [('spread', 'home', m + sp, l.get('spreadOddsHome', -110), Phi((m + sp) / sg), f"{ab(g['home'])} {'+' if sp > 0 else ''}{sp:g}"),
+                               ('spread', 'away', -(m + sp), l.get('spreadOddsAway', -110), 1 - Phi((m + sp) / sg), f"{ab(g['away'])} {'+' if -sp > 0 else ''}{-sp:g}"),
+                               ('total', 'over', tot - float(l['total']), l.get('overOdds', -110), Phi((tot - float(l['total'])) / 15.5), f"Over {l['total']:g}"),
+                               ('total', 'under', float(l['total']) - tot, l.get('underOdds', -110), 1 - Phi((tot - float(l['total'])) / 15.5), f"Under {l['total']:g}")]
+                      if (l.get('mlAway') or 0) >= 120 and m < 0: cands.append(('ml', 'away', -m + 1, l['mlAway'], 1 - Phi(m / sg), f"{ab(g['away'])} moneyline"))
+                      if (l.get('mlHome') or 0) >= 120 and m > 0: cands.append(('ml', 'home', m + 1, l['mlHome'], Phi(m / sg), f"{ab(g['home'])} moneyline"))
+                      for mk, pk, edge, odds, ch, label in cands:
+                          odds = int(odds or -110)
+                          if edge < 1 or odds < -150 or ch <= imp(odds): continue
+                          out.append({'key': f"pick-{g['id']}-{mk}-{pk}", 'gid': g['id'], 'edge': edge, 'short': f"{label} {'+' if odds > 0 else ''}{odds} ({ab(g['away'])}-{ab(g['home'])})", 'text': f"{label} ({'+' if odds > 0 else ''}{odds}) in {ab(g['away'])} at {ab(g['home'])}: season averages project "
+                                      f"{ab(g['away'])} {pa_:.1f}, {ab(g['home'])} {ph:.1f}; the price implies {round(imp(odds) * 100)}%, the averages say {round(ch * 100)}%."})
+                  return sorted(out, key=lambda x: -x['edge'])
+              def tweet_facts():
+                  # Short true statements from the league's own data, each with a key so the same one isn't repeated soon.
+                  S = int(LG.get('season') or 0); WK = int(LG.get('week') or 0)
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
+                  nm = lambda t: str(T.get(t, {}).get('name') or t); co = lambda t: str(T.get(t, {}).get('coach') or '').strip() or 'CPU'
+                  who = lambda t: nm(t) + (f" (Coach {co(t)})" if co(t) != 'CPU' else '')
+                  G = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                  fin = sorted([g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and not g.get('forfeit')], key=lambda g: (int(g.get('week') or 0), str(g.get('id'))))
+                  out = []
+                  def add(key, kind, text): out.append((key, kind, text))
+                  R = {}
+                  for g in fin:
+                      hs, as_ = int(g['homeScore']), int(g['awayScore'])
+                      for tid, pf, pa in ((g['home'], hs, as_), (g['away'], as_, hs)):
+                          r = R.setdefault(tid, {'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'gp': 0, 'res': []})
+                          r['w' if pf > pa else 'l'] += 1; r['pf'] += pf; r['pa'] += pa; r['gp'] += 1; r['res'].append(pf > pa)
+                  unb = [t for t, r in R.items() if r['gp'] >= 1 and not r['l']]
+                  for tid, r in R.items():
+                      run = 0
+                      for x in reversed(r['res']):
+                          if x == r['res'][-1]: run += 1
+                          else: break
+                      if r['gp'] >= 2 and not r['l']: add(f'unb-{tid}-{r["w"]}', 'streak', f"{who(tid)} is {r['w']}-0" + (f", one of {len(unb)} unbeaten teams left." if len(unb) > 1 else ", the last unbeaten team in the league."))
+                      elif r['gp'] >= 3 and not r['w']: add(f'winless-{tid}-{r["l"]}', 'streak', f"{who(tid)} is still looking for its first win (0-{r['l']}).")
+                      elif run >= 3: add(f'run-{tid}-{run}-{r["res"][-1]}', 'streak', f"{who(tid)} has {'won' if r['res'][-1] else 'lost'} {run} straight.")
+                  q = [t for t, r in R.items() if r['gp'] >= 2]
+                  if len(q) >= 4:
+                      ppg = lambda t: R[t]['pf'] / R[t]['gp']; papg = lambda t: R[t]['pa'] / R[t]['gp']
+                      o = max(q, key=ppg); dd = min(q, key=papg); bad = max(q, key=papg)
+                      add(f'off-{o}-{WK}', 'stat', f"{who(o)} leads the league at {ppg(o):.1f} points per game.")
+                      add(f'def-{dd}-{WK}', 'stat', f"{who(dd)} has the stingiest defense, allowing {papg(dd):.1f} points per game.")
+                      add(f'baddef-{bad}-{WK}', 'stat', f"{who(bad)} is giving up {papg(bad):.1f} points per game, the most in the league.")
+                      avg = sum(int(g['homeScore']) + int(g['awayScore']) for g in fin) / max(1, len(fin))
+                      add(f'avg-{S}-{WK}', 'stat', f"League games are averaging {avg:.1f} combined points this season.")
+                  if len(fin) >= 4:
+                      hi = max(fin, key=lambda g: int(g['homeScore']) + int(g['awayScore'])); lo = min(fin, key=lambda g: int(g['homeScore']) + int(g['awayScore']))
+                      add(f'hig-{hi["id"]}', 'stat', f"The highest-scoring game this season: {nm(hi['away'])} {hi['awayScore']}, {nm(hi['home'])} {hi['homeScore']} ({int(hi['homeScore']) + int(hi['awayScore'])} points, week {hi.get('week')}).")
+                      add(f'log-{lo["id"]}', 'stat', f"The lowest-scoring game this season: {nm(lo['away'])} {lo['awayScore']}, {nm(lo['home'])} {lo['homeScore']} (just {int(lo['homeScore']) + int(lo['awayScore'])} points, week {lo.get('week')}).")
+                      big = max(fin, key=lambda g: max(int(g['homeScore']), int(g['awayScore']))); side = 'home' if int(big['homeScore']) >= int(big['awayScore']) else 'away'
+                      add(f'most-{big["id"]}', 'stat', f"Most points by one team this season: {who(big[side])} with {big[side + 'Score']} against {nm(big['away' if side == 'home' else 'home'])}.")
+                  # Against the spread and over/under, from the posted lines.
+                  ats, ou, fav = {}, {}, [0, 0]
+                  for g in fin:
+                      l_ = g.get('lines') or {}; sp, tot = l_.get('spread'), l_.get('total'); hs, as_ = int(g['homeScore']), int(g['awayScore'])
+                      if isinstance(sp, (int, float)) and hs - as_ + sp != 0:
+                          hc = hs - as_ + sp > 0
+                          for tid, c in ((g['home'], hc), (g['away'], not hc)): r = ats.setdefault(tid, [0, 0]); r[0 if c else 1] += 1
+                          if sp: fav[0 if (sp < 0) == hc else 1] += 1
+                      if isinstance(tot, (int, float)) and hs + as_ != tot:
+                          for tid in (g['home'], g['away']): r = ou.setdefault(tid, [0, 0]); r[0 if hs + as_ > tot else 1] += 1
+                  qa = [t for t, r in ats.items() if sum(r) >= 3]
+                  if qa:
+                      b = max(qa, key=lambda t: (ats[t][0] - ats[t][1], ats[t][0])); w_ = min(qa, key=lambda t: (ats[t][0] - ats[t][1], -ats[t][1]))
+                      if ats[b][0] > ats[b][1]: add(f'ats-{b}-{sum(ats[b])}', 'bet', f"{who(b)} is {ats[b][0]}-{ats[b][1]} against the spread this season, the best cover record in the league.")
+                      if ats[w_][1] > ats[w_][0]: add(f'atsw-{w_}-{sum(ats[w_])}', 'bet', f"{who(w_)} is {ats[w_][0]}-{ats[w_][1]} against the spread this season, the worst cover record in the league.")
+                  if sum(fav) >= 5: add(f'favs-{S}-{sum(fav)}', 'bet', f"Favorites are {fav[0]}-{fav[1]} against the spread this season.")
+                  qo = [t for t, r in ou.items() if sum(r) >= 3]
+                  if qo:
+                      o_ = max(qo, key=lambda t: ou[t][0] - ou[t][1]); u_ = max(qo, key=lambda t: ou[t][1] - ou[t][0])
+                      if ou[o_][0] > ou[o_][1]: add(f'over-{o_}-{sum(ou[o_])}', 'bet', f"{nm(o_)} games have gone over the total {ou[o_][0]} of {sum(ou[o_])} times this season.")
+                      if ou[u_][1] > ou[u_][0]: add(f'under-{u_}-{sum(ou[u_])}', 'bet', f"{nm(u_)} games have stayed under the total {ou[u_][1]} of {sum(ou[u_])} times this season.")
+                  hr = [0, 0]
+                  for g in fin:
+                      if not g.get('neutral'): hr[0 if int(g['homeScore']) > int(g['awayScore']) else 1] += 1
+                  if sum(hr) >= 6: add(f'home-{S}-{sum(hr)}', 'stat', f"Home teams are {hr[0]}-{hr[1]} this season.")
+                  last = [g for g in fin if int(g.get('week') or 0) == max([int(x.get('week') or 0) for x in fin] or [0])]
+                  for g in last:
+                      hs, as_ = int(g['homeScore']), int(g['awayScore']); w_, l_ = (g['home'], g['away']) if hs > as_ else (g['away'], g['home']); m = abs(hs - as_)
+                      sc = f"{max(hs, as_)}-{min(hs, as_)}"
+                      if m >= 24: add(f'blow-{g["id"]}', 'game', f"{who(w_)} beat {who(l_)} {sc}, a {m}-point blowout.")
+                      elif m <= 3: add(f'close-{g["id"]}', 'game', f"{who(w_)} edged {who(l_)} {sc}.")
+                      if hs + as_ >= 80: add(f'shoot-{g["id"]}', 'game', f"{nm(g['away'])} and {nm(g['home'])} combined for {hs + as_} points ({sc}).")
+                      ml = (g.get('lines') or {}).get('mlHome' if hs > as_ else 'mlAway')
+                      if isinstance(ml, (int, float)) and ml >= 130: add(f'upset-{g["id"]}', 'game', f"Upset: {who(w_)} beat {who(l_)} {sc} as a {'+' if ml > 0 else ''}{int(ml)} underdog.")
+                  ups = [g for g in G if g.get('homeScore') is None and int(g.get('week') or -1) == WK and (g.get('lines') or {}).get('spread') is not None]
+                  for g in ups:
+                      sp = float(g['lines']['spread']); fav, dog = (g['home'], g['away']) if sp < 0 else (g['away'], g['home'])
+                      if abs(sp) >= 14: add(f'bigline-{g["id"]}', 'upcoming', f"{who(fav)} is a {abs(sp):g}-point favorite over {who(dog)} this week.")
+                      elif abs(sp) <= 3: add(f'tossup-{g["id"]}', 'upcoming', f"{who(g['away'])} at {who(g['home'])} this week is nearly a pick'em (line {abs(sp):g}).")
+                  for v in value_plays(S, WK, G, T)[:4]: add(v['key'], 'pick', 'A play the betting desk likes this week: ' + v['text'])
+                  gw = LG.get('gotw') or {}
+                  gg = next((g for g in ups if g.get('id') == gw.get('gameId')), None)
+                  if gg: add(f'gotw-{gg["id"]}', 'upcoming', f"Game of the Week: {who(gg['away'])} at {who(gg['home'])}.")
+                  try: ws = [w for w in query('wagers', 'season', 'EQUAL', S) if not w.get('deleted') and w.get('status') not in (None, 'void')]
+                  except Exception: ws = []
+                  st_ = [w for w in ws if w.get('status') not in ('open', 'pending')]
+                  if st_:
+                      net = {}
+                      for w in st_:
+                          r = net.setdefault(str(w.get('coach') or 'Someone'), [0, 0, 0]); r[0] += int(w.get('payout') or 0)
+                          if w.get('status') in ('won', 'cashed'): r[1] += 1
+                          elif w.get('status') == 'lost': r[2] += 1
+                      if len(net) >= 2:
+                          top = max(net.items(), key=lambda kv: kv[1][0]); low = min(net.items(), key=lambda kv: kv[1][0])
+                          if top[1][0] > 0: add(f'topbet-{top[0]}-{WK}', 'bet', f"{top[0]} leads all bettors this season at {top[1][0]:+,} Crackers ({top[1][1]}-{top[1][2]}).")
+                          if low[1][0] < 0: add(f'lowbet-{low[0]}-{WK}', 'bet', f"{low[0]} is down {-low[1][0]:,} Crackers on bets this season ({low[1][1]}-{low[1][2]}).")
+                      big = max(st_, key=lambda w: int(w.get('payout') or 0))
+                      if int(big.get('payout') or 0) >= 500: add(f'bigwin-{big.get("id")}', 'bet', f"{big.get('coach') or 'Someone'} has the biggest single cash of the season: +{int(big['payout']):,} Crackers" + (f" on a {len(big.get('legs') or [])}-leg parlay." if big.get('market') == 'parlay' else '.'))
+                      pl = [w for w in st_ if w.get('market') == 'parlay' and w.get('status') == 'won']
+                      if pl:
+                          p = max(pl, key=lambda w: len(w.get('legs') or [])); add(f'parlay-{p.get("id")}', 'bet', f"{p.get('coach') or 'Someone'} hit a {len(p.get('legs') or [])}-leg parlay this season.")
+                      lost = [w for w in st_ if w.get('status') == 'lost']
+                      if lost:
+                          b = max(lost, key=lambda w: int(w.get('stake') or 0))
+                          if int(b.get('stake') or 0) >= 300: add(f'bigloss-{b.get("id")}', 'bet', f"{b.get('coach') or 'Someone'} lost a {int(b['stake']):,}-Cracker bet this season, the biggest losing ticket so far.")
+                  opn = [w for w in ws if w.get('status') == 'open' and int(w.get('week') or -1) == WK]
+                  if len(opn) >= 3: add(f'open-{S}-{WK}-{len(opn)//5}', 'bet', f"{len(opn)} bets are riding on this week's games, {sum(int(w.get('stake') or 0) for w in opn):,} Crackers in all.")
+                  F = (LG.get('futures') or {}).get('odds') or {} if (LG.get('futures') or {}).get('season') == S else {}
+                  if F:
+                      imp = lambda o: -o / (100 - o) if o < 0 else 100 / (o + 100)
+                      fav = max(F, key=lambda t: imp(F[t])); lng = min(F, key=lambda t: imp(F[t]))
+                      add(f'fut-{fav}-{WK}', 'bet', f"{who(fav)} is the title favorite at {'+' if F[fav] > 0 else ''}{int(F[fav])}.")
+                      add(f'long-{lng}-{WK}', 'bet', f"{who(lng)} is the longest shot to win the title at +{int(F[lng])}.")
+                  try: chs = [c for c in query('challenges', 'season', 'EQUAL', S) if c.get('status') == 'accepted']
+                  except Exception: chs = []
+                  for c in chs:
+                      g = next((x for x in G if x.get('id') == c.get('gameId')), None)
+                      if g and g.get('homeScore') is None: add(f'chal-{c.get("id")}', 'bet', f"{c.get('fromName')} challenged {c.get('toName')} to a {int(c.get('amount') or 0):,}-Cracker side bet on {nm(g['away'])} at {nm(g['home'])}, and it was accepted.")
+                  rs = LG.get('recSnap') or {}
+                  for k, v in (rs.items() if isinstance(rs, dict) else []):
+                      if v.get('n') and v.get('d'): add(f'rec-{k}-{v.get("id")}', 'record', f"League record for {v['n'].lower()}: {v['d']}.")
+                  acc = LG.get('accSnap') or {}
+                  if acc.get('season') == S and acc.get('u'):
+                      u, v = max(acc['u'].items(), key=lambda kv: kv[1].get('p') or 0)
+                      if v.get('l'): add(f'pass-{u}-{v.get("l")}', 'record', f"The Cracker Pass leader is at level {v['l']}" + (f", holding {v['a']}." if v.get('a') else '.'))
+                  return out
+
+              TW_FORMATS = ['a hot take', 'a one-liner', 'a fake poll with 2 or 3 options', 'a mock BREAKING report', 'a quick top-3 list', 'a question to the timeline',
+                            'a quote from an unnamed source', 'a complete overreaction', 'a grade out of 10', 'a bold prediction', 'a fake correction or "update"',
+                            'a sarcastic "congrats"', 'a short thread opener ("1/")', 'a comparison to something that has nothing to do with football']
+              def tweet_ai(R, pid, fact, coaches, live=False):
+                  key = os.environ.get('GEMINI_API_KEY', '').strip()
+                  if not key: return None
+                  r = R[pid]
+                  others = ', '.join(f"{k} = {v['name']} (@{v['handle']}) [tone: {tone(v)}]{' [SWEARS]' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items() if k != pid)
+                  task = (f"You're reacting live to a game that just went final. Use only these facts, and invent no other scores or numbers: {fact}" if live else
+                          f"Use only this fact, and invent no other scores, records or numbers: {fact}" if fact else
+                          "No stats this time: a short news-style item about league life (practice reports, recruiting buzz, what you're hearing around the league, the sportsbook). Don't state any scores, results, records or numbers." if tone(r) == 'straight' else
+                          "No stats this time: a fun post about league life (rumors, hype, banter, rivalries, Wi-Fi, recruiting, the sportsbook). Don't state any scores, results, records or numbers.")
+                  past = (st.get('tweetHist') or {}).get(pid) or []
+                  fmt = random.choice(TW_FORMATS)
+                  prompt = (f"You write one short made-up social media post (a 'tweet') for the Discord feed of a friends' online College Football 27 dynasty league called the OEC "
+                            f"(Original Entertaining Crackers). Its play-money currency is Crackers. The coaches are: {coaches}.\n"
+                            f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
+                            f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
+                            + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
+                            "Rules: at most 240 characters; at most 2 hashtags. " + TONES[tone(r)] + " "
+                            "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
+                            + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
+                            + "A reply follows the replying account's own tone, and only accounts marked [SWEARS] may swear in one. "
+                            "Don't mention AI. No quotation marks around the post.\n"
+                            f"About one time in four, add a short reply from one other reporter ({others}).\n"
+                            'Return JSON only: {"text": "...", "reply": null} or {"text": "...", "reply": {"who": "<key>", "text": "..."}}')
+                  body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
+                          # Trash talk between friends: only block clearly harmful text, so crude jokes aren't refused.
+                          'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
+                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                      try:
+                          rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
+                                                      headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
+                          with urllib.request.urlopen(rq, timeout=40) as res_: res = json.loads(res_.read())
+                          txt = ''.join(p.get('text', '') for p in res['candidates'][0]['content']['parts'])
+                          j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
+                          if isinstance(j, dict) and str(j.get('text') or '').strip(): return j
+                      except Exception as e: print('tweet writer:', model, repr(e)[:160])
+                  return None
+
+              def tweet_plain(r, fact):
+                  # Used when the AI writer isn't available: the fact itself, in the reporter's beat.
+                  if not fact:
+                      return random.choice(['Sources say the sportsbook is bracing for a big week. More to come. 👀', 'Somebody\'s Wi-Fi is under investigation. Developing.',
+                                            'Practice reports are in: everyone is "in the best shape of their life."', 'The film room has seen things this week. 📼'])
+                  f = fact.rstrip('.')
+                  pick = {'news': [f"🚨 {f}.", f"BREAKING: {f}. More to come.", f"Per sources: {f}."],
+                          'stats': [f"📊 {f}.", f"Stat of the day: {f}.", f"Numbers don't lie: {f}."],
+                          'gossip': [f"👀 Hearing that {f}... you didn't hear it from me.", f"Tea: {f}. ☕", f"Not saying anything, but {f}. 👀"],
+                          'betting': [f"💰 {f}. The book has noticed.", f"Sharps, take note: {f}.", f"{f}. The window is open. 🎰"],
+                          'history': [f"Back in my day we didn't need an app to tell us this, but: {f}.", f"{f}. Kids these days.", f"Write this one down: {f}."],
+                          'hype': [f"{f.upper()}!!! 🔥🔥", f"LET'S GOOOO: {f.upper()} 🚀", f"{f.upper()} 😤"],
+                          'blog': [f"{f}. Certified banger or absolute disaster? You decide. 🍺", f"{f}. 10/10, no notes.", f"Hot take: {f}. Don't @ me."],
+                          'trash': [f"{f}. Absolute clown show. Delete your account. 🤡", f"{f}. Embarrassing. Genuinely embarrassing.", f"{f}. LMAO. 🤡"]}
+                  return random.choice(pick.get(r.get('beat'), [f"{f}."]))
+
+              def tw_k(n): return f"{n / 1000:.1f}K".replace('.0K', 'K') if n >= 1000 else str(n)
+              def tw_counts(r):
+                  # Fake engagement by the reporter's reach (set in the editor): big accounts get thousands, burners get crumbs.
+                  reach = r.get('reach') or {'news': 'big', 'blog': 'big', 'trash': 'small'}.get(r.get('beat'), 'mid')
+                  lo, hi = {'big': (2500, 48000), 'mid': (120, 4200), 'small': (0, 60)}.get(reach, (120, 4200))
+                  likes = int(math.exp(random.uniform(math.log(lo + 1), math.log(hi + 1)))) - 1
+                  rts = max(0, int(likes * random.uniform(0.05, 0.22)))
+                  rp_ = int(likes * random.uniform(0.01, 0.06)) if reach != 'small' else random.choice([0, 0, 1, 2])
+                  pl = lambda n, w: f"{tw_k(n)} {w}{'' if n == 1 else 's'}"
+                  return f"OEC 𝕏 · {pl(rts, 'repost')} · {pl(likes, 'like')}" + (f" · {pl(rp_, 'reply').replace('replys', 'replies')}" if rp_ else '')
+              def tw_send(R, p, text, ref=None, tag=None):
+                  r = R[p]
+                  e = {'description': str(text).strip()[:400], 'color': colint(r.get('color')), 'author': {'name': f"{str(r['name'])[:40]} ✔ @{str(r.get('handle') or '')[:24]}", 'icon_url': 'attachment://av.png'},
+                       'footer': {'text': (f"{tag} · " if tag else '') + tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                  pl = {'embeds': [e], 'allowed_mentions': {'parse': [], 'replied_user': False}}
+                  if ref: pl['message_reference'] = {'message_id': ref, 'fail_if_not_exists': False}
+                  return dsend(DFEED, pl, [('av.png', avatar_png(r))])
+              def tw_remember(pid, text):
+                  h = st.setdefault('tweetHist', {}); h[pid] = (h.get(pid, []) + [str(text)[:240]])[-8:]
+              def tw_publish(R, pid, j):
+                  m = tw_send(R, pid, j['text']); tw_remember(pid, j['text'])
+                  rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
+                  if rp and rp.get('who') in R and rp.get('who') != pid and str(rp.get('text') or '').strip() and m and m.get('id'):
+                      time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id']); tw_remember(rp['who'], rp['text'])
+              def tw_coaches():
+                  return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and t.get('conf') == LG.get('conference')}))[:900]
+              def big_result(g, gotw_id=''):
+                  # Why a final is worth a live reaction (or None): title game, bowl, Game of the Week, upset, blowout, nail-biter, shootout.
+                  T_ = {t['id']: t for t in docs('teams')}
+                  nm = lambda t: str(T_.get(t, {}).get('name') or t); co = lambda t, side: str(g.get(side + 'Coach') or T_.get(t, {}).get('coach') or '').strip()
+                  hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
+                  w, l, ws, ls_ = ('home', 'away', hs, as_) if hw else ('away', 'home', as_, hs)
+                  who = lambda side: nm(g[side]) + (f" (Coach {co(g[side], side)})" if co(g[side], side) not in ('', 'CPU') else '')
+                  why = []
+                  if g.get('type') == 'ccg': why.append('it was the league title game')
+                  elif g.get('type') == 'bowl': why.append(f"it was {'the ' + str(g.get('bowl')) if g.get('bowl') else 'a bowl game'}")
+                  if gotw_id and g.get('id') == gotw_id: why.append('it was the Game of the Week')
+                  ml = (g.get('lines') or {}).get('mlHome' if hw else 'mlAway'); sp = (g.get('lines') or {}).get('spread')
+                  if isinstance(ml, (int, float)) and ml >= 130: why.append(f"{nm(g[w])} won as a +{int(ml)} underdog (an upset)")
+                  if ws - ls_ >= 28: why.append(f"a {ws - ls_}-point blowout")
+                  elif ws - ls_ <= 3: why.append(f"decided by {ws - ls_} point{'s' if ws - ls_ != 1 else ''}")
+                  if hs + as_ >= 85: why.append(f"{hs + as_} combined points")
+                  if not why or g.get('forfeit'): return None
+                  line = f" The line was {nm(g['home'])} {'+' if sp > 0 else ''}{sp:g}." if isinstance(sp, (int, float)) and sp else ''
+                  return f"Final: {who(w)} {ws}, {who(l)} {ls_}. Why it matters: {'; '.join(why)}.{line}"
+              def react_tweet(g, fact):
+                  R = reporters()
+                  who = [k for k, r in R.items() if r.get('react')] or [k for k, r in R.items() if r.get('beat') == 'blog'] or [k for k, r in R.items() if r.get('beat') == 'news'] or list(R)
+                  pid = random.choice(who)
+                  j = tweet_ai(R, pid, fact, tw_coaches(), live=True) or {'text': tweet_plain(R[pid], fact.split(' Why it matters')[0]), 'reply': None}
+                  tw_publish(R, pid, j)
+                  st['tweetSeen'] = (st.get('tweetSeen', []) + [f'{k}-{g["id"]}' for k in ('blow', 'close', 'shoot', 'upset', 'gotw')])[-60:]
+                  print('reaction tweet:', R[pid]['name'], fact[:90])
+              def post_tweet():
+                  R = reporters()
+                  seen = st.setdefault('tweetSeen', [])
+                  facts = [f for f in tweet_facts() if f[0] not in seen]
+                  flavor = (not facts) or random.random() < 0.25
+                  key, kind, fact = (None, 'flavor', '') if flavor else random.choice(facts)
+                  fit = [k for k, r in R.items() if r.get('beat') in KIND_BEATS.get(kind, [])] or list(R)
+                  pid = random.choice(fit)
+                  j = tweet_ai(R, pid, fact, tw_coaches()) or {'text': tweet_plain(R[pid], fact), 'reply': None}
+                  tw_publish(R, pid, j)
+                  if key: st['tweetSeen'] = (seen + [key])[-60:]
+                  print('tweet posted:', R[pid]['name'], kind, (fact or 'flavor')[:80])
+
+              def post_picks():
+                  # Once a week, the first tweet after the new board is up: a betting reporter's plays for the week.
+                  S = int(LG.get('season') or 0); WK = int(LG.get('week') or 0)
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
+                  G = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                  plays, seen = [], set()
+                  for v in value_plays(S, WK, G, T):
+                      if v['gid'] not in seen and len(plays) < 3: plays.append(v); seen.add(v['gid'])
+                  if not plays: return False
+                  R = reporters()
+                  who = [k for k, r in R.items() if r.get('beat') == 'betting'] or [k for k, r in R.items() if r.get('beat') == 'blog'] or list(R)
+                  pid = random.choice(who)
+                  fact = f"Week {WK} plays (best first): " + ' | '.join(f"{n + 1}) {v['text']}" for n, v in enumerate(plays))
+                  j = tweet_ai(R, pid, fact + ' Write it as this account\'s picks for the week: name each play, keep the numbers right, have fun with it.', tw_coaches()) or \
+                      {'text': f"💰 Week {WK} plays: " + ' · '.join(v['short'] for v in plays) + '. Tail at your own risk.', 'reply': None}
+                  tw_publish(R, pid, j)
+                  st['tweetSeen'] = (st.get('tweetSeen', []) + [v['key'] for v in plays])[-60:]
+                  print('picks posted:', R[pid]['name'], len(plays))
+                  return True
+              # ---- Storylines: running league subplots told across days by several reporters (news breaks it, gossip spins it,
+              # a savage account says something ridiculous). One season-long story plus shorter side stories; all wrap up by the
+              # end of the season. Needs Gemini (without it, the slot goes to a normal tweet).
+              SAFE_RULES = ("Keep it about football, the league, recruiting, coaching and the sportsbook: nothing about anyone's real life, looks, family, job or intelligence; "
+                            "no slurs, nothing sexual, no real-world crimes or drugs. It's obvious league fiction for friends, so keep it fun. ")
+              def gem_json(prompt):
+                  key = os.environ.get('GEMINI_API_KEY', '').strip()
+                  if not key: return None
+                  body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
+                          'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
+                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                      try:
+                          rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
+                                                      headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
+                          with urllib.request.urlopen(rq, timeout=45) as res_: res = json.loads(res_.read())
+                          if not res.get('candidates'):
+                              print('story writer:', model, 'no answer', json.dumps(res.get('promptFeedback') or res)[:200]); continue
+                          c0 = res['candidates'][0]
+                          txt = ''.join(p.get('text', '') for p in (c0.get('content') or {}).get('parts') or [])
+                          if not txt.strip():
+                              print('story writer:', model, 'empty answer, finish reason', c0.get('finishReason')); continue
+                          j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
+                          if isinstance(j, list) and j and isinstance(j[0], dict): j = j[0]
+                          if isinstance(j, dict): return j
+                          print('story writer:', model, 'answer was not an object:', txt[:200])
+                      except urllib.error.HTTPError as e:
+                          try: body = e.read().decode(errors='ignore')[:240]
+                          except Exception: body = ''
+                          print('story writer:', model, 'HTTP', e.code, body)
+                      except Exception as e: print('story writer:', model, repr(e)[:200])
+                  return None
+              def story_lineup(R):
+                  return '\n'.join(f"- {k} = {v['name']} (@{v.get('handle')}), beat {v.get('beat')}, tone {tone(v)}{', SWEARS' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items())
+              def story_posts(R, j, last_lead=None):
+                  # The AI's posts, checked: real accounts, no one replying to themselves, 1–3 posts.
+                  out = []
+                  ps = j.get('posts') if isinstance(j, dict) else None
+                  if isinstance(ps, dict): ps = list(ps.values())
+                  if not isinstance(ps, list):
+                      print('storyline: the writer sent no posts:', repr(j)[:300]); return out
+                  for p in ps[:3]:
+                      if not isinstance(p, dict): continue
+                      who, text = str(p.get('who') or ''), str(p.get('text') or '').strip()
+                      if who not in R:
+                          hit = [k for k, v in R.items() if who.lower().lstrip('@') in (str(v.get('name')).lower(), str(v.get('handle')).lower())]   # it used a name instead of the key
+                          who = hit[0] if hit else who
+                      if who not in R or not text or (out and out[-1][0] == who):
+                          print('storyline: skipped a post from', repr(who)[:40]); continue
+                      out.append((who, text[:300]))
+                  return out
+              def story_coaches():
+                  # The league's human coaches (no CPU teams).
+                  return sorted({str(t.get('coach')).strip() for t in docs('teams') if str(t.get('coach') or '').strip() and str(t.get('coach')).strip().upper() != 'CPU'
+                                 and t.get('conf') == LG.get('conference') and not t.get('deleted')})
+              def story_pick_coaches(n, skip=()):
+                  # Spread the spotlight: coaches who've been in fewer storylines are much more likely to be picked next.
+                  feat = story_state().get('feat') or {}
+                  pool = [c for c in story_coaches() if c.lower() not in {x.lower() for x in skip}]
+                  out = []
+                  while pool and len(out) < n:
+                      c = random.choices(pool, weights=[1 / (1 + feat.get(x, 0)) ** 2 for x in pool])[0]; out.append(c); pool.remove(c)
+                  return out
+              def story_feature(names, w):
+                  S = story_state(); feat = S.setdefault('feat', {})
+                  for c in names: feat[c] = feat.get(c, 0) + w
+              def story_cast(names, fallback):
+                  # The AI's cast, matched to real coach names (falls back to the coaches it was asked to use).
+                  known = {c.lower(): c for c in story_coaches()}
+                  if isinstance(names, str): names = re.split(r'\s*(?:,|&|\band\b)\s*', names)
+                  if not isinstance(names, list): names = []
+                  out = [known[str(c).strip().lower().replace('coach ', '')] for c in (names or []) if str(c).strip().lower().replace('coach ', '') in known]
+                  return list(dict.fromkeys(out))[:3] or list(fallback)[:2]
+              def story_state():
+                  return st.setdefault('stories', {'open': [], 'done': []})
+              def story_cast_news(s, T, G):
+                  # Real finals involving the storyline's coaches since its last update, plus their records, for the AI to weave in.
+                  names = {str(c).strip().lower() for c in s.get('cast') or []}
+                  tids = {t['id'] for t in T.values() if str(t.get('coach') or '').strip().lower() in names}
+                  if not tids: return ''
+                  nm = lambda t: str(T.get(t, {}).get('name') or t)
+                  fin = [g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and (g['home'] in tids or g['away'] in tids)]
+                  rec = {}
+                  for g in fin:
+                      for tid, me, op in ((g['home'], g['homeScore'], g['awayScore']), (g['away'], g['awayScore'], g['homeScore'])):
+                          if tid in tids: r = rec.setdefault(tid, [0, 0]); r[0 if int(me) > int(op) else 1] += 1
+                  new = [g for g in fin if int(g.get('week') or 0) >= int(s.get('lastWk', s['start'][1]))]
+                  bits = [f"Week {g.get('week')}: {nm(g['away'])} {g['awayScore']} at {nm(g['home'])} {g['homeScore']}{' (forfeit)' if g.get('forfeit') else ''}" for g in new[-4:]]
+                  recs = [f"{nm(t)} (Coach {T[t].get('coach')}) is {w}-{l}" for t, (w, l) in rec.items()]
+                  up = [g for g in G if g.get('homeScore') is None and (g['home'] in tids or g['away'] in tids) and int(g.get('week') or 0) >= int(LG.get('week') or 0)]
+                  nxt = [f"Week {g.get('week')}: {nm(g['away'])} at {nm(g['home'])}" for g in sorted(up, key=lambda g: int(g.get('week') or 0))[:2]]
+                  return ('Real results involving the cast since the last update: ' + ('; '.join(bits) if bits else 'none') + '. Records this season: ' + ('; '.join(recs) or 'no games yet')
+                          + ('. Coming up: ' + '; '.join(nxt) if nxt else '') + '.')
+              def story_publish(R, s, posts, final=False):
+                  tag = f"🧵 {s['title']}" + (' · final chapter' if final else '')
+                  ref, first = s.get('msg'), None
+                  for i, (who, text) in enumerate(posts):
+                      if i: time.sleep(random.uniform(3, 8))
+                      m = tw_send(R, who, text, ref, tag=tag); tw_remember(who, text)
+                      if m and m.get('id'):
+                          ref = m['id']; first = first or m['id']
+                  if first: s['msg'] = first   # the next chapter replies to this one, so the story reads as a thread
+                  s['recent'] = (s.get('recent', []) + [f"{R[w]['name']}: {t}" for w, t in posts])[-8:]
+                  s['lead'] = posts[0][0]; s['last'] = time.time(); s['lastWk'] = int(LG.get('week') or 0); s['n'] = s.get('n', 0) + 1
+                  wk = f"{LG.get('season')}-{LG.get('week')}"; s['wk'] = {wk: (s.get('wk') or {}).get(wk, 0) + 1}
+              def story_start(kind, idea=None):
+                  R = reporters(); S = story_state()
+                  season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                  if kind == 'season': close, span = fw, f"the rest of the season (it resolves during bowl season, after week {fw})"
+                  else:
+                      close = min(fw, wk + random.randint(3, 5)); span = f"about {close - wk} league weeks (wraps up by week {close})"
+                  facts = [f for _, _, f in tweet_facts()][:8]
+                  busy = {c for x in S['open'] for c in x.get('cast') or []}
+                  picks = story_pick_coaches(2, busy)
+                  who = (f"Build it around Coach {picks[0]}" + (f", with Coach {picks[1]} as a second character" if len(picks) > 1 else '') + " (spread the spotlight: these coaches haven't been featured much). ") if picks else ''
+                  prompt = (f"You're the writers' room for 'OEC 𝕏', a made-up social media feed in the Discord of a friends' online College Football 27 dynasty league called the OEC "
+                            f"(Original Entertaining Crackers; the play-money currency is Crackers). Invent a new running storyline: a funny soap-opera league subplot that plays out over {span}, "
+                            f"told through posts from these accounts:\n{story_lineup(R)}\n"
+                            f"The coaches are: {tw_coaches()}. It's Season {season}, Week {wk}; the regular season ends after week {fw}.\n"
+                            + (f"Real league facts you can build on (optional; never invent other scores or records): {' | '.join(facts)}\n" if facts else '')
+                            + (f"The commissioner asked for this storyline: {idea}\nIf the idea names coaches, use them; otherwise: {who}\n" if idea else
+                               "Ideas: a coach on the hot seat, a recruiting war over a 5-star, a Wi-Fi scandal, a leaked playbook, a sportsbook audit, a feud that builds to a scheduled matchup, "
+                               f"a mysterious new assistant, a cursed trophy, a mascot gone rogue. {who}Tie it to their real games when you can.\n")
+                            + (f"Don't repeat these earlier storylines: {'; '.join(S.get('done', [])[-12:])}\n" if S.get('done') else '')
+                            + "Write the opening: 2 or 3 posts. The first breaks the story, from a straight insider/news account or a gossip account. Then 1 or 2 different accounts react, "
+                            "each replying to the post before it (for example gossip spins it, then a savage account says something ridiculous). Each post at most 240 characters, "
+                            "in that account's own voice and tone; only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES +
+                            "No hashtags beyond one per post. Don't mention AI.\n"
+                            'Return JSON only: {"title": "2-5 word name for the storyline", "cast": ["coach name", ...], "summary": "what has happened so far, 1-2 sentences", '
+                            '"plan": "where it is headed and how it will end, 2-3 sentences (private, never posted)", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
+                  j = gem_json(prompt)
+                  posts = story_posts(R, j or {})
+                  if not j or not posts or not str(j.get('title') or '').strip(): return False
+                  s = {'id': f"{season}-{wk}-{random.randint(0, 36 ** 5):x}", 'title': str(j['title']).strip()[:48], 'arc': kind, 'season': season, 'start': [season, wk], 'closeWk': close,
+                       'cast': story_cast(j.get('cast'), picks), 'summary': str(j.get('summary') or '')[:400], 'plan': str(j.get('plan') or '')[:500]}
+                  story_publish(R, s, posts)
+                  story_feature(s['cast'], 2)
+                  S['open'].append(s); S['lastStart'] = time.time()
+                  print('storyline started:', s['title'], kind, 'closes week', close)
+                  return True
+              def story_final(s):
+                  ph = LG.get('phase'); season = int(LG.get('season') or 0)
+                  if s.get('season') != season or ph == 'Offseason': return True
+                  if s.get('arc') == 'season': return ph in ('Postseason',) or s.get('n', 0) >= 30
+                  return ph != 'Regular Season' or int(LG.get('week') or 0) >= int(s.get('closeWk') or 0) or s.get('n', 0) >= 9
+              def story_beat(s):
+                  R = reporters(); S = story_state()
+                  season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                  final = story_final(s)
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
+                  G = [g for g in query('games', 'season', 'EQUAL', s.get('season') or season) if not g.get('deleted')]
+                  left = (f"It should wrap up around week {s['closeWk']} ({max(0, s['closeWk'] - wk)} league weeks from now)." if s.get('arc') != 'season' else
+                          f"This is the season-long storyline: it builds through week {fw} and resolves in bowl season, so keep threads open and escalate slowly.")
+                  lead = R.get(s.get('lead'), {}).get('name', '')
+                  cameo = story_pick_coaches(1, s.get('cast') or []) if not final and random.random() < 0.5 else []
+                  prompt = (f"You're the writers' room for 'OEC 𝕏', a made-up social media feed in the Discord of a friends' online College Football 27 dynasty league called the OEC "
+                            f"(Original Entertaining Crackers; play-money currency: Crackers). Continue this running storyline.\n"
+                            f"Storyline: {s['title']}. Cast: {', '.join(s.get('cast') or []) or 'see the posts'}{' (earlier cameos: ' + ', '.join(dict.fromkeys(s['cameos'])) + ')' if s.get('cameos') else ''}. So far: {s.get('summary')}\nPlan (private): {s.get('plan')}\n"
+                            f"Its recent posts, oldest first: {json.dumps(s.get('recent', [])[-6:], ensure_ascii=False)}\n"
+                            f"The accounts:\n{story_lineup(R)}\nThe coaches are: {tw_coaches()}. It's Season {season}, Week {wk}{'' if LG.get('phase') == 'Regular Season' else ' (' + str(LG.get('phase')) + ')'}.\n"
+                            f"{story_cast_news(s, T, G)} If a real result fits the story, react to it; never invent scores or records.\n"
+                            + ("THIS IS THE FINALE: resolve the storyline now with a satisfying, funny payoff and close it out for good. " if final else
+                               f"{left} Move it forward with something new: a twist, a fresh rumor, an escalation, a denial, or a reaction to a real result. Don't just repeat earlier posts. ")
+                            + (f"Work Coach {cameo[0]} into this update in a small way: a cameo, a quote, a rumor, getting dragged into it or picking a side. Keep the main cast at the center. " if cameo else '')
+                            + f"Write 1 to 3 posts. The first moves the story forward (pick the account that fits best{', not ' + lead + ' this time' if lead and not final else ''}). "
+                            "Then 0 to 2 different accounts react, each replying to the post before it. Each post at most 240 characters, in that account's own voice and tone; "
+                            "only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES + "At most one hashtag per post. Don't mention AI.\n"
+                            'Return JSON only: {"summary": "updated so-far summary, 1-3 sentences", "plan": "updated private plan", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
+                  j = gem_json(prompt)
+                  posts = story_posts(R, j or {})
+                  if not posts: return False
+                  story_publish(R, s, posts, final)
+                  story_feature(cameo, 1); s['cameos'] = (s.get('cameos', []) + cameo)[-6:]
+                  s['summary'] = str(j.get('summary') or s.get('summary'))[:400]; s['plan'] = str(j.get('plan') or s.get('plan'))[:500]
+                  if final:
+                      S['open'] = [x for x in S['open'] if x['id'] != s['id']]
+                      S['done'] = (S.get('done', []) + [f"{s['title']} ({s.get('season')})"])[-20:]
+                  print('storyline', 'finale' if final else 'update', s['title'], len(posts), 'posts')
+                  return True
+              def story_due(now, force=False):
+                  # What storyline post (if any) should take this tweet slot: ('beat', story), ('start', kind, idea) or None.
+                  SL = LG.get('stories') or {}
+                  if SL.get('on') is False: return None
+                  S = story_state(); ph = LG.get('phase'); season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                  # Storylines stay a side dish: most tweets are still about the games, stats and betting.
+                  gap = {'quiet': 40, 'busy': 10}.get((LG.get('tweets') or {}).get('freq'), 20) * 3600
+                  wrap = [s for s in S['open'] if story_final(s)]
+                  if wrap and (force or now - wrap[0].get('last', 0) >= 4 * 3600): return ('beat', wrap[0])   # finales don't wait a day
+                  if now - S.get('lastPost', 0) < gap and not force: return None
+                  wkk = f"{season}-{wk}"
+                  due = sorted([s for s in S['open'] if (force or now - s.get('last', 0) >= 16 * 3600) and (s.get('wk') or {}).get(wkk, 0) < 2], key=lambda s: s.get('last', 0))
+                  if due: return ('beat', due[0])
+                  idea = SL.get('idea') if isinstance(SL.get('idea'), dict) else None
+                  if idea and str(idea.get('text') or '').strip() and idea.get('id') != S.get('ideaUsed') and ph == 'Regular Season' and wk < fw:
+                      return ('start', 'side', idea)
+                  if ph != 'Regular Season' or len(S['open']) >= 2 or (not force and now - S.get('lastStart', 0) < 36 * 3600): return None
+                  if not any(s.get('arc') == 'season' and s.get('season') == season for s in S['open']) and S.get('seasonArc') != season and wk <= fw - 4: return ('start', 'season', None)
+                  if wk <= fw - 3: return ('start', 'side', None)
+                  return None
+              def post_story(now, force=False):
+                  try: return post_story_(now, force)
+                  except Exception as e:
+                      import traceback
+                      print('storyline failed:', card_err(e)); print(traceback.format_exc()[-900:])
+                      return False
+              def post_story_(now, force=False):
+                  d = story_due(now, force)
+                  print('storyline check:', d[0] + ' ' + (d[1] if d[0] == 'start' else d[1].get('title', '')) if d else 'nothing due')
+                  if not d: return False
+                  S = story_state()
+                  if d[0] == 'beat': ok = story_beat(d[1])
+                  else:
+                      idea = d[2]
+                      ok = story_start(d[1], str(idea['text'])[:300] if idea else None)
+                      if ok and idea: S['ideaUsed'] = idea.get('id')
+                      if ok and d[1] == 'season': S['seasonArc'] = int(LG.get('season') or 0)
+                  if ok:
+                      S['lastPost'] = now
+                  return ok
+              def tweet_due(now):
+                  # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 9 AM Central.
+                  (lo, hi), _ = TWEET_FREQ.get((LG.get('tweets') or {}).get('freq') or 'normal', TWEET_FREQ['normal'])
+                  t = now + random.uniform(lo, hi) * 3600
+                  from datetime import datetime, timedelta
+                  from zoneinfo import ZoneInfo
+                  ct = datetime.fromtimestamp(t, ZoneInfo('America/Chicago'))
+                  if 1 <= ct.hour < 9: t = ct.replace(hour=9, minute=0, second=0).timestamp() + random.uniform(0, 3) * 3600
+                  return t
+              # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
+              if DTOK and DFEED and not st.get('feedOk'):
+                  if feed('✅ OEC Hub Bot is connected', "League news will post here: advances, final scores, commissioner announcements, awards, broken records and kickoffs. Post scores in the Results thread (like `PUR 31 UNC 24` or `PUR FW`).", link + '#home'):
+                      st['feedOk'] = 1
+              def to(pref, title, body, url, uids=None, skip=(), tag=None, default=False):
+                  if uids is None: feed(title, body, url)   # everyone's news goes to Discord too; personal alerts don't
+                  for d in devs():
+                      if not (d.get('prefs') or {}).get(pref, default): continue
+                      if uids is not None and d.get('uid') not in uids: continue
+                      if d.get('uid') in skip: continue
+                      send(d, title, body, url, tag)
+
+              try:   # whatever happens, remember what was already sent so nothing goes out twice
+                if fresh:   # first run: remember where things stand, so old events aren't announced...
+                    st = {'adv': advkey, 'ann': ann.get('id'), 'inv': int(now), 'resp': int(now), 'kick': {}, 'settle': int(now), 'final': int(now), 'awards': (lg.get('awards') or {}).get('season') if (lg.get('awards') or {}).get('results') else None, 'awOpen': (lg.get('awards') or {}).get('season') if (lg.get('awards') or {}).get('open') else None}
+                    if now - int(lg.get('advancedAt') or 0) < 3600e3:   # ...except an advance from the last hour
+                        st['adv'] = ''; fresh = False
+                if 'awOpen' not in st:   # state from before this existed: don't announce a vote that's already open
+                    av0 = lg.get('awards') or {}; st['awOpen'] = av0.get('season') if av0.get('open') else None
+                if not fresh:
+                    # League advanced
+                    if advkey != st.get('adv'):
+                        ph = lg.get('phase') or ''
+                        t = f"🏈 Week {lg.get('week')} is here" if ph == 'Regular Season' else '🏈 ' + {'Conference Championship': 'League Title week is here', 'Postseason': 'Bowl Season is here', 'Offseason': 'Preseason is here' if lg.get('pre') else 'Postseason is here'}.get(ph, ph)
+                        dk = lg.get('desk') or {}
+                        note = (dk.get('text') or '').strip() if dk.get('show') else ''
+                        body = (note[:170] + '…' if len(note) > 170 else note) if note else {'Offseason': 'A new season is on the way. Get your team ready.' if lg.get('pre') else 'The season is in the books. Offseason work is underway.', 'Postseason': 'Bowl games are set. Lines are up when betting opens.'}.get(ph, 'The league advanced. Results are in and new lines are up.')
+                        # Awards voting opens with this advance (League Title week): say so in the same notification.
+                        av = lg.get('awards') or {}
+                        if av.get('open') and av.get('season') and av.get('season') != st.get('awOpen'):
+                            body = (body[:110] + '…' if len(body) > 110 else body) + ' 🗳️ Awards voting is open: cast your ballot.'
+                            st['awOpen'] = av['season']
+                        # Publishing a new season opens preseason picks: say so in the same notification.
+                        pp = lg.get('prePicks') or {}
+                        if pp.get('open') and pp.get('season') == lg.get('season') and pp.get('season') != st.get('pkOpen'):
+                            body = (body[:100] + '…' if len(body) > 100 else body) + ' 🔮 Preseason picks are open: make yours before the first game.'
+                            st['pkOpen'] = pp['season']
+                        to('advance', t, body, link + '#home', tag='advance')
+                        # The week that just ended, as one image in the Discord feed (results + standings).
+                        if st.get('adv'): st['cardKey'] = st['adv']   # remembered for a manual re-post
+                        if DTOK and DFEED and st.get('adv'): try_card('week', st['adv'])
+                        st['adv'] = advkey
+                    # League awards announced (the commissioner finalized the season with winners)
+                    aw = lg.get('awards') or {}
+                    if lg.get('phase') == 'Offseason' and aw.get('results') and aw.get('season') and aw.get('season') != st.get('awards'):
+                        n = int(aw['season']) - int(lg.get('firstSeason') or 2026) + 1
+                        top = [r for r in aw['results'] if isinstance(r, dict) and re.search(r'mvp|coach of the year', str(r.get('award', '')), re.I)]
+                        bits = ' · '.join(f"{r.get('award')}: {r.get('winner')}" for r in top[:2])
+                        to('advance', f"🏆 Season {n} Awards are in", (bits + '. ' if bits else '') + 'Tap to see every winner.', link + '#home', tag='awards', default=True)
+                        # The season in one image for the Discord feed: champion, awards, best bettor, Cracker Pass leader.
+                        if DTOK and DFEED:
+                            try_card('season', int(aw['season']))
+                        st['awards'] = aw['season']
+                    # Season preview: once a season, when the new season's betting board (futures, win totals) is up, before the first final.
+                    fu = lg.get('futures') or {}
+                    if lg.get('phase') == 'Regular Season' and fu.get('season') == lg.get('season') and fu.get('odds') and st.get('preview') != lg.get('season'):
+                        st['preview'] = lg.get('season')
+                        if DTOK and DFEED:
+                            try_card('preview', int(lg['season']))
+                    # Remember this week's Game of the Week, so the results card can still mark it after the league moves on.
+                    gw0 = lg.get('gotw') or {}
+                    if gw0.get('gameId'): st['gotwLast'] = {'season': gw0.get('season'), 'week': gw0.get('week'), 'gameId': gw0.get('gameId')}
+                    # Commissioner announcement
+                    if ann.get('id') and ann.get('id') != st.get('ann'):
+                        to('advance', '📣 From the Commissioner', ann.get('text', ''), link + '#home', tag='news')
+                        st['ann'] = ann.get('id')
+                    # Commissioner turned on the manual "Live on YouTube" pop-up (backup for the automatic check)
+                    lv = lg.get('live') or {}
+                    if lv.get('on') and lv.get('since') and now - lv['since'] < 6 * 3600e3 and lv['since'] != st.get('liveManual'):
+                        try: auto = json.load(open('live.json')).get('notified')
+                        except Exception: auto = None
+                        if not (auto and now - lv['since'] < 30 * 60e3 and json.load(open('live.json')).get('live')):   # skip if the automatic check already sent one
+                            feed('🔴 OEC is live on YouTube', lv.get('title') or 'Tap to watch.', lv.get('url') or 'https://youtube.com/@originalentertainingcrackers/live')
+                            for d in devs():
+                                if (d.get('prefs') or {}).get('live', True): send(d, '🔴 OEC is live on YouTube', lv.get('title') or 'Tap to watch.', lv.get('url') or 'https://youtube.com/@originalentertainingcrackers/live', 'live')
+                        st['liveManual'] = lv['since']
+                    # Kickoff reminders (GitHub runs every 5 to 15 minutes, so remind anything starting within 45)
+                    sk = st.setdefault('kick', {})
+                    # Games starting at the same time (two games "Tuesday Night") share ONE league reminder.
+                    slots = {}
+                    for gid, inv in kick.items():
+                        t = inv['time']
+                        if not (now < t <= now + 45 * 60e3) or sk.get(gid) == t: continue
+                        g = game(gid)
+                        if not g or g.get('homeScore') is not None: continue
+                        slots.setdefault(t, []).append((gid, g))
+                    for t, gl in sorted(slots.items()):
+                        mins = max(1, round((t - now) / 60e3 / 5) * 5)
+                        # A day-part kickoff ("Monday Night") is stored as the window's start with :11-:14 seconds.
+                        part = {11: 'this morning', 12: 'this afternoon', 13: 'this evening', 14: 'tonight'}.get(int(round((t % 60000) / 1000)))
+                        when = part or f'in about {mins} min'
+                        allmu = set()
+                        for gid, g in gl:
+                            mu = {uid_of(g.get('home')), uid_of(g.get('away'))} - {None}; allmu |= mu
+                            m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}"
+                            to('mygame', f'⏰ Your game is {part}' if part else f'⏰ Kickoff in about {mins} min', f'{m}. Get with your opponent and get it in.' if part else f'{m} is coming up.', f'{link}#game/{gid}', uids=mu, tag='k' + gid)
+                            sk[gid] = t
+                        ms = ', '.join(f"{ab(g.get('away'))} @ {ab(g.get('home'))}" for _, g in gl)
+                        to('league', f'📺 On {when}: {ms}' if len(gl) > 1 else f"📺 {ms} {'is on ' + part if part else 'kicks off in about ' + str(mins) + ' min'}", 'Watch live on the OEC YouTube channel.', 'https://youtube.com/@originalentertainingcrackers', skip=allmu, tag='k' + gl[0][0])
+                    st['kick'] = {k: v for k, v in sk.items() if v > now - 24 * 3600e3}
+                    # Coach-vs-coach challenges: new ones go to the coach being challenged; answers go back to the sender,
+                    # and an accepted one is announced in the Discord feed. Only documents changed since last run are read.
+                    try:
+                        cT = int(st.get('chal') or now)
+                        rows = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': 'challenges'}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(cT - 60e3)}}}}}) if 'chal' in st else []
+                        seen = st.setdefault('chalSeen', {})
+                        for row in rows:
+                            x = row.get('document')
+                            if not x: continue
+                            c = {k: val(v) for k, v in x.get('fields', {}).items()}; cid = x['name'].rsplit('/', 1)[1]
+                            stt = c.get('status')
+                            if seen.get(cid) == stt or c.get('deleted'): continue
+                            seen[cid] = stt
+                            g = game(c.get('gameId')) or {}
+                            m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}" if g else 'your game'
+                            amt = f"{int(c.get('amount') or 0):,}"; gl = f"{link}#game/{c.get('gameId')}"
+                            if stt == 'pending': to('invites', f"⚔️ {c.get('fromName')} challenged you", f'{amt} Crackers on {m}. Accept or decline on the game page.', gl, uids={c.get('to')}, tag='ch' + cid, default=True)
+                            elif stt == 'accepted':
+                                to('invites', '⚔️ Challenge accepted', f"{c.get('toName')} is in: {amt} Crackers on {m}.", gl, uids={c.get('from')}, tag='ch' + cid, default=True)
+                                feed('⚔️ Challenge accepted', f"{c.get('fromName')} vs {c.get('toName')}: {amt} Crackers on {m}. Winner takes it.", gl)
+                            elif stt == 'declined': to('invites', 'Challenge declined', f"{c.get('toName')} passed on {m}.", gl, uids={c.get('from')}, tag='ch' + cid, default=True)
+                        st['chal'] = int(now)
+                        st['chalSeen'] = dict(list(seen.items())[-200:])
+                    except Exception as e: print('challenges skipped:', repr(e)[:200])
+                    # Kickoff invites sent, and replies to them
+                    new = query('invites', 'ts', 'GREATER_THAN', int(st.get('inv') or now))
+                    resp = query('invites', 'respondedAt', 'GREATER_THAN', int(st.get('resp') or now))
+                    countered = {(i.get('gameId'), i.get('from')) for i in new}
+                    for i in new:
+                        if i.get('status') != 'pending': continue
+                        g = game(i['gameId']); m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}" if g else 'your game'
+                        to('invites', f"📅 Coach {i.get('fromName') or ''} sent kickoff times", f'Pick a time for {m}.', f"{link}#game/{i['gameId']}", uids={i.get('to')}, tag='i' + i['gameId'])
+                    accepted_now = {i['gameId'] for i in resp if i.get('status') == 'accepted'}
+                    for i in resp:
+                        g = game(i['gameId']); m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}" if g else 'your game'
+                        if i.get('status') == 'accepted' and i.get('byCommish'):
+                            to('invites', '✅ Kickoff time set', f'The commissioner set the kickoff for {m}.', f"{link}#game/{i['gameId']}", uids={uid_of(g.get('home')), uid_of(g.get('away'))} - {None} if g else set(), tag='i' + i['gameId'])
+                        elif i.get('status') == 'accepted':
+                            to('invites', '✅ Kickoff time set', f"Coach {i.get('toName') or ''} picked a time for {m}.", f"{link}#game/{i['gameId']}", uids={i.get('from')}, tag='i' + i['gameId'])
+                        elif i.get('status') == 'cancelled' and i.get('time') and i['gameId'] not in accepted_now:
+                            # An agreed time was cleared (Reschedule): tell both coaches.
+                            to('invites', '🔄 Kickoff time cleared', f'The time for {m} was cleared. Set a new one on the game page.', f"{link}#game/{i['gameId']}", uids={i.get('from'), i.get('to')}, tag='i' + i['gameId'])
+                        elif i.get('status') == 'declined' and i['gameId'] in accepted_now:
+                            pass   # auto-declined because another invite for the same game was just accepted
+                        elif i.get('status') == 'declined' and (i['gameId'], i.get('to')) not in countered:
+                            to('invites', 'Kickoff times declined', f"Coach {i.get('toName') or ''} couldn't make those times for {m}. Send new ones.", f"{link}#game/{i['gameId']}", uids={i.get('from')}, tag='i' + i['gameId'])
+                    if new: st['inv'] = max(int(i.get('ts') or 0) for i in new)
+                    if resp: st['resp'] = max(int(i.get('respondedAt') or 0) for i in resp)
+                    # Bets that went final since last time (only those docs are read). One nudge per coach per
+                    # run, without saying won or lost, so they open the app to find out. Cash-outs are skipped
+                    # (the coach did that themselves).
+                    since = int(st.get('settle') or now - 6 * 3600e3)   # first run after this was added: look back 6 hours
+                    fin = [w for w in query('wagers', 'settledAt', 'GREATER_THAN', since)
+                           if not w.get('deleted') and w.get('status') in ('won', 'lost', 'push', 'void')]
+                    per = {}
+                    for w in fin: per[w.get('uid')] = per.get(w.get('uid'), 0) + 1
+                    for uid, n in per.items():
+                        if not uid: continue
+                        to('bets', '🏁 Your bet went final' if n == 1 else f'🏁 {n} of your bets went final',
+                           'Tap to see how it did.' if n == 1 else 'Tap to see how they did.',
+                           f'{link}#mybets', uids={uid}, tag='bets', default=True)
+                    if fin: st['settle'] = max(int(w.get('settledAt') or 0) for w in fin)
+                    elif 'settle' not in st: st['settle'] = int(now)
+                    # Accolades and Cracker Pass artifacts: the site keeps a small per-account count on the league doc
+                    # (accSnap). Anyone whose count went up since the last run hears about it once; a new artifact
+                    # level gets its own headline. The highest count seen is kept, so nothing is announced twice.
+                    snap, acur = lg.get('accSnap') or {}, int(lg.get('season') or 0)
+                    if snap.get('season') == acur and isinstance(snap.get('u'), dict):
+                        seen = st.get('acc') if (st.get('acc') or {}).get('season') == acur else None
+                        newseen = {'season': acur, 'u': dict((seen or {}).get('u') or {})}
+                        for uid, v in snap['u'].items():
+                            old = newseen['u'].get(uid) or {}
+                            n, p_, l = int(v.get('n') or 0), int(v.get('p') or 0), int(v.get('l') or 0)
+                            on, op_, ol = int(old.get('n') or 0), int(old.get('p') or 0), int(old.get('l') or 0)
+                            if seen is not None and n > on:
+                                if l > ol and v.get('a'):
+                                    to('accolades', f"🏺 Artifact unlocked: {v.get('a')}", f'Your Cracker Pass hit {p_:,} Crackers. Tap to see it.', f'{link}#pass', uids={uid}, tag='acc', default=True)
+                                else:
+                                    k = n - on
+                                    to('accolades', '🏅 New accolade' if k == 1 else f'🏅 {k} new accolades', f'+{max(0, p_ - op_):,} Crackers to your balance and Cracker Pass.', f'{link}#pass', uids={uid}, tag='acc', default=True)
+                            newseen['u'][uid] = {'n': max(n, on), 'p': max(p_, op_), 'l': max(l, ol)}
+                        st['acc'] = newseen
+                    # Record Book: the site keeps the league's all-time records on the league doc (recSnap).
+                    # One-time marks (a game's points, a margin, a parlay, a long shot) are announced when they fall.
+                    # Running totals (career wins, best season record, win streak, best betting season) can grow every
+                    # week, so they are NOT announced as they go: one "season record book" note at the end of the season
+                    # lists the ones that changed.
+                    RUNNING = {'lwins', 'season', 'streak', 'bank'}
+                    rsnap = lg.get('recSnap') or {}
+                    if isinstance(rsnap, dict) and rsnap:
+                        rseen = st.get('rec')
+                        if isinstance(rseen, dict):
+                            for k, v in rsnap.items():
+                                o = rseen.get(k)
+                                if k not in RUNNING and o and float(v.get('v') or 0) > float(o.get('v') or 0) and str(v.get('id')) != str(o.get('id')):
+                                    to('records', f"📕 Record broken: {v.get('n')}", f"{v.get('d')} (old mark: {o.get('d')}).", f'{link}#history', tag='rec-' + k, default=True)
+                        st['rec'] = {k: {'v': v.get('v'), 'id': v.get('id'), 'd': v.get('d')} for k, v in rsnap.items()}
+                        cs = int(lg.get('season') or 0)
+                        if lg.get('phase') != 'Offseason' and st.get('recStartSeason') != cs:   # where the running records stood when this season began
+                            st['recStart'] = {k: st['rec'][k] for k in RUNNING if k in st['rec']}; st['recStartSeason'] = cs
+                        if lg.get('phase') == 'Offseason' and not lg.get('pre') and st.get('recStartSeason') == cs and st.get('recSent') != cs:
+                            st['recSent'] = cs
+                            start = st.get('recStart') or {}
+                            moved = [v for k, v in rsnap.items() if k in RUNNING and (k not in start or float(v.get('v') or 0) > float((start.get(k) or {}).get('v') or 0))]
+                            if moved:
+                                n = cs - int(lg.get('firstSeason') or 2026) + 1
+                                lines = [f"{v.get('n')}: {v.get('d')}" for v in moved[:4]]
+                                to('records', f"📕 Season {n} in the record book", '\n'.join(lines), f'{link}#history', tag='rec-season', default=True)
+                    # Final scores: a game is announced once, when its score is first saved (playedAt). Each device
+                    # picks the teams it follows (empty list = every game). A big result gets a catchy headline.
+                    fsince = int(st.get('final') or now - 6 * 3600e3)   # first run after this was added: look back 6 hours
+                    fsent = st.setdefault('finSent', {})
+                    finals = sorted([g for g in query('games', 'playedAt', 'GREATER_THAN', fsince)
+                                     if g.get('homeScore') is not None and g.get('awayScore') is not None and not g.get('deleted')],
+                                    key=lambda g: int(g.get('playedAt') or 0))
+                    def headline(g):
+                        # Titles use abbreviations so they fit on a lock screen; the body has the full names and score.
+                        hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
+                        W, Lo = (g['home'], g['away']) if hw else (g['away'], g['home'])
+                        ws, ls = max(hs, as_), min(hs, as_); mg, tot = ws - ls, hs + as_
+                        wn, ln, wa, la = tname(W), tname(Lo), ab(W), ab(Lo)
+                        matchup = f"{ab(g['away'])} {'vs' if g.get('neutral') else '@'} {ab(g['home'])}"
+                        body = f"Final: {wn} {ws}, {ln} {ls}" + (f" · Week {g.get('week')}" if g.get('type', 'reg') == 'reg' else '')
+                        if g.get('forfeit'): return f'🏳️ {wa} wins by forfeit', f'{ln} forfeited.'
+                        lines = g.get('lines') or {}
+                        dog = lines.get('mlHome' if hw else 'mlAway')
+                        if g.get('type') == 'ccg': return f"🏆 {wa} wins the {lg.get('conference') or 'league'} title!", body
+                        if isinstance(dog, (int, float)) and dog >= 200: return f'🚨 UPSET ALERT: {wa} stuns {la}', body
+                        if mg <= 3: return f'😬 Nail-biter: {wa} edges {la}', body
+                        if isinstance(dog, (int, float)) and dog >= 120: return f'😮 Upset: {wa} knocks off {la}', body
+                        if mg >= 28: return f'💥 Blowout: {wa} rolls {la}', body
+                        if tot >= 85: return f'🔥 Shootout: {wa} outguns {la}', body
+                        if tot <= 24: return f'🧱 Defensive battle: {wa} wins', body
+                        return f'🏈 Final: {matchup}', body
+                    fpost = []
+                    for g in finals:
+                        if g['id'] in fsent: continue
+                        title, body = headline(g)
+                        fpost.append((title, body, f"{link}#game/{g['id']}"))
+                        for d in devs():
+                            p = d.get('prefs') or {}
+                            if not p.get('finals', True): continue
+                            ft = p.get('finalTeams') or []
+                            if ft and g.get('home') not in ft and g.get('away') not in ft: continue
+                            send(d, title, body, f"{link}#game/{g['id']}", 'f' + g['id'])
+                        fsent[g['id']] = int(now)
+                    # Challenges on games that just went final: tell both coaches (it rides in the same digest as the final).
+                    for g in finals:
+                        if g['id'] in fsent and fsent[g['id']] != int(now): continue
+                        try:
+                            for c in query('challenges', 'gameId', 'EQUAL', g['id']):
+                                if c.get('status') != 'accepted' or c.get('deleted'): continue
+                                hw = int(g['homeScore']) > int(g['awayScore']); wt = g['home'] if hw else g['away']
+                                win, lose = (c.get('from'), c.get('to')) if wt == c.get('fromTeam') else (c.get('to'), c.get('from'))
+                                wn, ln_ = (c.get('fromName'), c.get('toName')) if win == c.get('from') else (c.get('toName'), c.get('fromName'))
+                                amt = f"{int(c.get('amount') or 0):,}"
+                                to('invites', '⚔️ You won the challenge', f'+{amt} Crackers from {ln_}.', f"{link}#game/{g['id']}", uids={win}, tag='cw' + g['id'], default=True)
+                                to('invites', '⚔️ Challenge lost', f'{wn} takes the {amt} Crackers.', f"{link}#game/{g['id']}", uids={lose}, tag='cw' + g['id'], default=True)
+                                # The feed's final-score post for this game mentions it too.
+                                fpost[:] = [(t_, b_ + f' ⚔️ {wn} wins the {amt}-Cracker challenge.', u_) if u_.endswith('#game/' + g['id']) else (t_, b_, u_) for t_, b_, u_ in fpost]
+                        except Exception as e: print('challenge results skipped:', repr(e)[:150])
+                    if len(fpost) == 1: feed(*fpost[0])
+                    elif fpost: feed(f'🏁 {len(fpost)} final scores', '\n'.join(f'**{t}**: {b.replace("Final: ", "")}' for t, b, _ in fpost), link + '#schedule')
+                    # Big results (title game, bowls, Game of the Week, upsets, blowouts, nail-biters, shootouts) get a live
+                    # reaction tweet from the reporter(s) marked "Reacts to big results". At most 2 a run, 5 a day.
+                    if DTOK and DFEED and fpost and (lg.get('tweets') or {}).get('freq', 'normal') != 'off':
+                        gw_ = lg.get('gotw') or st.get('gotwLast') or {}
+                        dayr = time.strftime('%Y-%m-%d', time.gmtime(now - 6 * 3600)); rc = st.get('reactDay') or {}
+                        nrun = 0
+                        for g in [g for g in finals if fsent.get(g['id']) == int(now)]:
+                            if rc.get(dayr, 0) >= 5 or nrun >= 2: break
+                            try:
+                                fact = big_result(g, gw_.get('gameId') if gw_.get('season') == g.get('season') else '')
+                                if fact: react_tweet(g, fact); nrun += 1; rc = {dayr: rc.get(dayr, 0) + 1}; st['reactDay'] = rc
+                            except Exception as e: print('reaction tweet failed:', repr(e)[:200])
+                    if finals: st['final'] = max(int(g.get('playedAt') or 0) for g in finals)
+                    elif 'final' not in st: st['final'] = int(now)
+                    st['finSent'] = {k: v for k, v in fsent.items() if v > now - 14 * 86400e3}
+                # Discord results thread: scores people post there ("PUR 31 UNC 24", "Purdue 31, UNC 24" or
+                # "Purdue over UNC 31-24") are matched to this season's games and saved on the game as "reported".
+                # Each write also stamps "upd": the site only downloads game docs changed since its snapshot, so
+                # without it the report never reaches the Commissioner page.
+                # Nothing is graded here: the commissioner fills them in with one tap and saves as usual.
+                if DTOK and DRES:
+                    try:
+                        if not st.get('updFix1'):   # one time: reports saved before the upd stamp existed, so the site sees them
+                            st['updFix1'] = 1
+                            for g in query('games', 'season', 'EQUAL', int(lg.get('season') or 0)):
+                                if g.get('reported') and g.get('homeScore') is None and not g.get('deleted'):
+                                    call(f"{base}/games/{g['id']}?updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}}}, method='PATCH')
+                                    print('report made visible:', g['id'])
+                        last = st.get('dscLast')
+                        if not last:   # first run: start from the newest message, so older posts aren't read
+                            m0 = dcall(f'/channels/{DRES}/messages?limit=1') or []
+                            st['dscLast'] = m0[0]['id'] if m0 else '0'
+                        else:
+                            raw = sorted(dcall(f'/channels/{DRES}/messages?after={last}&limit=50') or [], key=lambda m: int(m['id']))
+                            if raw: st['dscLast'] = raw[-1]['id']
+                            msgs = [m for m in raw if not (m.get('author') or {}).get('bot')]
+                            if msgs:
+                                se = int(lg.get('season') or 0)
+                                gs = [g for g in query('games', 'season', 'EQUAL', se) if not g.get('deleted')]
+                                norm = lambda x: re.sub(r'[^a-z0-9]', '', str(x or '').lower())
+                                keys = {}
+                                for g in gs:
+                                    for tid in (g.get('home'), g.get('away')):
+                                        if tid in keys or not tid: continue
+                                        tname(tid); t = teams.get(tid) or {}
+                                        keys[tid] = {k for k in (norm(t.get('abbr')), norm(t.get('name')), norm(tid), norm(t.get('coach'))) if k and k != 'cpu'}
+                                def who(name):
+                                    n = re.sub(r'^(final|finalscore|ft|score|result)', '', norm(name))
+                                    if len(n) < 2: return None
+                                    hit = [t for t, ks in keys.items() if n in ks]
+                                    if len(hit) != 1: hit = [t for t, ks in keys.items() if len(n) >= 3 and any(k.startswith(n) for k in ks)]
+                                    return hit[0] if len(hit) == 1 else None
+                                P1 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s*[:\-–]?\s*(\d{1,3})\b")
+                                P2 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s+(?:over|beat|beats|def\.?|defeats|tops)\s+([A-Za-z][A-Za-z.&' ]*?)\s+(\d{1,3})\s*[-–]\s*(\d{1,3})\b", re.I)
+                                P3 = re.compile(r"([A-Za-z][A-Za-z.&' ]*?)\s+(?:fw|ff|force[ds]?\s*win|forfeit\s*win|wins?\s+(?:by|via|on)\s+(?:a\s+)?(?:forfeit|force\s*win|ff|fw))\b", re.I)
+                                commish = None
+                                for m in msgs:
+                                    found, unsure = [], False
+                                    for line in (m.get('content') or '').splitlines():
+                                        fw = P3.search(line)
+                                        if fw:   # "PUR FW", "PUR force win", "PUR wins by forfeit": that team's open game, won by forfeit
+                                            t = who(fw.group(1))
+                                            mine = sorted([g for g in gs if t and t in (g.get('home'), g.get('away'))], key=lambda g: (g.get('homeScore') is not None, abs(int(g.get('week') or 0) - int(lg.get('week') or 0))))
+                                            g = mine[0] if mine else None
+                                            if not g: unsure = True; continue
+                                            side = 'home' if g.get('home') == t else 'away'
+                                            if g.get('homeScore') is not None:
+                                                if g.get('forfeit') and int(g.get(side + 'Score') or 0) > int(g.get(('away' if side == 'home' else 'home') + 'Score') or 0): found.append(None)
+                                                else: unsure = True
+                                                continue
+                                            au = m.get('author') or {}; by = au.get('global_name') or au.get('username') or ''
+                                            call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'reported': {'mapValue': {'fields': {
+                                                'ff': {'stringValue': side}, 'by': {'stringValue': by[:40]}, 'msg': {'stringValue': m['id']}, 'at': {'integerValue': str(int(now))}}}}}}, method='PATCH')
+                                            found.append((g, None, side, by)); continue
+                                        x = P2.search(line)
+                                        pr = [(x.group(1), x.group(3)), (x.group(2), x.group(4))] if x else [(n, v) for n, v in P1.findall(line) if who(n)][:2]
+                                        if len(pr) < 2:   # chatter is ignored; a line naming one league team with a number gets a ❓
+                                            if len(pr) == 1: unsure = True
+                                            continue
+                                        (n1, s1), (n2, s2) = pr; t1, t2 = who(n1), who(n2)
+                                        g = next((g for g in gs if t1 and t2 and {g.get('home'), g.get('away')} == {t1, t2}), None)
+                                        if not g or int(s1) == int(s2): unsure = True; continue
+                                        sc = {t1: int(s1), t2: int(s2)}; h, a = sc[g['home']], sc[g['away']]
+                                        if g.get('homeScore') is not None:   # already saved: just confirm or flag it
+                                            if int(g['homeScore']) != h or int(g['awayScore']) != a: unsure = True
+                                            else: found.append(None)
+                                            continue
+                                        au = m.get('author') or {}
+                                        by = au.get('global_name') or au.get('username') or ''
+                                        call(f"{base}/games/{g['id']}?updateMask.fieldPaths=reported&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'reported': {'mapValue': {'fields': {
+                                            'h': {'integerValue': str(h)}, 'a': {'integerValue': str(a)}, 'by': {'stringValue': by[:40]},
+                                            'msg': {'stringValue': m['id']}, 'at': {'integerValue': str(int(now))}}}}}}, method='PATCH')
+                                        found.append((g, h, a, by))
+                                    for emo in (['✅'] if found else []) + (['❓'] if unsure else []):
+                                        try: dcall(f"/channels/{DRES}/messages/{m['id']}/reactions/{urllib.parse.quote(emo)}/@me", method='PUT'); time.sleep(0.4)
+                                        except Exception as e: print('discord reaction failed', repr(e)[:150])
+                                    for f in [f for f in found if f]:
+                                        g, h, a, by = f
+                                        if commish is None: commish = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
+                                        to('reports', '💬 Score posted in Discord', (f"{ab(g.get(a))} force win over {ab(g.get('away' if a == 'home' else 'home'))}" if h is None else f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}") + (f' (from {by})' if by else '') + '. Tap to confirm it.',
+                                           link.replace('index.html', '') + 'admin.html#rep', uids=commish, tag='rep' + g['id'], default=True)
+                    except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
+                    except Exception as e: print('discord results skipped:', repr(e)[:200])
+                # Welcome message for devices that just turned notifications on (confirms it works)
+                for d in query('push', 'welcomed', 'EQUAL', False):
+                    push(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
+                    try: call(f"{base}/push/{d['id']}?updateMask.fieldPaths=welcomed", {'fields': {'welcomed': {'booleanValue': True}}}, method='PATCH')
+                    except Exception as e: print('welcome flag failed', e)
+                # OEC 𝕏: a reporter "tweet" at a random time, as often as the commissioner set it (Settings → Discord).
+                if not fresh and DTOK and DFEED:
+                    tf = (LG.get('tweets') or {}).get('freq') or 'normal'
+                    want_c = (os.environ.get('CARD') or '').strip().lower(); want_t = want_c in ('tweet', 'story')
+                    if tf != 'off' or want_t:
+                        nowt = time.time(); day = time.strftime('%Y-%m-%d', time.gmtime(nowt - 6 * 3600))
+                        cnt = st.get('tweetDay') or {}
+                        if not st.get('tweetNext'): st['tweetNext'] = nowt + random.uniform(0.5, 2) * 3600
+                        if want_t or (nowt >= st['tweetNext'] and cnt.get(day, 0) < TWEET_FREQ.get(tf, TWEET_FREQ['normal'])[1]):
+                            wkk = f"{LG.get('season')}-{LG.get('week')}"
+                            try:
+                                # The first tweet of a new betting week is the betting desk's picks (if any plays qualify).
+                                if not want_t and LG.get('phase') == 'Regular Season' and st.get('picksWk') != wkk and LG.get('bettingOpen'):
+                                    st['picksWk'] = wkk
+                                    if not post_picks(): post_tweet()
+                                # A storyline chapter takes about one slot a day (Run workflow → card: story posts one now).
+                                elif (want_c == 'story' or not want_t) and post_story(nowt, force=want_c == 'story'): pass
+                                else:
+                                    if want_c == 'story': print('no storyline post this time (see the storyline lines above); posting a regular tweet instead')
+                                    post_tweet()
+                                st['tweetDay'] = {day: cnt.get(day, 0) + 1}
+                            except Exception as e: print('tweet failed:', card_err(e))
+                            st['tweetNext'] = tweet_due(nowt)
+                        elif nowt >= st['tweetNext']: st['tweetNext'] = tweet_due(nowt)
+                # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
+                if not fresh and DTOK and DFEED:
+                    want = (os.environ.get('CARD') or '').strip().lower()
+                    if want in ('week', 'preview', 'season'):
+                        st['recapCatchup'] = 1
+                        wk0 = int(LG.get('week') or 0)
+                        prev = f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None
+                        key = (st.get('cardKey') or prev) if want == 'week' else int((LG.get('awards') or {}).get('season') or 0) if want == 'season' else int(LG.get('season') or 0)
+                        if key: st.pop('cardRetry', None); try_card(want, key)
+                        else: print('Nothing to re-post for', want)
+                    elif not st.get('recapCatchup'):
+                        # One time, right after this update: post the recap for the week that just ended (it was
+                        # blocked before the bot could attach files). Never runs again after this.
+                        st['recapCatchup'] = 1
+                        wk0 = int(LG.get('week') or 0)
+                        key = st.get('cardKey') or (f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None)
+                        if key: try_card('week', key)
+                    elif st.get('cardRetry') and not getattr(try_card, 'ran', False):
+                        cr = st['cardRetry']; try_card(cr['kind'], cr['key'])
+              finally:
+                try: flush()
+                except Exception as e: print('flush failed', repr(e)[:200])
+                old = None
+                try: old = json.load(open('push-state.json'))
+                except Exception: pass
+                if old != st: json.dump(st, open('push-state.json', 'w'), separators=(',', ':'), sort_keys=True)
+                print(f'notifications: {sent} sent')
+
+          if os.environ.get('SA'):
+              try: notify()
+              except urllib.error.HTTPError as e:
+                  print('notifications skipped:', e.code, e.url.split('?')[0][-60:], e.read().decode(errors='ignore')[:400])
+              except Exception as e: print('notifications skipped:', repr(e)[:300])
+          PY
+      - name: Link YouTube broadcasts to games
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+        run: python3 .github/broadcasts.py
+      - name: Save
+        run: |
+          git config user.name "oec-hub-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update league data"
+          for i in 1 2 3; do git push && exit 0; git pull --rebase -X theirs; done
+          exit 1
