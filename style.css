@@ -2289,3 +2289,5 @@ html:has(#modal .modal){overflow:hidden}
 
 .story-row{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line)}
 .story-row:first-child{border-top:0}
+.story-name{display:flex;align-items:center;gap:6px}
+.story-name input{flex:1;min-width:0;font-weight:700}

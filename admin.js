@@ -62,7 +62,8 @@ function storyList() {
   if (!PS) return '<span class="muted small">Loading…</span>';
   const S = PS.stories || {}, open = S.open || [], done = (S.done || []).slice(-5).reverse(), lg = L();
   const idea = lg.stories?.idea, ideaWaiting = idea?.text && idea.id !== S.ideaUsed;
-  return (open.length ? open.map(s => `<div class="story-row"><b>🧵 ${esc(s.title)}</b><span class="muted small">${s.arc === 'season' ? 'Season-long, wraps up in bowl season' : `Wraps up by ${wkName(s.closeWk)}`} · ${s.n || 0} update${s.n === 1 ? '' : 's'}${(s.cast || []).length ? ' · ' + esc(s.cast.join(', ')) : ''}</span>${s.summary ? `<span class="small">${esc(s.summary)}</span>` : ''}</div>`).join('')
+  const ren = lg.stories?.titles || {};
+  return (open.length ? open.map(s => `<div class="story-row"><div class="story-name"><span>🧵</span><input value="${esc(ren[s.id] || s.title)}" maxlength="48" data-sid="${esc(s.id)}" aria-label="Storyline name"><button class="sm ghost" data-act="storyTitle" data-sid="${esc(s.id)}">Rename</button></div><span class="muted small">${s.arc === 'season' ? 'Season-long, wraps up in bowl season' : `Wraps up by ${wkName(s.closeWk)}`} · ${s.n || 0} update${s.n === 1 ? '' : 's'}${(s.cast || []).length ? ' · ' + esc(s.cast.join(', ')) : ''}</span>${s.summary ? `<span class="small">${esc(s.summary)}</span>` : ''}</div>`).join('')
     : '<p class="muted small" style="margin:4px 0">No storyline running yet. The first one starts with an upcoming tweet during the regular season.</p>')
     + (ideaWaiting ? `<p class="small" style="margin:6px 0">⏳ Next up, your idea: “${esc(idea.text)}”</p>` : '')
     + (done.length ? `<p class="muted small" style="margin:8px 0 0">Finished: ${done.map(esc).join(' · ')}</p>` : '');
@@ -1319,6 +1320,12 @@ const ACT = {
   async storyIdea() {
     const text = ($('#storyIdea')?.value || '').trim(); if (!text) return flash('Type a storyline idea first.');
     await put('meta', 'league', { stories: { idea: { id: Date.now().toString(36), text: text.slice(0, 300) } } }); flash('Saved. The next storyline post starts it (regular season only).');
+  },
+  async storyTitle(t) {
+    const inp = document.querySelector(`input[data-sid="${CSS.escape(t.dataset.sid)}"]`), v = (inp?.value || '').trim();
+    if (!v) return flash('Type a name first.');
+    await put('meta', 'league', { stories: { titles: { [t.dataset.sid]: v.slice(0, 48) } } });
+    flash('Renamed. Its next post uses the new name.');
   },
   async saveTweets(t) { await put('meta', 'league', { tweets: { freq: t.dataset.f } }); flash(t.dataset.f === 'off' ? 'Reporter tweets are off.' : 'Reporter tweets: ' + t.textContent + '.'); },
   async saveDiscord(t) {
