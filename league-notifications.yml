@@ -24,7 +24,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: league-notifications
+  group: league-notifications-2
   cancel-in-progress: false
 jobs:
   build:
@@ -940,7 +940,7 @@ jobs:
                   body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
                           # Trash talk between friends: only block clearly harmful text, so crude jokes aren't refused.
                           'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
-                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                  for model in ('gemini-flash-lite-latest', 'gemini-flash-latest'):   # Lite first: it's been the most reliable for us
                       try:
                           rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
                                                       headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
@@ -1062,7 +1062,7 @@ jobs:
                   if not key: return None
                   body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
                           'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
-                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                  for model in ('gemini-flash-lite-latest', 'gemini-flash-latest'):   # Lite first: it's been the most reliable for us
                       try:
                           rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
                                                       headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
