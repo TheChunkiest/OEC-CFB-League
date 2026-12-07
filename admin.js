@@ -407,6 +407,7 @@ const DEFAULT_REPORTERS = [
   { id: 'mascot', name: 'OEC Mascot Cam', handle: 'OECMascotCam', color: '#E11D2A', beat: 'hype', voice: 'A chaotic hype account. ALL-CAPS energy, emojis, very short.' },
   { id: 'krav', name: "Krav's Burner", handle: 'KravsBurner', color: '#3F3F46', beat: 'trash', ini: 'KB', swears: true, voice: "A vulgar burner account that talks nonstop trash. Crude, petty, swears constantly, clowns on everyone's losses and bad bets, never gives credit." },
   { id: 'bartab', name: 'Bar Tab Sports', handle: 'BarTabSports', color: '#E7E5E4', beat: 'blog', ini: 'BTS', react: true, voice: "A loud, rowdy sports-blog bro account. Huge overreactions, hot takes, 'greatest win in league history' energy, gives games and bets out-of-10 grades, calls things certified bangers or absolute disasters." }];
+const repReach = r => r.reach || ({ news: 'big', blog: 'big', trash: 'small' })[r.beat] || 'mid';
 const repIni = r => (r.ini || '').trim().slice(0, 3) || (String(r.name || '').match(/[A-Za-z0-9]+/g) || []).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
 const repInk = c => { const h = String(c || '#888888').replace('#', ''), n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16) || 0; return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) > 160 ? '#140e0a' : '#fff'; };
 function repRow(r) {
@@ -418,6 +419,7 @@ function repRow(r) {
         <input data-rk="ini" maxlength="3" value="${esc(r.ini || '')}" placeholder="${esc(repIni({ name: r.name }))}" aria-label="Picture letters" title="Letters on the picture" class="rep-ini">
         <input type="color" data-rk="color" value="${esc(r.color)}" aria-label="Color"></div>
       <label class="rep-beat"><span class="muted small">Beat</span><select data-rk="beat" aria-label="Beat">${REP_BEATS.map(([k, t]) => `<option value="${k}"${r.beat === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="rep-beat"><span class="muted small">Reach</span><select data-rk="reach" aria-label="Reach">${[['big', 'Big account (thousands of likes)'], ['mid', 'Regular (hundreds)'], ['small', 'Nobody (a handful)']].map(([k, t]) => `<option value="${k}"${repReach(r) === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="rep-react"><input type="checkbox" data-rk="react"${r.react ? ' checked' : ''}><span>⚡ Reacts to big results</span></label>
       <label class="rep-react"><input type="checkbox" data-rk="swears"${r.swears ? ' checked' : ''}><span>🤬 Allowed to swear</span></label>
       <textarea data-rk="voice" maxlength="240" rows="3" placeholder="Personality: how they talk, what they're like">${esc(r.voice || '')}</textarea>
@@ -1286,7 +1288,7 @@ const ACT = {
       if (!name && !handle) continue;
       if (!name || !handle) return flash('Every reporter needs a name and a handle.');
       if (seen.has(handle.toLowerCase())) return flash(`@${handle} is used twice.`); seen.add(handle.toLowerCase());
-      list.push({ id: row.dataset.rid, name, handle, color: g('color') || '#888888', beat: g('beat') || 'news', voice: g('voice').slice(0, 240), ini: g('ini').slice(0, 3), react: row.querySelector('[data-rk="react"]').checked, swears: row.querySelector('[data-rk="swears"]').checked });
+      list.push({ id: row.dataset.rid, name, handle, color: g('color') || '#888888', beat: g('beat') || 'news', voice: g('voice').slice(0, 240), ini: g('ini').slice(0, 3), react: row.querySelector('[data-rk="react"]').checked, swears: row.querySelector('[data-rk="swears"]').checked, reach: g('reach') || 'mid' });
     }
     if (!list.length) return flash('Add at least one reporter.');
     await put('meta', 'league', { reporters: list }); flash(`Saved ${list.length} reporter${list.length === 1 ? '' : 's'}. The bot uses them from its next tweet.`);
