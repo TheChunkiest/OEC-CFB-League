@@ -37,7 +37,7 @@ jobs:
       DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
       CARD: ${{ github.event.inputs.card }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - name: Notification tools
@@ -891,6 +891,7 @@ jobs:
                   opn = [w for w in ws if w.get('status') == 'open' and int(w.get('week') or -1) == WK]
                   if len(opn) >= 3: add(f'open-{S}-{WK}-{len(opn)//5}', 'bet', f"{len(opn)} bets are riding on this week's games, {sum(int(w.get('stake') or 0) for w in opn):,} Crackers in all.")
                   F = (LG.get('futures') or {}).get('odds') or {} if (LG.get('futures') or {}).get('season') == S else {}
+                  F = {t: o for t, o in F.items() if isinstance(o, (int, float)) and not isinstance(o, bool) and o != 0}   # skip teams with no odds set
                   if F:
                       imp = lambda o: -o / (100 - o) if o < 0 else 100 / (o + 100)
                       fav = max(F, key=lambda t: imp(F[t])); lng = min(F, key=lambda t: imp(F[t]))
@@ -1065,21 +1066,40 @@ jobs:
                       try:
                           rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
                                                       headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
-                          with urllib.request.urlopen(rq, timeout=50) as res_: res = json.loads(res_.read())
-                          txt = ''.join(p.get('text', '') for p in res['candidates'][0]['content']['parts'])
+                          with urllib.request.urlopen(rq, timeout=45) as res_: res = json.loads(res_.read())
+                          if not res.get('candidates'):
+                              print('story writer:', model, 'no answer', json.dumps(res.get('promptFeedback') or res)[:200]); continue
+                          c0 = res['candidates'][0]
+                          txt = ''.join(p.get('text', '') for p in (c0.get('content') or {}).get('parts') or [])
+                          if not txt.strip():
+                              print('story writer:', model, 'empty answer, finish reason', c0.get('finishReason')); continue
                           j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
+                          if isinstance(j, list) and j and isinstance(j[0], dict): j = j[0]
                           if isinstance(j, dict): return j
-                      except Exception as e: print('story writer:', model, repr(e)[:160])
+                          print('story writer:', model, 'answer was not an object:', txt[:200])
+                      except urllib.error.HTTPError as e:
+                          try: body = e.read().decode(errors='ignore')[:240]
+                          except Exception: body = ''
+                          print('story writer:', model, 'HTTP', e.code, body)
+                      except Exception as e: print('story writer:', model, repr(e)[:200])
                   return None
               def story_lineup(R):
                   return '\n'.join(f"- {k} = {v['name']} (@{v.get('handle')}), beat {v.get('beat')}, tone {tone(v)}{', SWEARS' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items())
               def story_posts(R, j, last_lead=None):
                   # The AI's posts, checked: real accounts, no one replying to themselves, 1–3 posts.
                   out = []
-                  for p in (j.get('posts') or [])[:3]:
+                  ps = j.get('posts') if isinstance(j, dict) else None
+                  if isinstance(ps, dict): ps = list(ps.values())
+                  if not isinstance(ps, list):
+                      print('storyline: the writer sent no posts:', repr(j)[:300]); return out
+                  for p in ps[:3]:
                       if not isinstance(p, dict): continue
                       who, text = str(p.get('who') or ''), str(p.get('text') or '').strip()
-                      if who not in R or not text or (out and out[-1][0] == who): continue
+                      if who not in R:
+                          hit = [k for k, v in R.items() if who.lower().lstrip('@') in (str(v.get('name')).lower(), str(v.get('handle')).lower())]   # it used a name instead of the key
+                          who = hit[0] if hit else who
+                      if who not in R or not text or (out and out[-1][0] == who):
+                          print('storyline: skipped a post from', repr(who)[:40]); continue
                       out.append((who, text[:300]))
                   return out
               def story_coaches():
@@ -1100,6 +1120,8 @@ jobs:
               def story_cast(names, fallback):
                   # The AI's cast, matched to real coach names (falls back to the coaches it was asked to use).
                   known = {c.lower(): c for c in story_coaches()}
+                  if isinstance(names, str): names = re.split(r'\s*(?:,|&|\band\b)\s*', names)
+                  if not isinstance(names, list): names = []
                   out = [known[str(c).strip().lower().replace('coach ', '')] for c in (names or []) if str(c).strip().lower().replace('coach ', '') in known]
                   return list(dict.fromkeys(out))[:3] or list(fallback)[:2]
               def story_state():
@@ -1229,7 +1251,14 @@ jobs:
                   if wk <= fw - 3: return ('start', 'side', None)
                   return None
               def post_story(now, force=False):
+                  try: return post_story_(now, force)
+                  except Exception as e:
+                      import traceback
+                      print('storyline failed:', card_err(e)); print(traceback.format_exc()[-900:])
+                      return False
+              def post_story_(now, force=False):
                   d = story_due(now, force)
+                  print('storyline check:', d[0] + ' ' + (d[1] if d[0] == 'start' else d[1].get('title', '')) if d else 'nothing due')
                   if not d: return False
                   S = story_state()
                   if d[0] == 'beat': ok = story_beat(d[1])
@@ -1638,10 +1667,13 @@ jobs:
                                     if not post_picks(): post_tweet()
                                 # A storyline chapter takes about one slot a day (Run workflow → card: story posts one now).
                                 elif (want_c == 'story' or not want_t) and post_story(nowt, force=want_c == 'story'): pass
-                                elif want_c == 'story': print('no storyline post right now (storylines off, or the writer failed)')
-                                else: post_tweet()
+                                else:
+                                    if want_c == 'story': print('no storyline post this time (see the storyline lines above); posting a regular tweet instead')
+                                    post_tweet()
                                 st['tweetDay'] = {day: cnt.get(day, 0) + 1}
-                            except Exception as e: print('tweet failed:', card_err(e))
+                            except Exception as e:
+                                import traceback
+                                print('tweet failed:', card_err(e)); print(traceback.format_exc()[-700:])
                             st['tweetNext'] = tweet_due(nowt)
                         elif nowt >= st['tweetNext']: st['tweetNext'] = tweet_due(nowt)
                 # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
