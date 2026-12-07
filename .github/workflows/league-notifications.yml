@@ -50,7 +50,7 @@ jobs:
       - name: Send notifications and refresh archive
         run: |
           python3 - <<'PY'
-          import json, os, re, time, glob, random, urllib.request, urllib.parse, urllib.error
+          import json, os, re, time, glob, random, math, urllib.request, urllib.parse, urllib.error
           from datetime import datetime, timezone
 
           cfg = open('firebase-config.js').read()
@@ -713,7 +713,7 @@ jobs:
                   rs = [r for r in (LG.get('reporters') or []) if isinstance(r, dict) and str(r.get('name') or '').strip()]
                   return {str(r.get('id') or i): r for i, r in enumerate(rs or DEFAULT_REPORTERS)}
               KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog', 'trash'], 'stat': ['stats', 'history', 'trash'], 'game': ['news', 'hype', 'gossip', 'blog', 'trash'], 'upcoming': ['news', 'gossip', 'betting', 'blog', 'trash'],
-                            'bet': ['betting', 'gossip', 'blog', 'trash'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
+                            'bet': ['betting', 'gossip', 'blog', 'trash'], 'pick': ['betting', 'blog'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
               def colint(c):
                   try: return int(str(c).lstrip('#')[:6], 16)
                   except Exception: return 0xF5B82E
@@ -746,6 +746,39 @@ jobs:
                   with urllib.request.urlopen(rq, timeout=30) as r: t = r.read(); return json.loads(t) if t else None
               TWEET_FREQ = {'quiet': ((10, 20), 2), 'normal': ((3, 8), 3), 'busy': ((1.5, 4), 6)}
 
+              def value_plays(S, WK, G, T):
+                  # Same idea as the site's Hidden Value: season scoring averages vs this week's posted lines. A play needs the
+                  # averages to beat the line by 1+ point AND to give it a better chance than its price implies.
+                  if not LG.get('bettingOpen'): return []
+                  fin = [g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and not g.get('forfeit')]
+                  P = {}
+                  for g in fin:
+                      for tid, pf, pa in ((g['home'], int(g['homeScore']), int(g['awayScore'])), (g['away'], int(g['awayScore']), int(g['homeScore']))):
+                          r = P.setdefault(tid, [0, 0, 0]); r[0] += 1; r[1] += pf; r[2] += pa
+                  Phi = lambda z: 0.5 * (1 + math.erf(z / math.sqrt(2)))
+                  imp = lambda o: -o / (100 - o) if o < 0 else 100 / (o + 100)
+                  ab = lambda t: str(T.get(t, {}).get('abbr') or T.get(t, {}).get('name') or t)
+                  out = []
+                  for g in G:
+                      l = g.get('lines') or {}
+                      if g.get('homeScore') is not None or int(g.get('week') or -1) != WK or l.get('spread') is None or l.get('total') is None: continue
+                      H, A = P.get(g['home']), P.get(g['away'])
+                      if not H or not A or H[0] + A[0] < 3: continue
+                      hf = 0 if g.get('neutral') else 1.25
+                      ph = (H[1] / H[0] + A[2] / A[0]) / 2 + hf; pa_ = (A[1] / A[0] + H[2] / H[0]) / 2 - hf
+                      m, tot, sg, sp = ph - pa_, ph + pa_, float(l.get('sg') or 19), float(l['spread'])
+                      cands = [('spread', 'home', m + sp, l.get('spreadOddsHome', -110), Phi((m + sp) / sg), f"{ab(g['home'])} {'+' if sp > 0 else ''}{sp:g}"),
+                               ('spread', 'away', -(m + sp), l.get('spreadOddsAway', -110), 1 - Phi((m + sp) / sg), f"{ab(g['away'])} {'+' if -sp > 0 else ''}{-sp:g}"),
+                               ('total', 'over', tot - float(l['total']), l.get('overOdds', -110), Phi((tot - float(l['total'])) / 15.5), f"Over {l['total']:g}"),
+                               ('total', 'under', float(l['total']) - tot, l.get('underOdds', -110), 1 - Phi((tot - float(l['total'])) / 15.5), f"Under {l['total']:g}")]
+                      if (l.get('mlAway') or 0) >= 120 and m < 0: cands.append(('ml', 'away', -m + 1, l['mlAway'], 1 - Phi(m / sg), f"{ab(g['away'])} moneyline"))
+                      if (l.get('mlHome') or 0) >= 120 and m > 0: cands.append(('ml', 'home', m + 1, l['mlHome'], Phi(m / sg), f"{ab(g['home'])} moneyline"))
+                      for mk, pk, edge, odds, ch, label in cands:
+                          odds = int(odds or -110)
+                          if edge < 1 or odds < -150 or ch <= imp(odds): continue
+                          out.append({'key': f"pick-{g['id']}-{mk}-{pk}", 'gid': g['id'], 'edge': edge, 'short': f"{label} {'+' if odds > 0 else ''}{odds} ({ab(g['away'])}-{ab(g['home'])})", 'text': f"{label} ({'+' if odds > 0 else ''}{odds}) in {ab(g['away'])} at {ab(g['home'])}: season averages project "
+                                      f"{ab(g['away'])} {pa_:.1f}, {ab(g['home'])} {ph:.1f}; the price implies {round(imp(odds) * 100)}%, the averages say {round(ch * 100)}%."})
+                  return sorted(out, key=lambda x: -x['edge'])
               def tweet_facts():
                   # Short true statements from the league's own data, each with a key so the same one isn't repeated soon.
                   S = int(LG.get('season') or 0); WK = int(LG.get('week') or 0)
@@ -780,6 +813,37 @@ jobs:
                       add(f'baddef-{bad}-{WK}', 'stat', f"{who(bad)} is giving up {papg(bad):.1f} points per game, the most in the league.")
                       avg = sum(int(g['homeScore']) + int(g['awayScore']) for g in fin) / max(1, len(fin))
                       add(f'avg-{S}-{WK}', 'stat', f"League games are averaging {avg:.1f} combined points this season.")
+                  if len(fin) >= 4:
+                      hi = max(fin, key=lambda g: int(g['homeScore']) + int(g['awayScore'])); lo = min(fin, key=lambda g: int(g['homeScore']) + int(g['awayScore']))
+                      add(f'hig-{hi["id"]}', 'stat', f"The highest-scoring game this season: {nm(hi['away'])} {hi['awayScore']}, {nm(hi['home'])} {hi['homeScore']} ({int(hi['homeScore']) + int(hi['awayScore'])} points, week {hi.get('week')}).")
+                      add(f'log-{lo["id"]}', 'stat', f"The lowest-scoring game this season: {nm(lo['away'])} {lo['awayScore']}, {nm(lo['home'])} {lo['homeScore']} (just {int(lo['homeScore']) + int(lo['awayScore'])} points, week {lo.get('week')}).")
+                      big = max(fin, key=lambda g: max(int(g['homeScore']), int(g['awayScore']))); side = 'home' if int(big['homeScore']) >= int(big['awayScore']) else 'away'
+                      add(f'most-{big["id"]}', 'stat', f"Most points by one team this season: {who(big[side])} with {big[side + 'Score']} against {nm(big['away' if side == 'home' else 'home'])}.")
+                  # Against the spread and over/under, from the posted lines.
+                  ats, ou, fav = {}, {}, [0, 0]
+                  for g in fin:
+                      l_ = g.get('lines') or {}; sp, tot = l_.get('spread'), l_.get('total'); hs, as_ = int(g['homeScore']), int(g['awayScore'])
+                      if isinstance(sp, (int, float)) and hs - as_ + sp != 0:
+                          hc = hs - as_ + sp > 0
+                          for tid, c in ((g['home'], hc), (g['away'], not hc)): r = ats.setdefault(tid, [0, 0]); r[0 if c else 1] += 1
+                          if sp: fav[0 if (sp < 0) == hc else 1] += 1
+                      if isinstance(tot, (int, float)) and hs + as_ != tot:
+                          for tid in (g['home'], g['away']): r = ou.setdefault(tid, [0, 0]); r[0 if hs + as_ > tot else 1] += 1
+                  qa = [t for t, r in ats.items() if sum(r) >= 3]
+                  if qa:
+                      b = max(qa, key=lambda t: (ats[t][0] - ats[t][1], ats[t][0])); w_ = min(qa, key=lambda t: (ats[t][0] - ats[t][1], -ats[t][1]))
+                      if ats[b][0] > ats[b][1]: add(f'ats-{b}-{sum(ats[b])}', 'bet', f"{who(b)} is {ats[b][0]}-{ats[b][1]} against the spread this season, the best cover record in the league.")
+                      if ats[w_][1] > ats[w_][0]: add(f'atsw-{w_}-{sum(ats[w_])}', 'bet', f"{who(w_)} is {ats[w_][0]}-{ats[w_][1]} against the spread this season, the worst cover record in the league.")
+                  if sum(fav) >= 5: add(f'favs-{S}-{sum(fav)}', 'bet', f"Favorites are {fav[0]}-{fav[1]} against the spread this season.")
+                  qo = [t for t, r in ou.items() if sum(r) >= 3]
+                  if qo:
+                      o_ = max(qo, key=lambda t: ou[t][0] - ou[t][1]); u_ = max(qo, key=lambda t: ou[t][1] - ou[t][0])
+                      if ou[o_][0] > ou[o_][1]: add(f'over-{o_}-{sum(ou[o_])}', 'bet', f"{nm(o_)} games have gone over the total {ou[o_][0]} of {sum(ou[o_])} times this season.")
+                      if ou[u_][1] > ou[u_][0]: add(f'under-{u_}-{sum(ou[u_])}', 'bet', f"{nm(u_)} games have stayed under the total {ou[u_][1]} of {sum(ou[u_])} times this season.")
+                  hr = [0, 0]
+                  for g in fin:
+                      if not g.get('neutral'): hr[0 if int(g['homeScore']) > int(g['awayScore']) else 1] += 1
+                  if sum(hr) >= 6: add(f'home-{S}-{sum(hr)}', 'stat', f"Home teams are {hr[0]}-{hr[1]} this season.")
                   last = [g for g in fin if int(g.get('week') or 0) == max([int(x.get('week') or 0) for x in fin] or [0])]
                   for g in last:
                       hs, as_ = int(g['homeScore']), int(g['awayScore']); w_, l_ = (g['home'], g['away']) if hs > as_ else (g['away'], g['home']); m = abs(hs - as_)
@@ -794,6 +858,7 @@ jobs:
                       sp = float(g['lines']['spread']); fav, dog = (g['home'], g['away']) if sp < 0 else (g['away'], g['home'])
                       if abs(sp) >= 14: add(f'bigline-{g["id"]}', 'upcoming', f"{who(fav)} is a {abs(sp):g}-point favorite over {who(dog)} this week.")
                       elif abs(sp) <= 3: add(f'tossup-{g["id"]}', 'upcoming', f"{who(g['away'])} at {who(g['home'])} this week is nearly a pick'em (line {abs(sp):g}).")
+                  for v in value_plays(S, WK, G, T)[:4]: add(v['key'], 'pick', 'A play the betting desk likes this week: ' + v['text'])
                   gw = LG.get('gotw') or {}
                   gg = next((g for g in ups if g.get('id') == gw.get('gameId')), None)
                   if gg: add(f'gotw-{gg["id"]}', 'upcoming', f"Game of the Week: {who(gg['away'])} at {who(gg['home'])}.")
@@ -841,6 +906,9 @@ jobs:
                       if v.get('l'): add(f'pass-{u}-{v.get("l")}', 'record', f"The Cracker Pass leader is at level {v['l']}" + (f", holding {v['a']}." if v.get('a') else '.'))
                   return out
 
+              TW_FORMATS = ['a hot take', 'a one-liner', 'a fake poll with 2 or 3 options', 'a mock BREAKING report', 'a quick top-3 list', 'a question to the timeline',
+                            'a quote from an unnamed source', 'a complete overreaction', 'a grade out of 10', 'a bold prediction', 'a fake correction or "update"',
+                            'a sarcastic "congrats"', 'a short thread opener ("1/")', 'a comparison to something that has nothing to do with football']
               def tweet_ai(R, pid, fact, coaches, live=False):
                   key = os.environ.get('GEMINI_API_KEY', '').strip()
                   if not key: return None
@@ -849,9 +917,13 @@ jobs:
                   task = (f"You're reacting live to a game that just went final. Use only these facts, and invent no other scores or numbers: {fact}" if live else
                           f"Use only this fact, and invent no other scores, records or numbers: {fact}" if fact else
                           "No stats this time: a fun post about league life (rumors, hype, banter, rivalries, Wi-Fi, recruiting, the sportsbook). Don't state any scores, results, records or numbers.")
+                  past = (st.get('tweetHist') or {}).get(pid) or []
+                  fmt = random.choice(TW_FORMATS)
                   prompt = (f"You write one short made-up social media post (a 'tweet') for the Discord feed of a friends' online College Football 27 dynasty league called the OEC "
                             f"(Original Entertaining Crackers). Its play-money currency is Crackers. The coaches are: {coaches}.\n"
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
+                            f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
+                            + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
                             "Rules: at most 240 characters; at most 2 hashtags. Real trash talk is welcome: roast bad losses, bad defenses and bad bets with sharp jokes. "
                             "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
                             + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
@@ -879,22 +951,40 @@ jobs:
                       return random.choice(['Sources say the sportsbook is bracing for a big week. More to come. 👀', 'Somebody\'s Wi-Fi is under investigation. Developing.',
                                             'Practice reports are in: everyone is "in the best shape of their life."', 'The film room has seen things this week. 📼'])
                   f = fact.rstrip('.')
-                  return {'news': f"🚨 {f}.", 'stats': f"📊 {f}.", 'gossip': f"👀 Hearing that {f}... you didn't hear it from me.",
-                          'betting': f"💰 {f}. The book has noticed.", 'history': f"Back in my day we didn't need an app to tell us this, but: {f}.", 'hype': f"{f.upper()}!!! 🔥🔥",
-                          'blog': f"{f}. Certified banger or absolute disaster? You decide. 🍺", 'trash': f"{f}. Absolute clown show. Delete your account. 🤡"}.get(r.get('beat'), f"{f}.")
+                  pick = {'news': [f"🚨 {f}.", f"BREAKING: {f}. More to come.", f"Per sources: {f}."],
+                          'stats': [f"📊 {f}.", f"Stat of the day: {f}.", f"Numbers don't lie: {f}."],
+                          'gossip': [f"👀 Hearing that {f}... you didn't hear it from me.", f"Tea: {f}. ☕", f"Not saying anything, but {f}. 👀"],
+                          'betting': [f"💰 {f}. The book has noticed.", f"Sharps, take note: {f}.", f"{f}. The window is open. 🎰"],
+                          'history': [f"Back in my day we didn't need an app to tell us this, but: {f}.", f"{f}. Kids these days.", f"Write this one down: {f}."],
+                          'hype': [f"{f.upper()}!!! 🔥🔥", f"LET'S GOOOO: {f.upper()} 🚀", f"{f.upper()} 😤"],
+                          'blog': [f"{f}. Certified banger or absolute disaster? You decide. 🍺", f"{f}. 10/10, no notes.", f"Hot take: {f}. Don't @ me."],
+                          'trash': [f"{f}. Absolute clown show. Delete your account. 🤡", f"{f}. Embarrassing. Genuinely embarrassing.", f"{f}. LMAO. 🤡"]}
+                  return random.choice(pick.get(r.get('beat'), [f"{f}."]))
 
+              def tw_k(n): return f"{n / 1000:.1f}K".replace('.0K', 'K') if n >= 1000 else str(n)
+              def tw_counts(r):
+                  # Fake engagement by the reporter's reach (set in the editor): big accounts get thousands, burners get crumbs.
+                  reach = r.get('reach') or {'news': 'big', 'blog': 'big', 'trash': 'small'}.get(r.get('beat'), 'mid')
+                  lo, hi = {'big': (2500, 48000), 'mid': (120, 4200), 'small': (0, 60)}.get(reach, (120, 4200))
+                  likes = int(math.exp(random.uniform(math.log(lo + 1), math.log(hi + 1)))) - 1
+                  rts = max(0, int(likes * random.uniform(0.05, 0.22)))
+                  rp_ = int(likes * random.uniform(0.01, 0.06)) if reach != 'small' else random.choice([0, 0, 1, 2])
+                  pl = lambda n, w: f"{tw_k(n)} {w}{'' if n == 1 else 's'}"
+                  return f"OEC 𝕏 · {pl(rts, 'repost')} · {pl(likes, 'like')}" + (f" · {pl(rp_, 'reply').replace('replys', 'replies')}" if rp_ else '')
               def tw_send(R, p, text, ref=None):
                   r = R[p]
                   e = {'description': str(text).strip()[:400], 'color': colint(r.get('color')), 'author': {'name': f"{str(r['name'])[:40]} ✔ @{str(r.get('handle') or '')[:24]}", 'icon_url': 'attachment://av.png'},
-                       'footer': {'text': f"OEC 𝕏 · {random.randint(3, 240)} reposts · {random.randint(20, 2400):,} likes"}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                       'footer': {'text': tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
                   pl = {'embeds': [e], 'allowed_mentions': {'parse': [], 'replied_user': False}}
                   if ref: pl['message_reference'] = {'message_id': ref, 'fail_if_not_exists': False}
                   return dsend(DFEED, pl, [('av.png', avatar_png(r))])
+              def tw_remember(pid, text):
+                  h = st.setdefault('tweetHist', {}); h[pid] = (h.get(pid, []) + [str(text)[:240]])[-8:]
               def tw_publish(R, pid, j):
-                  m = tw_send(R, pid, j['text'])
+                  m = tw_send(R, pid, j['text']); tw_remember(pid, j['text'])
                   rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
                   if rp and rp.get('who') in R and rp.get('who') != pid and str(rp.get('text') or '').strip() and m and m.get('id'):
-                      time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id'])
+                      time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id']); tw_remember(rp['who'], rp['text'])
               def tw_coaches():
                   return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and t.get('conf') == LG.get('conference')}))[:900]
               def big_result(g, gotw_id=''):
@@ -937,6 +1027,25 @@ jobs:
                   if key: st['tweetSeen'] = (seen + [key])[-60:]
                   print('tweet posted:', R[pid]['name'], kind, (fact or 'flavor')[:80])
 
+              def post_picks():
+                  # Once a week, the first tweet after the new board is up: a betting reporter's plays for the week.
+                  S = int(LG.get('season') or 0); WK = int(LG.get('week') or 0)
+                  T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
+                  G = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
+                  plays, seen = [], set()
+                  for v in value_plays(S, WK, G, T):
+                      if v['gid'] not in seen and len(plays) < 3: plays.append(v); seen.add(v['gid'])
+                  if not plays: return False
+                  R = reporters()
+                  who = [k for k, r in R.items() if r.get('beat') == 'betting'] or [k for k, r in R.items() if r.get('beat') == 'blog'] or list(R)
+                  pid = random.choice(who)
+                  fact = f"Week {WK} plays (best first): " + ' | '.join(f"{n + 1}) {v['text']}" for n, v in enumerate(plays))
+                  j = tweet_ai(R, pid, fact + ' Write it as this account\'s picks for the week: name each play, keep the numbers right, have fun with it.', tw_coaches()) or \
+                      {'text': f"💰 Week {WK} plays: " + ' · '.join(v['short'] for v in plays) + '. Tail at your own risk.', 'reply': None}
+                  tw_publish(R, pid, j)
+                  st['tweetSeen'] = (st.get('tweetSeen', []) + [v['key'] for v in plays])[-60:]
+                  print('picks posted:', R[pid]['name'], len(plays))
+                  return True
               def tweet_due(now):
                   # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 9 AM Central.
                   (lo, hi), _ = TWEET_FREQ.get((LG.get('tweets') or {}).get('freq') or 'normal', TWEET_FREQ['normal'])
@@ -1326,7 +1435,14 @@ jobs:
                         cnt = st.get('tweetDay') or {}
                         if not st.get('tweetNext'): st['tweetNext'] = nowt + random.uniform(0.5, 2) * 3600
                         if want_t or (nowt >= st['tweetNext'] and cnt.get(day, 0) < TWEET_FREQ.get(tf, TWEET_FREQ['normal'])[1]):
-                            try: post_tweet(); st['tweetDay'] = {day: cnt.get(day, 0) + 1}
+                            wkk = f"{LG.get('season')}-{LG.get('week')}"
+                            try:
+                                # The first tweet of a new betting week is the betting desk's picks (if any plays qualify).
+                                if not want_t and LG.get('phase') == 'Regular Season' and st.get('picksWk') != wkk and LG.get('bettingOpen'):
+                                    st['picksWk'] = wkk
+                                    if not post_picks(): post_tweet()
+                                else: post_tweet()
+                                st['tweetDay'] = {day: cnt.get(day, 0) + 1}
                             except Exception as e: print('tweet failed:', card_err(e))
                             st['tweetNext'] = tweet_due(nowt)
                         elif nowt >= st['tweetNext']: st['tweetNext'] = tweet_due(nowt)
