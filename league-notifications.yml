@@ -891,6 +891,7 @@ jobs:
                   opn = [w for w in ws if w.get('status') == 'open' and int(w.get('week') or -1) == WK]
                   if len(opn) >= 3: add(f'open-{S}-{WK}-{len(opn)//5}', 'bet', f"{len(opn)} bets are riding on this week's games, {sum(int(w.get('stake') or 0) for w in opn):,} Crackers in all.")
                   F = (LG.get('futures') or {}).get('odds') or {} if (LG.get('futures') or {}).get('season') == S else {}
+                  F = {t: o for t, o in F.items() if isinstance(o, (int, float)) and not isinstance(o, bool) and o != 0}   # skip teams with no odds set
                   if F:
                       imp = lambda o: -o / (100 - o) if o < 0 else 100 / (o + 100)
                       fav = max(F, key=lambda t: imp(F[t])); lng = min(F, key=lambda t: imp(F[t]))
@@ -1670,7 +1671,9 @@ jobs:
                                     if want_c == 'story': print('no storyline post this time (see the storyline lines above); posting a regular tweet instead')
                                     post_tweet()
                                 st['tweetDay'] = {day: cnt.get(day, 0) + 1}
-                            except Exception as e: print('tweet failed:', card_err(e))
+                            except Exception as e:
+                                import traceback
+                                print('tweet failed:', card_err(e)); print(traceback.format_exc()[-700:])
                             st['tweetNext'] = tweet_due(nowt)
                         elif nowt >= st['tweetNext']: st['tweetNext'] = tweet_due(nowt)
                 # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
