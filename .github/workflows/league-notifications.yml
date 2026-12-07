@@ -934,7 +934,7 @@ jobs:
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
                             f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
                             + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
-                            "Rules: at most 240 characters; at most 2 hashtags. " + TONES[tone(r)] + " "
+                            "Rules: at most 240 characters. Most posts have no hashtag at all; never end with #OEC. " + TONES[tone(r)] + " "
                             "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
                             + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
                             + "A reply follows the replying account's own tone, and only accounts marked [SWEARS] may swear in one. "
@@ -981,8 +981,19 @@ jobs:
                   rp_ = int(likes * random.uniform(0.01, 0.06)) if reach != 'small' else random.choice([0, 0, 1, 2])
                   pl = lambda n, w: f"{tw_k(n)} {w}{'' if n == 1 else 's'}"
                   return f"OEC 𝕏 · {pl(rts, 'repost')} · {pl(likes, 'like')}" + (f" · {pl(rp_, 'reply').replace('replys', 'replies')}" if rp_ else '')
+              def tw_tags(text):
+                  # Hashtags are a sometimes thing: about 1 post in 5 keeps one, and #OEC is rarer still.
+                  t = str(text).strip()
+                  if random.random() < 0.2:
+                      tags = re.findall(r'#\w+', t)
+                      if len(tags) > 1: t = re.sub(r'(?:\s*#\w+)+\s*$', ' ' + tags[-1], t).strip()
+                      if '#OEC' in t.upper() and random.random() < 0.5: t = re.sub(r'\s*#OEC\b', '', t, flags=re.I).strip()
+                      return t
+                  t = re.sub(r'(?:\s*#\w+)+\s*$', '', t).strip()   # drop the hashtags tacked on at the end
+                  return re.sub(r'#(\w+)', r'\1', t)               # and turn any mid-sentence ones into plain words
               def tw_send(R, p, text, ref=None, tag=None):
                   r = R[p]
+                  text = tw_tags(text) or str(text).strip()
                   e = {'description': str(text).strip()[:400], 'color': colint(r.get('color')), 'author': {'name': f"{str(r['name'])[:40]} ✔ @{str(r.get('handle') or '')[:24]}", 'icon_url': 'attachment://av.png'},
                        'footer': {'text': (f"{tag} · " if tag else '') + tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
                   pl = {'embeds': [e], 'allowed_mentions': {'parse': [], 'replied_user': False}}
@@ -1129,7 +1140,12 @@ jobs:
                   out = [known[str(c).strip().lower().replace('coach ', '')] for c in (names or []) if str(c).strip().lower().replace('coach ', '') in known]
                   return list(dict.fromkeys(out))[:3] or list(fallback)[:2]
               def story_state():
-                  return st.setdefault('stories', {'open': [], 'done': []})
+                  S = st.setdefault('stories', {'open': [], 'done': []})
+                  ren = (LG.get('stories') or {}).get('titles') or {}
+                  for s in S['open']:
+                      t = str(ren.get(s.get('id')) or '').strip()
+                      if t and t != s.get('title'): s['title'] = t[:48]   # the commissioner renamed it on the site
+                  return S
               def story_cast_news(s, T, G):
                   # Real finals involving the storyline's coaches since its last update, plus their records, for the AI to weave in.
                   names = {str(c).strip().lower() for c in s.get('cast') or []}
@@ -1182,7 +1198,7 @@ jobs:
                             + "Write the opening: 2 or 3 posts. The first breaks the story, from a straight insider/news account or a gossip account. Then 1 or 2 different accounts react, "
                             "each replying to the post before it (for example gossip spins it, then a savage account says something ridiculous). Each post at most 240 characters, "
                             "in that account's own voice and tone; only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES +
-                            "No hashtags beyond one per post. Don't mention AI.\n"
+                            "Most posts have no hashtag at all; never end with #OEC. Don't mention AI.\n"
                             'Return JSON only: {"title": "2-5 word name for the storyline", "cast": ["coach name", ...], "summary": "what has happened so far, 1-2 sentences", '
                             '"plan": "where it is headed and how it will end, 2-3 sentences (private, never posted)", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
                   j = gem_json(prompt)
@@ -1221,7 +1237,7 @@ jobs:
                             + (f"Work Coach {cameo[0]} into this update in a small way: a cameo, a quote, a rumor, getting dragged into it or picking a side. Keep the main cast at the center. " if cameo else '')
                             + f"Write 1 to 3 posts. The first moves the story forward (pick the account that fits best{', not ' + lead + ' this time' if lead and not final else ''}). "
                             "Then 0 to 2 different accounts react, each replying to the post before it. Each post at most 240 characters, in that account's own voice and tone; "
-                            "only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES + "At most one hashtag per post. Don't mention AI.\n"
+                            "only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES + "Most posts have no hashtag at all; never end with #OEC. Don't mention AI.\n"
                             'Return JSON only: {"summary": "updated so-far summary, 1-3 sentences", "plan": "updated private plan", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
                   j = gem_json(prompt)
                   posts = story_posts(R, j or {})
