@@ -705,14 +705,15 @@ jobs:
                   {'id': 'vinny', 'name': 'Vegas Vinny', 'handle': 'BookieVinny', 'color': '#22C55E', 'beat': 'betting', 'voice': 'the sportsbook guy. Talks odds, Crackers and bad beats; roasts bad bettors.'},
                   {'id': 'grandpa', 'name': 'Grandpa Gridiron', 'handle': 'BackInMyDay', 'color': '#F59E0B', 'beat': 'history', 'voice': 'an old-timer. Compares everything to the old days, grumpy but lovable.'},
                   {'id': 'mascot', 'name': 'OEC Mascot Cam', 'handle': 'OECMascotCam', 'color': '#E11D2A', 'beat': 'hype', 'voice': 'a chaotic hype account. ALL-CAPS energy, emojis, very short.'},
+                  {'id': 'krav', 'name': "Krav's Burner", 'handle': 'KravsBurner', 'color': '#3F3F46', 'beat': 'trash', 'ini': 'KB', 'swears': True, 'voice': "A vulgar burner account that talks nonstop trash. Crude, petty, swears constantly, clowns on everyone's losses and bad bets, never gives credit."},
                   {'id': 'bartab', 'name': 'Bar Tab Sports', 'handle': 'BarTabSports', 'color': '#E7E5E4', 'beat': 'blog', 'ini': 'BTS', 'react': True, 'voice': "A loud, rowdy sports-blog bro account. Huge overreactions, hot takes, \'greatest win in league history\' energy, gives games and bets out-of-10 grades, calls things certified bangers or absolute disasters."},
               ]
               def reporters():
                   # The commissioner's lineup (Commissioner page → Settings → Discord → Reporters), or the starting six.
                   rs = [r for r in (LG.get('reporters') or []) if isinstance(r, dict) and str(r.get('name') or '').strip()]
                   return {str(r.get('id') or i): r for i, r in enumerate(rs or DEFAULT_REPORTERS)}
-              KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog'], 'stat': ['stats', 'history'], 'game': ['news', 'hype', 'gossip', 'blog'], 'upcoming': ['news', 'gossip', 'betting', 'blog'],
-                            'bet': ['betting', 'gossip', 'blog'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog']}
+              KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog', 'trash'], 'stat': ['stats', 'history', 'trash'], 'game': ['news', 'hype', 'gossip', 'blog', 'trash'], 'upcoming': ['news', 'gossip', 'betting', 'blog', 'trash'],
+                            'bet': ['betting', 'gossip', 'blog', 'trash'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
               def colint(c):
                   try: return int(str(c).lstrip('#')[:6], 16)
                   except Exception: return 0xF5B82E
@@ -844,7 +845,7 @@ jobs:
                   key = os.environ.get('GEMINI_API_KEY', '').strip()
                   if not key: return None
                   r = R[pid]
-                  others = ', '.join(f"{k} = {v['name']} (@{v['handle']}): {v.get('voice') or ''}" for k, v in R.items() if k != pid)
+                  others = ', '.join(f"{k} = {v['name']} (@{v['handle']}){' [SWEARS]' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items() if k != pid)
                   task = (f"You're reacting live to a game that just went final. Use only these facts, and invent no other scores or numbers: {fact}" if live else
                           f"Use only this fact, and invent no other scores, records or numbers: {fact}" if fact else
                           "No stats this time: a fun post about league life (rumors, hype, banter, rivalries, Wi-Fi, recruiting, the sportsbook). Don't state any scores, results, records or numbers.")
@@ -852,11 +853,15 @@ jobs:
                             f"(Original Entertaining Crackers). Its play-money currency is Crackers. The coaches are: {coaches}.\n"
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
                             "Rules: at most 240 characters; at most 2 hashtags. Real trash talk is welcome: roast bad losses, bad defenses and bad bets with sharp jokes. "
-                            "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, no swearing. "
+                            "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
+                            + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
+                            + "In a reply, only accounts marked [SWEARS] may swear. "
                             "Don't mention AI. No quotation marks around the post.\n"
                             f"About one time in four, add a short reply from one other reporter ({others}).\n"
                             'Return JSON only: {"text": "...", "reply": null} or {"text": "...", "reply": {"who": "<key>", "text": "..."}}')
-                  body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0}}
+                  body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
+                          # Trash talk between friends: only block clearly harmful text, so crude jokes aren't refused.
+                          'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
                   for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
                       try:
                           rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
@@ -876,7 +881,7 @@ jobs:
                   f = fact.rstrip('.')
                   return {'news': f"🚨 {f}.", 'stats': f"📊 {f}.", 'gossip': f"👀 Hearing that {f}... you didn't hear it from me.",
                           'betting': f"💰 {f}. The book has noticed.", 'history': f"Back in my day we didn't need an app to tell us this, but: {f}.", 'hype': f"{f.upper()}!!! 🔥🔥",
-                          'blog': f"{f}. Certified banger or absolute disaster? You decide. 🍺"}.get(r.get('beat'), f"{f}.")
+                          'blog': f"{f}. Certified banger or absolute disaster? You decide. 🍺", 'trash': f"{f}. Absolute clown show. Delete your account. 🤡"}.get(r.get('beat'), f"{f}.")
 
               def tw_send(R, p, text, ref=None):
                   r = R[p]
