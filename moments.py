@@ -5,7 +5,7 @@
 # and past seasons are skipped). Newest games first, then the rest of this season.
 #
 # How (version 6):
-# - The stream goes to Gemini Flash-Lite in 10-minute pieces at medium resolution (so the on-screen name banners
+# - The stream goes to Gemini Flash-Lite in 20-minute pieces (never smaller) at medium resolution (so the on-screen name banners
 #   are readable), one frame every 2 seconds. Most of a stream is downtime (huddles, replays, menus, quarter
 #   breaks), so the prompt says to skip it and read only play results, the scoreboard and the stat graphics.
 # - Score check: the scoring plays it found must add up to the real final score. Where a team's score jumps
@@ -24,22 +24,51 @@ import json, os, re, sys, time, urllib.request, urllib.parse, urllib.error
 NOW = time.time()
 KEY = os.environ.get('GEMINI_API_KEY', '').strip()
 # Flash-Lite only: it has been the most reliable model for this, and its free daily allowance is far bigger.
-MODELS = list(dict.fromkeys(m for m in [os.environ.get('GEMINI_MODEL', '').strip(), 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite'] if m))
+# Every model that might work, in our starting order of preference. Each run tries them best-first by how they've
+# actually done lately (kept in moments.json), so one that's down or refusing quietly drops back and a working one
+# moves up. Flash-Lite models first (big free allowance); regular Flash only as a last resort (about 20 requests a day).
+CANDIDATES = list(dict.fromkeys(m for m in [os.environ.get('GEMINI_MODEL', '').strip(), 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite',
+                                            'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-flash-latest'] if m))
+LAST_RESORT = {'gemini-flash-latest'}
+# Request settings, best first. A model that rejects one ("invalid argument") gets the next; the one that worked is remembered.
+# (resolution, no-thinking, frame rate setting). Even the plainest keeps a frame every 2 seconds, so a 20-minute piece
+# stays under the free per-minute token limit.
+CONFIGS = [('MEDIA_RESOLUTION_MEDIUM', True, True), ('MEDIA_RESOLUTION_MEDIUM', False, True), ('MEDIA_RESOLUTION_LOW', True, True),
+           ('MEDIA_RESOLUTION_LOW', False, True), (None, False, True), (None, False, False)]
+MS = {}   # per-model track record, loaded from / saved to moments.json
+
+
+def ranked():
+    """Models in the order to try now: recent successes first, ones that are failing or busy pushed down."""
+    now, out = time.time(), []
+    for i, m in enumerate(CANDIDATES):
+        r = MS.get(m) or {}
+        if r.get('gone', 0) > now: continue                       # said "no such model": skip for a week
+        score = (r.get('ok', 0) + 1) / (r.get('ok', 0) + r.get('bad', 0) + 2)
+        if r.get('busy', 0) > now: score -= 0.5                     # busy or out of quota just now
+        if m in LAST_RESORT: score -= 0.4
+        out.append((-score, i, m))
+    return [m for _, _, m in sorted(out)]
+
+
+def note(m, **k):
+    r = MS.setdefault(m, {})
+    for key, v in k.items():
+        r[key] = r.get(key, 0) + v if key in ('ok', 'bad') else v
 BUSY = (429, 500, 502, 503, 504)
 VER = 6                  # records from older versions aren't shown on the site any more; every game gets redone
 DAILY_HOURS = float(os.environ.get('MOMENTS_DAILY_HOURS') or 7.5)   # Google's free YouTube allowance is 8 hours a day
-CHUNK = 10 * 60          # 10-minute pieces at medium resolution
-MIN_CHUNK = 5 * 60
+CHUNK = 20 * 60          # 20-minute pieces (about 3 per game). Fixed size: pieces are never cut smaller, so the game
+                         # is always watched in a few big looks, not lots of little check-ins.
 FPS = 0.5                # one frame every 2 seconds: result banners stay up longer than that
 RUN_BUDGET = 20 * 60     # stop starting new pieces after this long; the next run picks up where this one left off
-REQ_TIMEOUT = 300
+REQ_TIMEOUT = 600        # a 20-minute piece can take Gemini several minutes; give it up to 10
 MAX_RESCANS = 8          # close second looks (6-minute windows) at stretches where a score went missing
 RESCAN_MAX = 6 * 60      # longest stretch watched again in one go
 START = time.time()
 MAX_MOMENTS = 16
 KINDS = {'td': '🏈', 'fg': '🥅', 'safety': '🛡️', 'turnover': '🔄', 'big': '💥', 'stop': '🧱', 'twopt': '✌️', 'final': '🏁', 'other': '⭐'}
 PTS = {'td': 6, 'fg': 3, 'safety': 2}
-SET = {'res': 'MEDIA_RESOLUTION_MEDIUM', 'think': True, 'plain': False}
 
 
 def load(path, default):
@@ -190,26 +219,20 @@ def parse_json(txt):
     return out
 
 
-def video_call(model, url, start, end, prompt, fps, res):
-    body = {'contents': [{'parts': [
-        {'file_data': {'file_uri': url, 'mime_type': 'video/*'}, 'video_metadata': {'start_offset': f'{start}s', 'end_offset': f'{end}s', 'fps': fps}},
-        {'text': prompt}]}],
-        'generationConfig': {'responseMimeType': 'application/json', 'mediaResolution': res, 'temperature': 0.2}}
-    if SET['think']: body['generationConfig']['thinkingConfig'] = {'thinkingBudget': 0}
-    if SET['plain']:
-        body['generationConfig'].pop('mediaResolution', None); body['generationConfig'].pop('thinkingConfig', None)
-        body['contents'][0]['parts'][0]['video_metadata'].pop('fps', None)
+def video_call(model, url, start, end, prompt, fps, cfg):
+    res, nothink, use_fps = CONFIGS[cfg]
+    vm = {'start_offset': f'{start}s', 'end_offset': f'{end}s'}
+    if use_fps: vm['fps'] = fps
+    body = {'contents': [{'parts': [{'file_data': {'file_uri': url, 'mime_type': 'video/*'}, 'video_metadata': vm}, {'text': prompt}]}],
+            'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.2}}
+    if res: body['generationConfig']['mediaResolution'] = res
+    if nothink: body['generationConfig']['thinkingConfig'] = {'thinkingBudget': 0}
     try:
         r = gemini(model, body, REQ_TIMEOUT)
     except ApiErr as x:
         b = x.body.lower()
         if x.code in (400, 403, 404) and ('youtube' in b or 'video format' in b or 'cannot be processed' in b or 'private' in b):
             raise NotReady(x.body)   # the video itself, not our settings: try this game again later
-        if x.code == 400 and SET['think'] and 'think' in b:   # the model refused "no thinking": drop that setting
-            SET['think'] = False; print(f'  {model}: no-thinking setting refused; retrying'); return video_call(model, url, start, end, prompt, fps, res)
-        if x.code == 400 and not SET['plain'] and re.search(r'resolution|fps|video_metadata|videometadata|offset', b):
-            SET['plain'] = True; print(f'  {model}: video settings refused ({x.body[:100]}); retrying with plain settings')
-            return video_call(model, url, start, end, prompt, fps, res)
         raise
     um = r.get('usageMetadata') or {}
     det = um.get('promptTokensDetails') or []
@@ -223,15 +246,17 @@ def video_call(model, url, start, end, prompt, fps, res):
 
 def text_call(prompt):
     err = None
-    for model in list(MODELS):
-        try:
-            r = gemini(model, {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.5}}, 180)
-            return parse_json(''.join(p.get('text', '') for c in r.get('candidates', []) for p in (c.get('content') or {}).get('parts', [])))
-        except ApiErr as x:
-            err = str(x)
-            if x.code == 404: MODELS.remove(model); continue
-            if x.code in BUSY: time.sleep(5); continue
-            raise RuntimeError(err)
+    for rnd in range(2):
+        for model in ranked():
+            try:
+                r = gemini(model, {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.5}}, 180)
+                return parse_json(''.join(p.get('text', '') for c in r.get('candidates', []) for p in (c.get('content') or {}).get('parts', [])))
+            except ApiErr as x:
+                err = str(x)
+                if x.code == 404: note(model, gone=time.time() + 7 * 86400); continue
+                if x.code in BUSY: note(model, busy=time.time() + (3600 if x.code == 429 else 600)); continue
+                continue
+        time.sleep(20)
     raise RuntimeError(err or 'no model available')
 
 
@@ -453,8 +478,14 @@ def run():
     if q.get('day') != pday: q = {'day': pday, 'sec': 0}
     state['quota'] = q
     redo, PN = LD.get('momRedo', {}), LD.get('pnames', {})
+    MS.clear(); MS.update(state.get('models') or {})
+    for r in MS.values():   # older results count for less, so the order follows how models are doing lately
+        r['ok'] = round(r.get('ok', 0) * 0.9, 2); r['bad'] = round(r.get('bad', 0) * 0.9, 2)
+    state['models'] = MS
+    print('moments: model order:', ', '.join(ranked()))
+    state.pop('size', None)   # older versions shrank their pieces; this one never does
     if state.get('ver') != VER:
-        state['ver'] = VER; fails.clear(); state['partials'] = {}; state.pop('size', None)
+        state['ver'] = VER; fails.clear(); state['partials'] = {}
     def save():
         json.dump(state, open('moments.json', 'w'), separators=(',', ':'))
         # ai.json: just what the site shows (recap, big plays, players), so phones download as little as possible.
@@ -575,27 +606,42 @@ def run():
             print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); {len(todo)} game(s) waiting until midnight Pacific'); save(); return 'stop'
         ctx, extra = make_ctx(g), extra_for(g)
         print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}), {len(vl)} video(s), {total / 60:.0f} min, {left / 60:.0f} min left")
-        used_model, size, good = part.get('model') or MODELS[0], state.get('size') or CHUNK, 0
+        used_model, size, good = part.get('model') or ranked()[0], CHUNK, 0
 
-        def ask_video(url, s, e, prompt, fps, res):
-            """One video request with model fallback. Returns the parsed reply, or raises with the reason."""
+        def ask_video(url, s, e, prompt, fps):
+            """One video request. Tries the models best-first; a model that refuses our settings steps down to simpler
+            ones; busy ones get a second chance after a short wait. Raises only when nothing works right now."""
             nonlocal used_model
             err = None
-            for model in list(MODELS):
-                try:
-                    out = video_call(model, url, s, e, prompt, fps, res); used_model = model
-                    if MODELS[0] != model: MODELS.remove(model); MODELS.insert(0, model)
-                    return out
-                except ApiErr as x:
-                    err = x
-                    if x.code == 404: MODELS.remove(model); print(f'  {model}: not available'); continue
-                    if x.code == 429: print(f'  {model}: free limit reached for now ({x.body[:120]})'); continue
-                    if x.code in BUSY: print(f'  {model}: busy ({x.code})'); time.sleep(5); continue
-                    print(f'  {model}: error {x.code}: {x.body}'); continue
-                except NotWatched as x:
-                    err = x; print(f'  {x}: not using that answer'); continue
-                except NotReady:
-                    raise   # every model would say the same about this video
+            for rnd in range(3):
+                any_busy = False
+                for model in ranked():
+                    cfg = int((MS.get(model) or {}).get('cfg', 0))
+                    tried_busy = False
+                    while cfg < len(CONFIGS):
+                        try:
+                            out = video_call(model, url, s, e, prompt, fps, cfg)
+                            used_model = model; note(model, ok=1, cfg=cfg, busy=0)
+                            return out
+                        except ApiErr as x:
+                            err = x
+                            if x.code == 400:   # usually a setting this model doesn't take: try the next, simpler one
+                                print(f'  {model}: refused settings #{cfg + 1} ({x.body[:90]}); trying simpler ones'); cfg += 1; continue
+                            if x.code == 404: print(f'  {model}: not available'); note(model, gone=time.time() + 7 * 86400); break
+                            if x.code == 429: print(f'  {model}: free limit reached for now'); note(model, busy=time.time() + 3600); any_busy = True; break
+                            if x.code in BUSY:
+                                if not tried_busy: print(f'  {model}: busy ({x.code}); one more try in 10s'); tried_busy = True; time.sleep(10); continue
+                                print(f'  {model}: still busy; next model'); note(model, busy=time.time() + 600, bad=0.3); any_busy = True; break
+                            print(f'  {model}: error {x.code}: {x.body[:150]}'); note(model, bad=1); break
+                        except NotWatched as x:
+                            err = x; print(f'  {x}: not using that answer'); note(model, bad=1); break
+                        except (TimeoutError, OSError, urllib.error.URLError) as x:   # slow, not wrong: let another model try this piece
+                            err = RuntimeError(f'timed out on a {(e - s) // 60}-min piece'); print(f'  {model}: no answer within {REQ_TIMEOUT // 60} min; next model')
+                            note(model, busy=time.time() + 900, bad=0.3); any_busy = True; break
+                    else:
+                        note(model, bad=1, cfg=0)   # refused every setting: start from the top next time
+                if not any_busy or time.time() - START > RUN_BUDGET - 120: break
+                print('  every model is busy right now; waiting a minute and going through them again'); time.sleep(60)
             raise err or RuntimeError('no model available')
 
         try:
@@ -609,13 +655,7 @@ def run():
                         save(); return 'stop'
                     e = min(L, pos + size + 30)
                     t0 = time.time()
-                    try:
-                        out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS, SET['res'])
-                    except (TimeoutError, OSError, urllib.error.URLError) as x:
-                        if size > MIN_CHUNK:
-                            size = max(MIN_CHUNK, size // 2); state['size'] = size; good = 0
-                            print(f'  timed out after {time.time() - t0:.0f}s; trying {size // 60}-min pieces'); continue
-                        raise RuntimeError(f'timed out on a {size // 60}-min piece')
+                    out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS)
                     ms = clean(out.get('moments'), v, pos, e, L)
                     pl = [p for p in (out.get('players') or []) if isinstance(p, dict) and fl(p.get('name'))][:20]
                     for p in pl: p['name'] = fl(p['name'])
@@ -628,7 +668,6 @@ def run():
                     pos = e if e >= L else e - 30
                     part['pos'][v] = pos if e < L else L
                     good += 1
-                    if good >= 4 and size < CHUNK: size = min(CHUNK, size * 2); state['size'] = size; good = 0
                     save()
                     time.sleep(8)   # stay well under the free per-minute token limit
             # ---- score check: watch again where a score went missing ----
@@ -649,7 +688,7 @@ def run():
                     a = max(a0, b - RESCAN_MAX)
                     part['rescans'] += 1; tries += 1
                     try:
-                        out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, rescan_prompt(ctx, a, b, extra, side_name, gp['before'], gp['after'], gp['after'] - gp['before']), 1, 'MEDIA_RESOLUTION_MEDIUM')
+                        out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, rescan_prompt(ctx, a, b, extra, side_name, gp['before'], gp['after'], gp['after'] - gp['before']), 1)
                         add = [m for m in clean(out.get('moments'), gp['v'], a, b, lens.get(gp['v']) or 3 * 3600) if m.get('s') == gp['side'] and m['k'] in ('td', 'fg', 'safety', 'twopt')]
                         part.setdefault('extra', []).extend(add); q['sec'] += b - a; hit = bool(add)
                         print(f'    {a // 60}-{b // 60} min: {"found " + add[0]["x"] if add else "nothing"}')
