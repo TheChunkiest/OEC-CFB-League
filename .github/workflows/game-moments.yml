@@ -1,6 +1,7 @@
 name: Game moments
-# Finds big plays and key moments in each game's YouTube broadcast with Google Gemini and saves them to
-# moments.json for the game recaps (.github/moments.py). One game per run, newest finals first.
+# Watches this season's user-vs-user broadcasts with Google Gemini Flash-Lite for big plays and standout players
+# (.github/moments.py) and saves them to moments.json for the game recaps, team pages, storylines and OEC 𝕏.
+# Works on one game at a time, newest finals first, and stays inside Google's free limits (7.5 hours of video a day).
 # Needs the GEMINI_API_KEY secret (free key from Google AI Studio). Without it, this does nothing.
 on:
   schedule:
@@ -17,17 +18,19 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Find key moments
+        with:
+          ref: main   # newest commit, so a run that waited in line sees the latest moments.json
+      - name: Find big plays and standout players
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}   # optional: Settings → Secrets and variables → Actions → Variables
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}   # optional override: Settings → Secrets and variables → Actions → Variables
         run: python3 .github/moments.py
       - name: Save
         run: |
           git config user.name "oec-hub-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add moments.json 2>/dev/null || true
+          git add moments.json ai.json 2>/dev/null || true
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Update game moments"
           for i in 1 2 3 4; do git push && exit 0; sleep 5; git pull --rebase -X theirs; done
