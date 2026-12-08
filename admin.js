@@ -368,7 +368,7 @@ function momentsCard() {
   const uvu = g => (g.homeCoach || team(g.home).coach || 'CPU') !== 'CPU' && (g.awayCoach || team(g.away).coach || 'CPU') !== 'CPU';
   const games = D.games.filter(g => g.season === L().season && played(g) && !g.forfeit && uvu(g) && vidsOfGame(g).length);
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
-  const isDone = g => done[g.id] && done[g.id].ver === 6 && same(done[g.id].vids, vidsOfGame(g)) && !(redo[g.id] > done[g.id].at * 1000);
+  const isDone = g => done[g.id] && done[g.id].ver === (MOMS.ver || 7) && same(done[g.id].vids, vidsOfGame(g)) && !(redo[g.id] > done[g.id].at * 1000);
   const ok = games.filter(isDone).sort((a, b) => (done[b.id].at || 0) - (done[a.id].at || 0));
   const bad = games.filter(g => !isDone(g) && fails[g.id] && !/timed out|^(429|50\d)/i.test(fails[g.id].err || ''));
   const wait = games.filter(g => !isDone(g) && !bad.includes(g)).sort((a, b) => (redo[b.id] ? 1 : 0) - (redo[a.id] ? 1 : 0) || (b.playedAt || 0) - (a.playedAt || 0) || b.season - a.season || (b.week || 0) - (a.week || 0));

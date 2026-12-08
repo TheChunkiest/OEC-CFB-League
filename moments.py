@@ -56,7 +56,7 @@ def note(m, **k):
     for key, v in k.items():
         r[key] = r.get(key, 0) + v if key in ('ok', 'bad') else v
 BUSY = (429, 500, 502, 503, 504)
-VER = 6                  # records from older versions aren't shown on the site any more; every game gets redone
+VER = 7                  # records from older versions aren't shown on the site any more; every game gets redone
 DAILY_HOURS = float(os.environ.get('MOMENTS_DAILY_HOURS') or 7.5)   # Google's free YouTube allowance is 8 hours a day
 CHUNK = 10 * 60          # 10-minute pieces (about 6 per game): small enough to watch closely, and a missed score
                          # gets a closer second look. Fixed size: a slow piece goes to another model, it's never cut smaller.
@@ -69,6 +69,7 @@ START = time.time()
 MAX_MOMENTS = 16
 KINDS = {'td': '🏈', 'fg': '🥅', 'safety': '🛡️', 'turnover': '🔄', 'big': '💥', 'stop': '🧱', 'twopt': '✌️', 'final': '🏁', 'other': '⭐'}
 PTS = {'td': 6, 'fg': 3, 'safety': 2}
+KEEP = {'td', 'fg', 'safety', 'twopt', 'turnover', 'final'}   # the only plays listed: scores, turnovers and the end of the game
 
 
 def load(path, default):
@@ -267,33 +268,34 @@ NAME_RULES = ("NAMES: write every player as first initial + last name, exactly l
 
 
 def chunk_prompt(ctx, start, end, extra):
-    return f"""This is part of a livestream of a College Football 27 video game (an online dynasty league), from {start} to {end} seconds into the stream.
+    return f"""This is a {round((end - start) / 60)}-minute clip of a livestream of a College Football 27 video game (an online dynasty league).
+The clip starts at 00:00.
 {ctx}
 {extra}
 Most of a stream is downtime: huddles, play calling, pre-snap, replays, cut-scenes, menus, timeouts, quarter breaks, two-minute
-warnings and talk between plays. Skip all of it. Watch for the RESULT of each play: the scoreboard, the play-result banners and the
-stat graphics that name players and yards. The stream may also show pregame, menus or another game: only report this game.
-Report each play ONCE, at the moment it happens live. Replays, slow-motion, highlight packages and halftime recaps are not new
-plays: skip them. The first 30 seconds of this part may overlap the end of the previous part; report what you see there anyway.
-Report every:
-- touchdown, field goal, safety and two-point try, with the score shown on the scoreboard right after it
-- turnover: interception, lost fumble, turnover on downs
-- big play: a gain of 20+ yards, a sack on 3rd or 4th down, a 4th-down stop, a blocked kick, a long return
-- the end of the game
+warnings and talk between plays. Skip all of it. The stream may also show pregame, menus or another game: only report this game.
+Report each play ONCE, at the moment it happens live. Replays, slow-motion, highlight packages and halftime recaps are not new plays.
+Report ONLY these:
+- touchdowns, field goals, safeties and two-point tries, with the score on the scoreboard right after the play
+- turnovers: interceptions, lost fumbles, turnovers on downs
+- the end of the GAME (the final whistle or final score screen). Not the end of a quarter or half.
+Nothing else: no punts, no ordinary gains, no quarter or half endings.
+For each one, read the scoreboard: the quarter and game clock shown, and the score. If you can't read the score, use null; never guess it.
 {NAME_RULES}
-Also copy any player stat graphic the broadcast shows (e.g. "J. Williams 14/20, 210 YDS, 2 TD").
+Players: list the ones who made a big play here: touchdowns (scored or thrown), gains of 40+ yards, sacks, tackles for loss,
+interceptions, forced or recovered fumbles. Only those plays, no completions, passing yards or other totals.
 Reply with JSON only:
-{{"moments": [{{"t": <seconds from the very start of the stream>, "kind": "td|fg|safety|turnover|big|stop|twopt|final|other",
-"team": "<home|away: the team that made the play>", "q": <quarter 1-4, 5 for OT, or null>, "score": "<away>-<home> after the play, or null",
+{{"moments": [{{"time": "<MM:SS into this clip when the play happened>", "kind": "td|fg|safety|twopt|turnover|final",
+"team": "<home|away: the team that made the play (for a turnover, the team that got the ball)>", "q": <quarter on the scoreboard 1-4, 5 for OT, or null>,
+"clock": "<game clock on the scoreboard, e.g. 4:12, or null>", "score": "<away>-<home> after the play, or null",
 "yards": <yards on the play or null>, "who": ["<F. Last>", ...], "text": "<one short sentence under 14 words, e.g. 'J. Williams 45-yd TD pass to K. Riley'>"}}],
-"players": [{{"name": "<F. Last>", "team": "home|away", "pos": "QB|RB|WR|TE|OL|DL|LB|CB|S|K|P|?", "did": "<what they did here>"}}],
-"stats": [{{"name": "<F. Last>", "team": "home|away", "line": "<the stat graphic, copied>"}}],
+"players": [{{"name": "<F. Last>", "team": "home|away", "pos": "QB|RB|WR|TE|OL|DL|LB|CB|S|K|P|?", "did": "<only the plays above, e.g. '2 TD runs' or 'sack, forced fumble'>"}}],
 "notes": "<2-3 sentences on how this part went>"}}
-If nothing from this game happens in this part, reply {{"moments": [], "players": [], "stats": [], "notes": ""}}."""
+If nothing from this game happens in this clip, reply {{"moments": [], "players": [], "notes": ""}}."""
 
 
 def rescan_prompt(ctx, start, end, extra, side_name, before, after, gap):
-    return f"""This is part of a livestream of a College Football 27 video game, from {start} to {end} seconds into the stream.
+    return f"""This is a {round((end - start) / 60)}-minute clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 {extra}
 Between these times the scoreboard should show {side_name} going from {before} to {after} points ({gap} points), but that scoring
@@ -302,29 +304,45 @@ in this stretch: the kind (touchdown, field goal, safety, two-point try), who ma
 Report the live play, not a replay of it.
 {NAME_RULES}
 Reply with JSON only:
-{{"moments": [{{"t": <seconds from the very start of the stream>, "kind": "td|fg|safety|twopt|other", "team": "home|away", "q": <quarter or null>,
+{{"moments": [{{"time": "<MM:SS into this clip>", "kind": "td|fg|safety|twopt", "team": "home|away", "q": <quarter or null>, "clock": "<game clock or null>",
 "score": "<away>-<home> after the play", "yards": <yards or null>, "who": ["<F. Last>"], "text": "<under 14 words>"}}]}}
 If there's no such play in this stretch, reply {{"moments": []}}."""
 
 
+def secs(v):
+    """'4:12' / '1:04:12' / 252 -> seconds."""
+    if v is None: return None
+    if isinstance(v, (int, float)): return int(v)
+    m = re.match(r'^\s*(?:(\d+):)?(\d{1,3}):(\d{2})\s*$', str(v))
+    if m: return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+    try: return int(float(v))
+    except Exception: return None
+
+
 def clean(raw, vid, start, end, part_len):
-    out = []
+    out, clip = [], end - start
     for x in raw or []:
         if not isinstance(x, dict): continue
-        try: t = int(float(x.get('t')))
-        except Exception: continue
-        if t < start - 60 and 0 <= t <= (end - start) + 60: t += start   # counted from the piece instead of the stream
+        rel = secs(x.get('time'))
+        if rel is None:   # older answer style: seconds from the start of the stream
+            t = secs(x.get('t'))
+            if t is None: continue
+        elif rel <= clip + 30: t = start + rel                                  # time into the clip (what we ask for)
+        elif start <= rel <= end + 30: t = rel                                  # it counted from the start of the stream instead
+        else: continue
         if t < 0 or t > part_len + 30: continue
-        kind = x.get('kind') if x.get('kind') in KINDS else 'other'
+        kind = x.get('kind')
         text = re.sub(r'\s+', ' ', str(x.get('text') or '')).strip()[:110]
-        if not text: continue
+        if kind not in KEEP or not text: continue
+        if kind == 'final' and re.search(r'quarter|half|\b(1st|2nd|3rd|first|second|third)\b', text, re.I): continue   # end of a quarter, not the game
         side = x.get('team') if x.get('team') in ('home', 'away') else None
         q = x.get('q') if isinstance(x.get('q'), int) and 1 <= x.get('q') <= 9 else None
         sc = x.get('score') if isinstance(x.get('score'), str) and re.match(r'^\d+-\d+$', (x.get('score') or '').strip()) else None
         try: yd = int(x.get('yards')) if x.get('yards') is not None else None
         except Exception: yd = None
         who = [fl(n) for n in (x.get('who') or []) if isinstance(n, str) and fl(n)][:3]
-        out.append({'v': vid, 't': max(0, t - 8), 'k': kind, 's': side, 'q': q, 'sc': sc, 'y': yd, 'w': who, 'x': text})
+        clock = str(x.get('clock') or '')[:6] if secs(x.get('clock')) is not None else None
+        out.append({'v': vid, 't': max(0, t - 5), 'k': kind, 's': side, 'q': q, 'c': clock, 'sc': sc, 'y': yd, 'w': who, 'x': text})
     return out
 
 
@@ -352,11 +370,11 @@ def dedupe(ms):
     return keep
 
 
-def combine(ms):
+def combine(ms, mode):
     """Restarted games: when a coach disconnects, the league sometimes restarts the game and adds the scores of both
-    parts for the final. The scoreboard then starts over at 0-0. Each play keeps what the scoreboard showed ('raw'),
-    and 'sc' becomes the running game score (earlier parts added in), so plays line up with the recorded final.
-    Plays after a restart are marked 'rs' (1 = first restart)."""
+    parts for the final; the scoreboard then starts over at 0-0. Only believed when the game notes say so (mode
+    'notes'), or at the start of a new part of a multi-part broadcast (mode 'parts'); never from a single misread score.
+    Each play keeps what the scoreboard showed ('raw'); 'sc' becomes the running game score. Plays after a restart get 'rs'."""
     base, last, seg, vi = [0, 0], (0, 0), 0, None
     for m in sorted(ms, key=lambda m: (m.get('v_i', 0), m['t'])):
         new_part = vi is not None and m.get('v_i', 0) != vi
@@ -364,15 +382,39 @@ def combine(ms):
         sc = m.get('raw') or m.get('sc')
         if sc:
             a, h = (int(x) for x in sc.split('-'))
-            # A clear drop (not one misread digit): the scoreboard started over. Early in a new part, or back near 0-0.
-            if (a < last[0] or h < last[1]) and a + h <= last[0] + last[1] - 3 and (new_part or a + h <= 8):
+            drop = (a < last[0] or h < last[1]) and a + h <= last[0] + last[1] - 3 and a + h <= 8
+            if drop and (mode == 'notes' or (mode == 'parts' and new_part)):
                 base = [base[0] + last[0], base[1] + last[1]]; seg += 1
-            if (a >= last[0] and h >= last[1]) or a + h <= 8:   # a lower reading that isn't a restart is a misread: ignore it
-                last = (a, h)
+            if a >= last[0] and h >= last[1] or (seg and a + h <= 8): last = (a, h)
             m['raw'] = sc
             m['sc'] = f'{base[0] + a}-{base[1] + h}'
         m['_b'] = tuple(base)
         if seg: m['rs'] = seg
+        else: m.pop('rs', None)
+    return ms
+
+
+def tidy(ms, final_a, final_h, mode):
+    """Make the play list make sense: scores only ever go up and never past the recorded final (a reading that breaks
+    that was a misread, so it's dropped rather than shown wrong), quarters only move forward, and only one end of game."""
+    ms = combine(sorted(ms, key=lambda m: (m.get('v_i', 0), m['t'])), mode)
+    if mode and any(m.get('rs') for m in ms) and any(m.get('sc') and (int(m['sc'].split('-')[0]) > final_a or int(m['sc'].split('-')[1]) > final_h) for m in ms):
+        for m in ms: m['sc'] = m.pop('raw', m.get('sc')); m.pop('rs', None)
+        ms = combine(ms, None)   # adding the parts overshoots the final: it wasn't a restart after all
+    last, q_max = (0, 0), 0
+    for m in ms:
+        if m.get('sc'):
+            a, h = (int(x) for x in m['sc'].split('-'))
+            if a < last[0] or h < last[1] or a > final_a or h > final_h: m['sc'] = None; m.pop('raw', None)
+            else: last = (a, h)
+        if m.get('q'):
+            if m['q'] < q_max and not m.get('rs'): m['q'] = None   # a quarter going backwards was misread
+            else: q_max = max(q_max, m['q']) if not m.get('rs') else q_max
+    finals = [m for m in ms if m['k'] == 'final']
+    last_score_t = max((m['t'] for m in ms if m['k'] in PTS or m['k'] == 'twopt'), default=-1)
+    keep_final = finals[-1] if finals and (finals[-1].get('v_i', 0), finals[-1]['t']) >= max(((m.get('v_i', 0), m['t']) for m in ms if m['k'] != 'final'), default=(0, 0)) else None
+    ms = [m for m in ms if m['k'] != 'final' or m is keep_final]
+    if keep_final: keep_final['sc'] = f'{final_a}-{final_h}'; keep_final.pop('raw', None)
     return ms
 
 
@@ -407,7 +449,7 @@ def score_check(ms, final_a, final_h):
 def pick(ms):
     keep = [m for m in ms]
     if len(keep) > MAX_MOMENTS:
-        rank = {'td': 0, 'turnover': 1, 'final': 1, 'fg': 2, 'safety': 2, 'twopt': 3, 'stop': 3, 'big': 4, 'other': 5}
+        rank = {'td': 0, 'final': 0, 'turnover': 1, 'fg': 2, 'safety': 2, 'twopt': 3}
         top = sorted(keep, key=lambda m: (rank.get(m['k'], 5), -(m.get('y') or 0)))[:MAX_MOMENTS]
         keep = [m for m in keep if m in top]
     for m in keep: m.pop('v_i', None)
@@ -428,15 +470,15 @@ Key plays, in order:
 {plays or '(none found)'}
 Players seen making plays:
 {seen_t or '(none listed)'}
-Stat graphics shown on the broadcast:
-{stats_t or '(none)'}
 Notes from watching the broadcast:
 {chr(10).join('- ' + n for n in notes if n) or '(none)'}
 Players already confirmed on these teams (use these exact spellings for the same player):
 {known or '(none yet)'}
 Write a short sports-site recap: 2-3 paragraphs that tell the story of the game and mention only the moments that decided it.
 Confident and fun. Use the coaches' names and the schools. Never mention AI, streams or video. The players are fictional video game
-players: use ONLY the player names above, written as first initial + last name ("J. Williams"), never real-life players.
+players: use ONLY the player names above, never real-life players. In the paragraphs, name players naturally like a sportswriter:
+"J. Williams" or just "Williams" (once it's clear who he is). Don't put a number on anything except scores, touchdowns, sacks,
+turnovers and plays of 40+ yards: no completions, passing or rushing yard totals.
 Reply with JSON only:
 {{"headline": "<under 70 characters, names the winner>",
 "recap": ["<paragraph>", "<paragraph>", "<optional short paragraph>"],
@@ -444,7 +486,7 @@ Reply with JSON only:
 "potg_title": "<the single best play, under 45 characters>",
 "potg": "<one sentence on the play of the game and why it mattered, under 35 words>",
 "players": [{{"name": "<F. Last>", "team": "home|away", "unit": "O|D|ST", "pos": "QB|RB|WR|TE|OL|DL|LB|CB|S|K|P|?",
-  "line": "<just their numbers/plays, under 10 words: e.g. '3 TD passes, 1 INT' or '2 sacks, forced fumble'>", "grade": <1-10>}}],
+  "line": "<only TDs, 40+ yard plays, sacks, tackles for loss and turnovers, under 10 words: e.g. '3 TD passes, 1 INT' or '2 sacks, forced fumble'>", "grade": <1-10>}}],
 "teams": {{"home": {{"good": "<what worked, under 20 words>", "bad": "<where they struggled, under 20 words>"}}, "away": {{"good": "...", "bad": "..."}}}},
 "luck": <-10 to 10: how many points the final margin FLATTERED the home team versus how the game was played; 0 if fair>}}
 List up to 3 offensive and 3 defensive players for EACH team who mattered most (fewer if you didn't see them), best first."""
@@ -620,6 +662,7 @@ def run():
         if q['sec'] >= DAILY_HOURS * 3600:
             print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); {len(todo)} game(s) waiting until midnight Pacific'); save(); return 'stop'
         ctx, extra = make_ctx(g), extra_for(g)
+        rmode = 'notes' if RESTART.search(str(g.get('gameNotes') or '')) else 'parts' if len(vl) > 1 else None
         print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}), {len(vl)} video(s), {total / 60:.0f} min, {left / 60:.0f} min left")
         used_model, size, good = part.get('model') or ranked()[0], CHUNK, 0
 
@@ -674,8 +717,7 @@ def run():
                     ms = clean(out.get('moments'), v, pos, e, L)
                     pl = [p for p in (out.get('players') or []) if isinstance(p, dict) and fl(p.get('name'))][:20]
                     for p in pl: p['name'] = fl(p['name'])
-                    st = [s for s in (out.get('stats') or []) if isinstance(s, dict) and fl(s.get('name')) and s.get('line')][:10]
-                    for s in st: s['name'] = fl(s['name']); s['line'] = str(s['line'])[:80]
+                    st = []
                     part['chunks'][f'{v}@{pos}'] = {'i': i, 'm': ms, 'n': str(out.get('notes') or '')[:600], 'p': pl, 'st': st}
                     part['model'] = used_model
                     q['sec'] += e - pos
@@ -687,7 +729,7 @@ def run():
                     time.sleep(8)   # stay well under the free per-minute token limit
             # ---- score check: watch again where a score went missing ----
             chunks = sorted(part['chunks'].values(), key=lambda c: c['i'])
-            found = combine(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]))
+            found = tidy(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]), int(g['awayScore']), int(g['homeScore']), rmode)
             probs, gaps = score_check(found, int(g['awayScore']), int(g['homeScore']))
             for gp in gaps:
                 if gp.get('end') and early(g):
@@ -714,7 +756,7 @@ def run():
                         b = min(b0, b + RESCAN_MAX - 20)
                     else: b = a + 20
                     save()
-            found = combine(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]))
+            found = tidy(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]), int(g['awayScore']), int(g['homeScore']), rmode)
             probs, _ = score_check(found, int(g['awayScore']), int(g['homeScore']))
         except NotReady as x:
             f = fails.get(gid) or {}

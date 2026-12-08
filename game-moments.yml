@@ -25,7 +25,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}   # optional override: Settings → Secrets and variables → Actions → Variables
-        run: python3 .github/moments.py
+        run: python3 -u .github/moments.py   # -u: show each line in the log right away
       - name: Save
         run: |
           git config user.name "oec-hub-bot"
