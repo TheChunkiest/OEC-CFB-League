@@ -5,7 +5,7 @@ import {
 , loadAI, aiPublished, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=135';
+} from './core.js?v=136';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -197,7 +197,7 @@ function deskBlock() {
 // The note is signed with the commissioner who posted it and when, for the Home page card.
 const deskSig = () => ({ by: auth.profile?.name || '', at: Date.now() });
 const deskValue = () => ST.desk === 'yes' && $('#deskText')?.value.trim() ? { show: true, text: $('#deskText').value.trim(), ...deskSig() } : { show: false, text: '' };
-// A Discord report is either a score (h and a) or a force win (ff = 'home' or 'away').
+// A coach's report (Discord results thread, or src 'site' from the game page) is either a score (h and a) or a force win (ff = 'home' or 'away').
 const hasReport = g => !!(g.reported && (g.reported.ff === 'home' || g.reported.ff === 'away' || (g.reported.h != null && g.reported.a != null)));
 function scoreRows(games, dr) {
   return games.map(g => {
@@ -219,10 +219,10 @@ function scoreRows(games, dr) {
     // Kickoff, the per-game bet lock and the forfeit pick are occasional, so they sit in a dropdown under the scores
     // with a one-line summary of where they stand.
     const sum = [played(g) ? '' : ko ? '🕗 ' + esc(fmtKick(ko, true)) : '🕗 No kickoff set', played(g) ? '' : g.locked ? '🔒 Bets locked' : '🎟️ Bets open', ff ? '⚠️ Forfeit win' : ''].filter(Boolean).join(' · ') || 'Final · mark a forfeit';
-    // A score someone posted in the Discord results thread (read by the notification job): one tap fills it in.
+    // A score a coach reported (Discord results thread or the game page): one tap confirms it or fills it in.
     const rp = !played(g) && hasReport(g) ? g.reported : null;
     const rpTxt = rp && (rp.ff ? `${esc(team(g[rp.ff]).abbr)} force win` : `${esc(team(g.away).abbr)} ${esc(rp.a)}, ${esc(team(g.home).abbr)} ${esc(rp.h)}`);
-    const rep = rp ? `<div class="dsc-rep"><span>💬 Discord${rp.by ? ` · ${esc(rp.by)}` : ''}: <b>${rpTxt}</b></span><button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm &amp; save</button><button class="sm ghost" data-act="useReport" data-g="${esc(g.id)}">Edit</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button></div>` : '';
+    const rep = rp ? `<div class="dsc-rep"><span>${rp.src === 'site' ? '📝 Reported on the hub' : '💬 Discord'}${rp.by ? ` · ${esc(rp.by)}` : ''}: <b>${rpTxt}</b></span><button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm &amp; save</button><button class="sm ghost" data-act="useReport" data-g="${esc(g.id)}">Edit</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button></div>` : '';
     // Game notes for user-vs-user games: a few key plays or big performances, for the AI that watches the broadcast.
     const nv = d && d.n != null ? d.n : (g.gameNotes || ''), uvu = isUserTeam(team(g.home)) && isUserTeam(team(g.away));
     // Shown once a score is typed in (or when there are notes already); a finished game gets a small "+ Notes" link instead.
@@ -304,7 +304,7 @@ function wizard() {
     const g = wizGames(), cur = g.filter(x => x.week === W), late = g.filter(x => x.week < W);
     return `${stepper(1)}<div class="card"><h2>${wkName(W)} results</h2><p class="muted small" style="margin:0">Enter every score as games finish. <b>Save scores now</b> locks those games and grades their bets mid-week; <b>Next</b> moves on to the Top 25 and advancing. Kickoff times, single-game bet locks and forfeits are under <b>Edit</b> on each game.</p>${lg.bettingOpen ? `<div class="row" style="margin-top:8px"><button class="sm ghost" data-act="lockWeek">🔒 Lock every ${wkName(W)} game</button><span class="muted small">Other weeks and the title game stay open.</span></div>` : ''}
 </div>
-      ${(() => { const n = g.filter(x => !played(x) && hasReport(x)).length; return n ? `<div class="notice row spread"><span>💬 ${n} score${n === 1 ? ' was' : 's were'} posted in the Discord results thread.</span><button class="sm gold" data-act="confirmReport" data-g="*">✓ Confirm &amp; save ${n === 1 ? 'it' : 'all ' + n}</button></div>` : ''; })()}
+      ${(() => { const n = g.filter(x => !played(x) && hasReport(x)).length; return n ? `<div class="notice row spread"><span>💬 ${n} score${n === 1 ? ' was' : 's were'} reported by coaches (Discord or the hub).</span><button class="sm gold" data-act="confirmReport" data-g="*">✓ Confirm &amp; save ${n === 1 ? 'it' : 'all ' + n}</button></div>` : ''; })()}
       ${late.length ? `<div class="notice">⚠️ ${late.length} earlier game${late.length === 1 ? ' is' : 's are'} still missing a result. Enter ${late.length === 1 ? 'it' : 'them'} here too.</div>${scoreRows(late, dr)}` : ''}
       ${cur.length ? scoreRows(cur, dr) : '<div class="card empty">No games scheduled this week. Add them on Scores &amp; Schedule, or continue.</div>'}
       <div class="card row spread"><button class="ghost" data-act="wizSave">Save scores now</button><button data-act="wizNext">Next: set up ${nextLbl} →</button></div>`;
@@ -350,7 +350,7 @@ function wizard() {
    videos.json is built by the workflow. Here the commissioner confirms guesses, links anything it missed and
    unlinks mistakes. Choices are saved on the game (video id, or 'none'); "not a game" goes in league.vidIgnore. */
 let VIDS = null, vidsLoading = false;
-function loadVids() { if (VIDS || vidsLoading) return; vidsLoading = true; fetch('videos.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { VIDS = j || { videos: [], links: {} }; if (ST.tab === 'games') render(); }).catch(() => { VIDS = { videos: [], links: {} }; }); }
+function loadVids() { if (VIDS || vidsLoading) return; vidsLoading = true; fetch('videos.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { VIDS = j || { videos: [], links: {} }; if (ST.tab === 'games') render(); else refreshInbox(); }).catch(() => { VIDS = { videos: [], links: {} }; }); }
 // "User vs CPU" broadcasts: a plain list [{ v: videoId, t: [teamIds] }] (a list replaces cleanly when saved).
 const cpuList = () => Array.isArray(L().vidCpu) ? L().vidCpu : [];
 const autoVids = g => { const r = VIDS?.links?.[g.id]; return !r ? [] : Array.isArray(r) ? r : [r]; };
@@ -497,10 +497,52 @@ document.addEventListener('input', e => {
   av.textContent = repIni({ name: g('name'), ini: g('ini') }); av.style.background = c; av.style.color = repInk(c);
   row.querySelector('[data-rk="ini"]').placeholder = repIni({ name: g('name') });
 });
+// ---- Inbox: everything waiting on the commissioner, in one list at the top of This Week ----
+// Reported scores to confirm, earlier games missing a result, AI write-ups to review, finals with no broadcast linked,
+// and two-part broadcasts that may need a restart note. Each row has its one-tap action or a link to where it's done.
+let AIJ = null, aiLoading = false;
+function inboxItems() {
+  const lg = L(), s = lg.season, G = D.games.filter(g => g.season === s && !g.deleted), out = [];
+  const ab = id => esc(team(id).abbr || team(id).name), lbl = g => `${ab(g.away)} @ ${ab(g.home)}`;
+  const gp = id => `index.html#game/${esc(id)}`;
+  G.filter(g => !played(g) && hasReport(g)).forEach(g => { const r = g.reported;
+    out.push({ ic: r.src === 'site' ? '📝' : '💬', t: `${lbl(g)}: ${r.ff ? `${ab(g[r.ff])} force win` : `${ab(g.away)} ${esc(r.a)}, ${ab(g.home)} ${esc(r.h)}`}`,
+      sub: `Reported${r.by ? ' by ' + esc(r.by) : ''} ${r.src === 'site' ? 'on the hub' : 'in Discord'} · ${esc(wkShort(g.week, g.season))}`,
+      act: `<button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button>` }); });
+  if (lg.phase === PHASES.REG) {
+    const late = G.filter(g => (g.type || 'reg') === 'reg' && g.week < lg.week && !played(g) && !hasReport(g));
+    if (late.length) out.push({ ic: '⚠️', t: `${late.length} earlier game${late.length === 1 ? '' : 's'} still need${late.length === 1 ? 's' : ''} a result`, sub: late.slice(0, 4).map(g => `${esc(wkShort(g.week, g.season))} ${lbl(g)}`).join(' · '), act: '<span class="muted small">Enter below ↓</span>' });
+  }
+  const uvu = g => isUserTeam(team(g.home)) && isUserTeam(team(g.away));
+  const fin = G.filter(g => played(g) && !g.forfeit && uvu(g));
+  if (AIJ) fin.filter(g => AIJ.games?.[g.id] && !aiPublished(g, AIJ.games[g.id])).forEach(g => { const r = AIJ.games[g.id], c = r.chk || {};
+    const why = r.clean ? 'Passed every check' : [...(c.probs || []).map(x => 'score check: ' + x), ...(c.names || []), ...(c.unconfirmed ? [`${c.unconfirmed} play${c.unconfirmed === 1 ? '' : 's'} to check`] : [])].join(' · ') || 'Check it first';
+    out.push({ ic: '🤖', t: `AI write-up: ${lbl(g)} ${g.awayScore}-${g.homeScore}`, sub: esc(why), act: `${r.clean ? `<button class="sm gold" data-act="momPub" data-gid="${esc(g.id)}">Publish</button>` : ''}<a class="btn sm ghost" href="${gp(g.id)}" target="_blank">Review ›</a>` }); });
+  if (VIDS) {
+    const nv = fin.filter(g => !vidsOfGame(g).length);
+    if (nv.length) out.push({ ic: '▶', t: `${nv.length} final${nv.length === 1 ? ' has' : 's have'} no broadcast linked`, sub: nv.slice(0, 4).map(lbl).join(' · ') + (nv.length > 4 ? '…' : '') + ' · the AI recap needs one', act: '<button class="sm ghost" data-tab="games">Link ›</button>' });
+    fin.filter(g => vidsOfGame(g).length > 1 && !String(g.gameNotes || '').trim() && !(AIJ && AIJ.games?.[g.id])).forEach(g =>
+      out.push({ ic: '✍️', t: `Note for ${lbl(g)}?`, sub: `${vidsOfGame(g).length} broadcasts: if it was restarted after a lag-out and the scores were added up, say so in its game notes`, act: `<a class="btn sm ghost" href="${gp(g.id)}" target="_blank">Add note ›</a>` }));
+  }
+  return out;
+}
+function inboxData() {
+  if (!AIJ && !aiLoading) { aiLoading = true; loadAI().then(j => { AIJ = j; refreshInbox(); }).catch(() => { AIJ = { games: {} }; }); }
+  if (!VIDS) loadVids();
+}
+function inboxCard() {
+  inboxData();
+  const it = inboxItems();
+  return `<div id="inbox">${it.length ? `<div class="card inbox"><h3 style="margin:0 0 4px">📥 Needs you <span class="inbox-n">${it.length}</span></h3>${it.map(x => `<div class="mom-row"><span class="inbox-ic">${x.ic}</span><div class="small"><b>${x.t}</b><div class="muted">${x.sub}</div></div><span class="row inbox-act">${x.act}</span></div>`).join('')}</div>`
+    : '<div class="card inbox inbox-clear"><span>✅</span> <b>Nothing needs you right now.</b> <span class="muted small">Reported scores, AI write-ups and missing broadcasts show up here.</span></div>'}</div>`;
+}
+// Async loads (ai.json, videos.json) refresh just the inbox and the tab count, so nothing typed below gets wiped.
+function refreshInbox() { const el = document.getElementById('inbox'); if (el) el.outerHTML = inboxCard(); tabBadge(); }
+function tabBadge() { const a = document.querySelector('#tabs [data-tab="advance"]'); if (!a) return; inboxData(); const n = inboxItems().length; a.innerHTML = `This Week${n ? ` <i class="tabn">${n}</i>` : ''}`; }
 const views = {
   advance() {
     const lg = L(), body = views.advanceBody();
-    return sendNowCard() + renamedCard() + picksAdminCard() + openerAdminCard() + body;
+    return inboxCard() + sendNowCard() + renamedCard() + picksAdminCard() + openerAdminCard() + body;
   },
   advanceBody() {
     const lg = L(), s = lg.season;
@@ -918,7 +960,7 @@ const ACT = {
       if (r.ff) { if (f) { f.value = r.ff; f.closest('details')?.setAttribute('open', ''); } if (a) a.value = ''; if (h) h.value = ''; }
       else { if (a) a.value = r.a; if (h) h.value = r.h; if (f) f.value = ''; } });
     try { if (ST.step === 1) collectScores(); } catch (e) { /* a tie is caught again on save */ }   // keep them if the page redraws
-    flash(gs.length ? `Filled in ${gs.length} score${gs.length === 1 ? '' : 's'} from Discord. Check ${gs.length === 1 ? 'it' : 'them'}, then save.` : 'Nothing to fill in.');
+    flash(gs.length ? `Filled in ${gs.length} reported score${gs.length === 1 ? '' : 's'}. Check ${gs.length === 1 ? 'it' : 'them'}, then save.` : 'Nothing to fill in.');
   },
   // One tap: save the Discord-reported score(s) as final, grade their bets and re-price the board, like Save scores.
   async confirmReport(t) {
@@ -935,7 +977,7 @@ const ACT = {
     await batch(ops); await batch(settleOps(ops.map(o => o.id))); await refreshBooks();
     flash(`Saved ${gs.map(txt).join(' · ')}. Bets graded and the board re-priced.`);
   },
-  async dropReport(t) { try { if (ST.step === 1) collectScores(); } catch (e) { } await batch([{ op: 'set', col: 'games', id: t.dataset.g, data: { reported: null } }]); flash('Discord report dismissed.'); },
+  async dropReport(t) { try { if (ST.step === 1) collectScores(); } catch (e) { } await batch([{ op: 'set', col: 'games', id: t.dataset.g, data: { reported: null } }]); flash('Report dismissed.'); },
   async gameLock(t) { const g = D.games.find(x => x.id === t.dataset.g); if (!g) return; const lock = !g.locked;   // decide before saving: the live copy may or may not have updated by the time the save returns
     await batch([{ op: 'set', col: 'games', id: g.id, data: { locked: lock } }]); await syncWinLocks(); flash(`${team(g.away).abbr} @ ${team(g.home).abbr}: bets ${lock ? 'locked' : 'unlocked'}.`); },
   async lockWeek() { const lg = L(), gs = D.games.filter(g => g.season === lg.season && g.week === lg.week && !played(g) && !g.locked); if (!gs.length) return flash('Every game this week is already locked or final.');
@@ -1479,7 +1521,7 @@ function render() {
   syncTeams();
   const kept = {}; KEEP.forEach(id => { const el = document.getElementById(id); if (el) kept[id] = el.value; });
   const T = TABS(); if (!T.some(([k]) => k === ST.tab) && !['coaches', 'ratings', 'top25'].includes(ST.tab)) ST.tab = 'advance';
-  $('#tabs').innerHTML = T.map(([k, l]) => `<a href="#" data-tab="${k}" class="${k === ST.tab ? 'on' : ''}">${l}</a>`).join('');
+  $('#tabs').innerHTML = T.map(([k, l]) => `<a href="#" data-tab="${k}" class="${k === ST.tab ? 'on' : ''}">${l}</a>`).join(''); tabBadge();
   $('#sub').textContent = `${L().season} · ${weekLabel()}${DEMO ? ' · DEMO (changes are not saved)' : ''}`;
   $('#panel').innerHTML = (ST.msg ? `<div class="notice">${esc(ST.msg)}</div>` : '') + (['advance', 'games', 'betting'].includes(ST.tab) ? statusBar() : '') + views[ST.tab]();
   nameFields($('#panel'));

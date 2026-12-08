@@ -13,7 +13,25 @@ service cloud.firestore {
     // League data: everyone can read, only the commissioner can change it.
     match /meta/{doc} { allow read: if true; allow write: if isCommish(); }
     match /teams/{id} { allow read: if true; allow write: if isCommish(); }
-    match /games/{id} { allow read: if true; allow write: if isCommish(); }
+    match /games/{id} {
+      allow read: if true;
+      allow create, delete: if isCommish();
+      allow update: if isCommish() || coachReport();
+    }
+    // A coach can report the final of his own unplayed game from the site (the same "reported" field the Discord
+    // results thread fills in). Nothing is graded: the commissioner confirms it on Commissioner Tools.
+    function coachReport() {
+      let d = request.resource.data;
+      let r = d.reported;
+      let t = userDoc().data.teamId;
+      return hasProfile() && t != '' && (resource.data.home == t || resource.data.away == t)
+        && resource.data.get('homeScore', null) == null
+        && d.diff(resource.data).affectedKeys().hasOnly(['reported', 'upd'])
+        && r is map && r.keys().hasOnly(['h', 'a', 'ff', 'by', 'at', 'src', 'uid'])
+        && r.src == 'site' && r.uid == request.auth.uid && r.by is string && r.by.size() <= 40 && r.at is int
+        && ((r.keys().hasAll(['h', 'a']) && !r.keys().hasAny(['ff']) && r.h is int && r.a is int && r.h >= 0 && r.a >= 0 && r.h <= 199 && r.a <= 199 && r.h != r.a)
+          || (r.keys().hasAll(['ff']) && !r.keys().hasAny(['h', 'a']) && r.ff in ['home', 'away']));
+    }
     match /history/{id} { allow read: if true; allow write: if isCommish(); }
 
     // Coach profiles. New sign-ups start unlinked; only the commissioner links teams or grants roles.

@@ -272,6 +272,7 @@ jobs:
               def uid_of(tid): tname(tid); return (teams.get(tid) or {}).get('uid')
 
               devices = None
+              commish_r = None
               def devs():
                   nonlocal devices
                   if devices is None: devices = [d for d in docs_auth('push')]
@@ -1756,6 +1757,22 @@ jobs:
                                            link.replace('index.html', '') + 'admin.html#rep', uids=commish, tag='rep' + g['id'], default=True)
                     except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('discord results skipped:', repr(e)[:200])
+                # Scores coaches reported on the hub (the "Report the final" box on their game page): the commissioner hears
+                # about each new one once, like a score posted in the Discord results thread. One small read per run.
+                try:
+                    since_r = int(st.get('siteRep') or now)
+                    st['siteRep'] = since_r
+                    newr = [g for g in query('games', 'reported.at', 'GREATER_THAN', since_r)
+                            if (g.get('reported') or {}).get('src') == 'site' and g.get('homeScore') is None and not g.get('deleted')]
+                    for g in sorted(newr, key=lambda g: int((g.get('reported') or {}).get('at') or 0)):
+                        r = g['reported']; by = str(r.get('by') or '')
+                        txt = (f"{ab(g.get(r['ff']))} force win over {ab(g.get('away' if r['ff'] == 'home' else 'home'))}" if r.get('ff') in ('home', 'away')
+                               else f"{ab(g.get('away'))} {r.get('a')}, {ab(g.get('home'))} {r.get('h')}")
+                        if commish_r is None: commish_r = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
+                        to('reports', '📝 Score reported on the hub', txt + (f' (from {by})' if by else '') + '. Tap to confirm it.',
+                           link.replace('index.html', '') + 'admin.html#rep', uids=commish_r, tag='rep' + g['id'], default=True)
+                        st['siteRep'] = max(int(st['siteRep']), int(r.get('at') or 0))
+                except Exception as e: print('hub score reports skipped:', repr(e)[:200])
                 # Welcome message for devices that just turned notifications on (confirms it works)
                 for d in query('push', 'welcomed', 'EQUAL', False):
                     push(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')

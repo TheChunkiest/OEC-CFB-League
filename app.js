@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=135';
+} from './core.js?v=136';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -29,6 +29,12 @@ const PAGE_META = {
   vote: ['Voting', 'Game of the Week, season awards and preseason picks.'], history: ['History', 'Every team, champions, awards and every coach\'s career.'],
   rules: ['Rules', 'How the league and the sportsbook work.'], account: ['Account', 'Your login, notifications and settings.'] };
 const NAV = HUBS.map(h => [h[0], h[1]]);
+// Phones get the long, season-long sections folded; tablets and desktops keep them open. Whatever the viewer opens or
+// closes is remembered for the visit (pages redraw often).
+const wideScreen = () => { try { return matchMedia('(min-width: 900px)').matches; } catch (e) { return false; } };
+const foldOpen = (k, def = wideScreen()) => UI.fold && k in UI.fold ? UI.fold[k] : def;
+const fold = (k, title, right, body, def) => `<details class="fold" data-fold="${esc(k)}"${foldOpen(k, def) ? ' open' : ''}><summary><h2>${title}</h2><span class="fold-sum">${right}</span><span class="fold-go" aria-hidden="true">›</span></summary>${body}</details>`;
+document.addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details[data-fold]')) (UI.fold ||= {})[d.dataset.fold] = d.open; }, true);
 const UI = { stSort: { key: 'place', dir: 1 }, prSort: { key: 'rank', dir: 1 }, prUsers: false, oddsSort: { key: 'titlePct', dir: -1 }, lbSort: { key: 'place', dir: 1 }, wkSort: { key: 'ts', dir: -1 }, metric: 'titlePct', acct: 'login', slip: null, msg: '', betWeek: null, mode: 'single', legs: [] };
 
 /* ---------- small renderers ---------- */
@@ -627,17 +633,21 @@ const PAGES = {
     const lb = UI.lbSort, ws = UI.wkSort;
     const board0 = bettors().map(u => ({ u, b: bankroll(u.id) })).sort((a, b) => b.b.net - a.b.net || b.b.balance - a.b.balance)   // same order as Betting Leaders on Home
       .map((x, i) => ({ ...x, place: i + 1, name: x.u.name, rec: x.b.w + x.b.l ? x.b.w / (x.b.w + x.b.l) : 0, net: x.b.net, roi: x.b.risked ? x.b.net / x.b.risked : -Infinity, balance: x.b.balance }));
-    const board = sortRows(board0, lb, { rec: r => r.rec * 1000 + r.b.w });
+    const board1 = sortRows(board0, lb, { rec: r => r.rec * 1000 + r.b.w });
+    // Top 5 (plus you, if you're further down) until "Show all" is tapped; sorting a column shows everyone.
+    const lbAll = UI.more?.lb || lb.key !== 'place' || board1.length <= 7;
+    const board = lbAll ? board1 : board1.filter((x, i) => i < 5 || (me && x.u.id === me.id));
     html += `<h2>Season ${seasonNum()} Leaderboard</h2><p class="h2sub">Ranked by net profit. Tap a column to sort.</p><div class="card"><div class="tablewrap"><table><tr>${sortTh(lb, 'place', '#', '', 'lbSort')}${sortTh(lb, 'name', 'Coach', '', 'lbSort')}${sortTh(lb, 'rec', 'W-L-P', 'num hide-xs', 'lbSort')}${sortTh(lb, 'net', 'Net', 'num', 'lbSort')}${sortTh(lb, 'roi', 'ROI', 'num hide-sm', 'lbSort')}${sortTh(lb, 'balance', 'Balance', 'num', 'lbSort')}</tr>
       ${board.map(x => `<tr class="${me && me.id === x.u.id ? 'me' : ''}"><td class="rank">${x.place}</td><td>${x.u.teamId ? `<a href="#coach/${slug(x.u.name)}">${esc(x.u.name)}</a>` : esc(x.u.name)} ${artifactIcons(x.u.id, s, 3)} <span class="muted small hide-sm">${x.u.teamId ? esc(team(x.u.teamId).name) : 'Spectator'}</span>${subSm(x.u.teamId ? esc(team(x.u.teamId).name) : 'Spectator')}</td><td class="num hide-xs">${x.b.w}-${x.b.l}-${x.b.p}</td><td class="num ${x.b.net >= 0 ? 'win' : 'loss'}">${x.b.net >= 0 ? '+' : ''}${x.b.net.toLocaleString()}</td><td class="num hide-sm">${x.b.risked ? Math.round(x.b.net / x.b.risked * 100) + '%' : '–'}</td><td class="num"><b>${x.b.balance.toLocaleString()}</b></td></tr>`).join('')}
-    </table></div></div>`;
+    </table></div>${lbAll ? '' : `<button class="showall" data-more="lb">Show all ${board1.length} ›</button>`}</div>`;
     // Potential payout = stake back + profit (boost included). Pushes and voids just return the stake.
     const payOf = w => w.status === 'push' || w.status === 'void' ? w.stake : w.status === 'cashed' ? w.stake + (w.payout || 0) : w.stake + winProfit(w);
     const payCell = w => { const v = payOf(w).toLocaleString(); return w.status === 'lost' ? `<s class="muted">${v}</s>` : w.status === 'won' || w.status === 'cashed' ? `<b class="win">${v}</b>` : w.status === 'push' || w.status === 'void' ? `${v}<div class="show-xs muted small">${w.status === 'void' ? 'refunded' : 'push'}</div>` : v; };
     const STO = { open: 0, won: 1, cashed: 1.5, push: 2, void: 3, lost: 4 };
     const wk = sortRows(D.wagers.filter(w => w.season === s && w.week === L.week), ws,
       { coach: w => (w.coach || '').toLowerCase(), bet: w => wagerLabel(w).toLowerCase(), ts: w => w.ts || 0, stake: w => w.stake, payout: payOf, status: w => STO[w.status] ?? 9 });
-    if (wk.length) html += `<h2>Bets Placed This Week</h2><p class="h2sub">Every bet the league has placed for ${esc(weekLabel())}.</p><div class="card"><div class="tablewrap"><table class="bets"><tr>${sortTh(ws, 'coach', 'Coach', '', 'wkSort')}${sortTh(ws, 'bet', 'Bet', '', 'wkSort')}${sortTh(ws, 'ts', 'Placed', 'hide-sm', 'wkSort')}${sortTh(ws, 'stake', 'Stake', 'num', 'wkSort')}${sortTh(ws, 'payout', 'Payout', 'num', 'wkSort')}${sortTh(ws, 'status', 'Status', 'num hide-xs', 'wkSort')}</tr>${wk.map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${esc(wagerLabel(w))}${legsHtml(w)}${subSm(fmtTime(w.ts))}</td><td class="muted small hide-sm">${fmtTime(w.ts)}</td><td class="num">${w.stake}</td><td class="num">${payCell(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div></div>`;
+    const wkAll = UI.more?.wk || ws.key !== 'ts' || wk.length <= 8;
+    if (wk.length) html += `<h2>Bets Placed This Week</h2><p class="h2sub">Every bet the league has placed for ${esc(weekLabel())}.</p><div class="card"><div class="tablewrap"><table class="bets"><tr>${sortTh(ws, 'coach', 'Coach', '', 'wkSort')}${sortTh(ws, 'bet', 'Bet', '', 'wkSort')}${sortTh(ws, 'ts', 'Placed', 'hide-sm', 'wkSort')}${sortTh(ws, 'stake', 'Stake', 'num', 'wkSort')}${sortTh(ws, 'payout', 'Payout', 'num', 'wkSort')}${sortTh(ws, 'status', 'Status', 'num hide-xs', 'wkSort')}</tr>${(wkAll ? wk : wk.slice(0, 6)).map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${esc(wagerLabel(w))}${legsHtml(w)}${subSm(fmtTime(w.ts))}</td><td class="muted small hide-sm">${fmtTime(w.ts)}</td><td class="num">${w.stake}</td><td class="num">${payCell(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div>${wkAll ? '' : `<button class="showall" data-more="wk">Show all ${wk.length} bets ›</button>`}</div>`;
     return html;
   },
 
@@ -685,7 +695,7 @@ const PAGES = {
     const place = past && sc ? seasonPlaces(s).places[sc.toLowerCase()] : null;
     const coachLine = past ? (sc ? `Coach <a href="#coach/${slug(sc)}">${esc(sc)}</a>` : 'CPU') : isUserTeam(t) ? `Coach <a href="#coach/${slug(t.coach)}">${esc(t.coach)}</a>` : 'CPU';
     const tAw = (D.history.find(h => h.season === s)?.awards || []).filter(a => a.team === id);
-    return `<p><a href="#history">← History</a></p>
+    return `<p><a href="#history/teams">← Teams</a></p>
       ${seasonsOf.length > 1 ? `<div class="bfilters">${seasonsOf.map(x => `<a class="bfilter${x === s ? ' on' : ''}" href="#team/${esc(id)}${x === cur ? '' : '/' + x}">S${seasonNum(x)} <span>${x}</span></a>`).join('')}</div>` : ''}
       <div class="card" style="border-left:6px solid ${esc(teamColor(t))}"><h2>${pr ? '#' + pr.rank + ' ' : ''}${esc(t.name)}${past ? ` <span class="muted" style="font-size:.7em">· Season ${seasonNum(s)}</span>` : ''}</h2>
         <div class="muted">${esc(past ? (seasonMembers(s).has(t.id) ? D.league.conference : t.conf) : t.conf)}${divOf(t, s) && !past ? ' ' + esc(divOf(t, s)) : ''} · ${coachLine}${champ ? ' · <span class="tag gold">🏆 League champion</span>' : ccg ? ' · <span class="tag">Title game</span>' : ''}</div>
@@ -717,7 +727,7 @@ const PAGES = {
     const teamAwards = D.history.flatMap(h => { const se = seasons.find(x => x.season === h.season); return se ? (h.awards || []).filter(a => a.team && se.teams.includes(a.team)).map(a => ({ h, a })) : []; }).sort((x, y) => y.h.season - x.h.season);
     const finishTag = f => f === 'champ' ? '<span class="tag gold">🏆 Champion</span>' : f === 'runner' ? '<span class="tag">Runner-up</span>' : '';
     const placeTag = x => { if (x.finish) return finishTag(x.finish); const P = seasonPlaces(x.season), p = P.places[String(name).toLowerCase()]; return p ? `<span class="place">${ordinal(p)}</span> <span class="muted small">of ${P.n}${P.final ? '' : ' · so far'}</span>` : '<span class="muted">–</span>'; };
-    let html = `<p><a href="#history">← History</a></p>
+    let html = `<p><a href="#history/coaches">← Coaches</a></p>
       <div class="card" ${t ? `style="border-left:6px solid ${esc(teamColor(t))}"` : ''}><h2 style="margin-top:0">Coach ${esc(name)}</h2>
         <div class="muted">${t ? 'Current team: ' + chip(t.id) : 'Not currently coaching in the league'}</div>
         ${stops.length ? `<div class="cpath">${stops.map(p => `<span class="cstop">${chip(p.team, { abbr: true, rank: false, season: p.to })}<em>${seasonNum(p.from) === seasonNum(p.to) ? 'S' + seasonNum(p.from) : `S${seasonNum(p.from)}–${seasonNum(p.to)}`}</em></span>`).join('<span class="carr">→</span>')}</div>` : ''}
@@ -800,7 +810,7 @@ const PAGES = {
     // Season awards
     const A = L.awards || {};
     html += `<h2 id="awards-ballot">${s} Season Awards</h2>`;
-    if (!A.open) html += `<div class="card empty">Awards voting opens during conference championship week and closes after bowl season.${D.history.find(h => h.season === s) ? ' <a href="#history">See this season\'s winners →</a>' : ''}</div>`;
+    if (!A.open) html += `<div class="card empty">Awards voting opens during conference championship week and closes after bowl season.${D.history.find(h => h.season === s) ? ' <a href="#history/awards">See this season\'s winners →</a>' : ''}</div>`;
     else {
       const ballot = D.ballots.find(b => b.season === s && b.uid === me?.id) || { picks: {} }, P = ballot.picks || {}, dis = canVote ? '' : 'disabled';
       const confTeams = leagueTeams().slice().sort((x, y) => x.name.localeCompare(y.name));
@@ -823,7 +833,7 @@ const PAGES = {
 
 
 
-  history() {
+  history(sec) {
     // Coaching Carousel: where every coach was each season, with their record.
     const carousel = C => {
       const seas = [...new Set(D.games.filter(played).map(g => g.season))].sort((a, b) => a - b); if (!seas.length) return '';
@@ -843,11 +853,16 @@ const PAGES = {
         <div class="cr-coach">🏆 ${h.champCoach && h.champCoach !== 'CPU' ? `Coach <b>${esc(h.champCoach)}</b>` : 'CPU'}${h.runnerCoach ? ` over ${esc(h.runnerCoach)}` : ''}</div>${h.notes ? `<small>${esc(h.notes)}</small>` : ''}</div>${g ? '<span class="go" aria-hidden="true">›</span>' : ''}`;
       return g ? `<a class="champrow" href="#game/${esc(g.id)}" style="--wc:${esc(teamColor(W))}">${inner}</a>` : `<div class="champrow" style="--wc:${esc(teamColor(W))}">${inner}</div>`;
     };
-    return PAGES.teamsGrid() + `<h2>League Champions</h2><p class="h2sub">Every League Title game winner. Tap one for the game.</p><div class="champlist">${H.length ? H.map(champRow).join('') : '<div class="card muted">No completed seasons yet.</div>'}</div>
-      ${recordBookHtml()}
-      ${seasonAwardsCard(H)}
-      ${coachBoard()}
-      ${carousel(C)}`;
+    // One section at a time (the page used to be one very long scroll), each with its own link: #history/records etc.
+    const SECS = [['teams', 'Teams'], ['champs', 'Champions'], ['records', 'Records'], ['awards', 'Awards'], ['coaches', 'Coaches']];
+    const k = SECS.some(([x]) => x === sec) ? sec : 'teams';
+    const nav = `<div class="fchips histnav" role="tablist" aria-label="History sections">${SECS.map(([x, l]) => `<a role="tab" class="fchip${x === k ? ' on' : ''}" href="#history/${x}" aria-selected="${x === k}">${l}</a>`).join('')}</div>`;
+    const body = k === 'champs' ? `<h2>League Champions</h2><p class="h2sub">Every League Title game winner. Tap one for the game.</p><div class="champlist">${H.length ? H.map(champRow).join('') : '<div class="card muted">No completed seasons yet.</div>'}</div>`
+      : k === 'records' ? recordBookHtml() || '<div class="card empty">No records yet.</div>'
+      : k === 'awards' ? seasonAwardsCard(H) || '<div class="card empty">No season awards yet.</div>'
+      : k === 'coaches' ? coachBoard() + carousel(C)
+      : PAGES.teamsGrid();
+    return nav + body;
   },
 
   rules() {
@@ -960,6 +975,7 @@ function betRows(g) {
   const row = (t, side) => { const rk = rankOf(t.id, g.season, g.week), c = isUserTeam(t) ? t.coach : 'CPU';
     return `<div class="bgrow">${sideLbl(g, side)}${teamPlate(t)}<span class="bugteam"><b>${rk ? `<span class="rk">#${rk}</span> ` : ''}${esc(t.name)}</b><span>${c && c !== 'CPU' ? 'Coach ' + esc(c) : 'CPU'}</span></span>${p ? `<span class="bgpct"><b>${side === 'home' ? p.h : p.a}%</b><small>to win</small></span>` : ''}</div>`; };
   const ko = kickoffOf(g);
+  const ttOn = UI.tt && g.id in UI.tt ? UI.tt[g.id] : wideScreen() || UI.legs.some(x => x.gameId === g.id && (x.market === 'tth' || x.market === 'tta'));
   return `<div class="bgame card${isG || champ || op ? ' feat' : ''}${own ? ' own' : ''}">
     ${strip.length || tags ? `<div class="bugstrip">${strip.join('')}${tags}</div>` : ''}
     <a class="bghead" href="#game/${esc(g.id)}">${row(a, 'away')}${row(h, 'home')}</a>
@@ -969,8 +985,8 @@ function betRows(g) {
       <div class="bgcol"><span class="bgh">Moneyline${op ? ' <i class="bgboost">+' + Math.round((OPENER_BOOST - 1) * 100) + '%</i>' : ''}</span>${b('ml', 'away', esc(a.abbr), l.mlAway, mlx)}${b('ml', 'home', esc(h.abbr), l.mlHome, mlx)}</div>
       <div class="bgcol"><span class="bgh">Total</span>${b('total', 'over', 'Over ' + l.total, juiceOf(l, 'total', 'over'))}${b('total', 'under', 'Under ' + l.total, juiceOf(l, 'total', 'under'))}</div>
     </div>
-    ${l.ttHome != null ? `<div class="bgtt">${[['tta', a, l.ttAway], ['tth', h, l.ttHome]].map(([m, t, v]) => `<div class="bgttrow"><span class="bgh">${esc(t.abbr)} team total</span>${b(m, 'over', 'O ' + v, juiceOf(l, m, 'over'))}${b(m, 'under', 'U ' + v, juiceOf(l, m, 'under'))}</div>`).join('')}</div>` : ''}
-    <div class="bugfoot"><span>${esc(gWeek(g))} · ${ko ? '🕗 ' + esc(fmtKick(ko, true)) : 'Kickoff not set'}${g.lines ? '' : ' · projected'}</span><a class="bugopen" href="#game/${esc(g.id)}">Preview ›</a></div></div>`;
+    ${l.ttHome != null ? (ttOn ? `<div class="bgtt">${[['tta', a, l.ttAway], ['tth', h, l.ttHome]].map(([m, t, v]) => `<div class="bgttrow"><span class="bgh">${esc(t.abbr)} team total</span>${b(m, 'over', 'O ' + v, juiceOf(l, m, 'over'))}${b(m, 'under', 'U ' + v, juiceOf(l, m, 'under'))}</div>`).join('')}</div>` : '') : ''}
+    <div class="bugfoot"><span>${ko ? '🕗 ' + esc(fmtKick(ko, true)) : 'Kickoff not set'}${g.lines ? '' : ' · projected'}</span>${l.ttHome != null ? `<button class="bgtt-tog" data-tt="${esc(g.id)}" aria-expanded="${ttOn}">Team totals <span aria-hidden="true">${ttOn ? '▴' : '▾'}</span></button>` : ''}<a class="bugopen" href="#game/${esc(g.id)}">Preview ›</a></div></div>`;
 }
 function myWagersHtml(me, s, open) {
     let myW = '';
@@ -995,8 +1011,8 @@ function myWagersHtml(me, s, open) {
 function futuresSection() {
   const L = D.league, n = seasonNum();
   const board = futuresBoard();
-  let h = `<h2>Season ${n} League Champion</h2>`;
-  if (!board.length) return h + `<div class="card empty">Futures are open during the regular season. ${L.phase === PHASES.PRE ? 'They open when the season is published.' : 'Betting has closed for this season; open bets settle when the championship is decided.'}</div>`;
+  let h = '';
+  if (!board.length) return `<h2>Season ${n} League Champion</h2>` + `<div class="card empty">Futures are open during the regular season. ${L.phase === PHASES.PRE ? 'They open when the season is published.' : 'Betting has closed for this season; open bets settle when the championship is decided.'}</div>`;
   // Closed for the title game: either this device already has the game, or the league says futures are shut.
   const open = champOpen() && futuresPosted(), set = titleSet() || (L.futures && L.futures.season === L.season && L.futures.open === false && L.phase === PHASES.REG);
   const live = board.filter(r => r.odds != null), dead = board.filter(r => r.odds == null);
@@ -1006,12 +1022,14 @@ function futuresSection() {
     ${live.map(r => { const t = team(r.id); return `<tr class="${myTeam()?.id === r.id ? 'me' : ''}"><td>${chip(r.id)} <span class="muted small">${isUserTeam(t) ? esc(t.coach) : 'CPU'}</span></td><td class="num">${pctStr(r.p)}</td>
       <td class="num">${open && r.id !== myTeam()?.id ? `<button class="pick${UI.mode === 'parlay' && UI.legs.some(x => x.market === 'future' && x.pick === r.id) ? ' sel' : ''}" data-fut="${esc(r.id)}"><b>${fmtOdds(r.odds)}</b></button>` : `<b>${fmtOdds(r.odds)}</b>`}</td></tr>`; }).join('')}
     </table></div>${deadLine(dead.filter(r => r.out), 'Eliminated')}${deadLine(dead.filter(r => !r.out), 'Off the board')}${open ? '' : set ? `<p class="muted small">🔒 Closed: the title game is set${(() => { const c = D.games.find(g => g.season === L.season && g.type === 'ccg'); return c ? ' (' + esc(team(c.away).abbr || team(c.away).name) + ' vs ' + esc(team(c.home).abbr || team(c.home).name) + ')' : ''; })()}, so bet its moneyline instead. Open bets still pay when it's final.</p>` : futuresOpen() ? '<p class="muted small">Futures odds open once the commissioner posts this week\'s lines.</p>' : '<p class="muted small">Betting is locked right now.</p>'}</div>`;
-  return h;
+  const fav = live.slice().sort((x, y) => (y.p || 0) - (x.p || 0))[0];
+  const picked = UI.mode === 'parlay' && UI.legs.some(x => x.market === 'future');
+  return fold('futures', `Season ${n} League Champion`, fav ? `${esc(team(fav.id).abbr || team(fav.id).name)} ${fmtOdds(fav.odds)} fav · ${live.length} teams` : '', h, wideScreen() || picked);
 }
 function winsSection() {
   const L = D.league, rows = winsBoard();
-  let h = `<h2>Season ${seasonNum()} Win Totals</h2><p class="h2sub">Over or under each team's regular-season win total. It settles as soon as the result is locked in.</p>`;
-  if (!rows.length) return h + `<div class="card empty">Win totals are open during the regular season.</div>`;
+  let h = `<p class="h2sub">Over or under each team's regular-season win total. It settles as soon as the result is locked in.</p>`;
+  if (!rows.length) return `<h2>Season ${seasonNum()} Win Totals</h2>` + h + `<div class="card empty">Win totals are open during the regular season.</div>`;
   const open = futuresOpen() && winsPosted();
   const btn = (r, pick) => { const o = r.o; if (!o) return ''; const odds = pick === 'over' ? o.over : o.under;
     return open && r.id !== myTeam()?.id ? `<button class="pick${UI.mode === 'parlay' && UI.legs.some(x => x.market === 'wins' && x.team === r.id && x.pick === pick) ? ' sel' : ''}" data-wins="${esc(r.id)}|${pick}">${pick === 'over' ? 'O' : 'U'} ${o.line} <b>${fmtOdds(odds)}</b></button>` : `${pick === 'over' ? 'O' : 'U'} ${o.line} <b>${fmtOdds(odds)}</b>`; };
@@ -1021,7 +1039,8 @@ function winsSection() {
     ${live.map(r => `<tr class="${myTeam()?.id === r.id ? 'me' : ''}"><td>${chip(r.id)} <span class="muted small hide-sm">${esc(team(r.id).coach || '')}</span>${subSm(`${esc(team(r.id).coach || '')} · ${r.w}-${regRec(r.id).l} · proj ${r.proj.toFixed(1)}`)}</td><td class="num hide-sm">${r.w}-${(regRec(r.id)).l}</td><td class="num hide-sm">${r.proj.toFixed(1)}</td>
       <td class="num">${btn(r, 'over')}</td><td class="num">${btn(r, 'under')}</td></tr>`).join('')}
     </table></div>${dead.length ? `<div class="offboard"><span>Off the board</span>${dead.map(r => chip(r.id, { abbr: true, rank: false })).join('')}</div>` : ''}${open ? '' : futuresOpen() ? '<p class="muted small">Win totals open once the commissioner posts this week\'s lines.</p>' : '<p class="muted small">Betting is locked right now.</p>'}</div>`;
-  return h;
+  const picked = UI.mode === 'parlay' && UI.legs.some(x => x.market === 'wins');
+  return fold('wins', `Season ${seasonNum()} Win Totals`, `${live.length} teams`, h, wideScreen() || picked);
 }
 function regRec(tid) {
   let w = 0, l = 0;
@@ -1862,6 +1881,37 @@ function kickSlot(k) {
 }
 // Coach-vs-coach challenge on a game page. Kept small: one tap to offer, one tap to answer, and it settles itself
 // from the final score (no commissioner work).
+// Report the final: either coach of an unplayed game this season can send the score from the game page. It lands on
+// Commissioner Tools (and his phone) the same way a score posted in the Discord results thread does; he confirms it.
+const myGame = g => { const me = auth.profile; return !!(me && me.teamId && g && (g.home === me.teamId || g.away === me.teamId)); };
+const reportTxt = (g, r) => r.ff ? `${team(g[r.ff]).abbr || team(g[r.ff]).name} force win` : `${team(g.away).abbr || team(g.away).name} ${r.a}, ${team(g.home).abbr || team(g.home).name} ${r.h}`;
+function reportCard(g) {
+  if (!myGame(g) || played(g) || g.season !== D.league.season) return '';
+  const r = g.reported && (g.reported.ff || (g.reported.h != null && g.reported.a != null)) ? g.reported : null;
+  const A = team(g.away), H = team(g.home), open = UI.rptOpen === g.id;
+  const form = `<div class="rpt-form"><div class="rpt-row"><label><span>${esc(A.abbr || A.name)}</span><input id="rptA" type="number" inputmode="numeric" min="0" max="199" value="${r && !r.ff ? esc(r.a) : ''}" placeholder="–"></label>
+      <span class="rpt-at">${g.neutral ? 'vs' : '@'}</span><label><span>${esc(H.abbr || H.name)}</span><input id="rptH" type="number" inputmode="numeric" min="0" max="199" value="${r && !r.ff ? esc(r.h) : ''}" placeholder="–"></label></div>
+    <label class="rpt-ff">Force win? <select id="rptFF"><option value="">No, we played it</option><option value="away"${r?.ff === 'away' ? ' selected' : ''}>${esc(A.name)} force win</option><option value="home"${r?.ff === 'home' ? ' selected' : ''}>${esc(H.name)} force win</option></select></label>
+    <div class="row"><button class="gold" data-act="reportFinal" data-gid="${esc(g.id)}">Send to the commissioner</button>${r ? '<button class="ghost" data-act="reportCancel">Never mind</button>' : ''}</div><p id="rptMsg" class="muted small" style="margin:6px 0 0"></p></div>`;
+  if (r && !open) return `<div class="card rptcard"><div class="rpt-head"><span class="rpt-ic">📝</span><div><b>Final reported: ${esc(reportTxt(g, r))}</b><div class="muted small">${r.by ? `By ${esc(r.by)}${r.src === 'site' ? '' : ' in Discord'} · ` : ''}waiting for the commissioner to confirm it.</div></div><button class="sm ghost" data-act="reportEdit" data-gid="${esc(g.id)}">Change</button></div></div>`;
+  return `<details class="card rptcard"${open || r ? ' open' : ''}><summary><span class="rpt-ic">🏁</span><b>Done playing? Report the final</b></summary><p class="muted small" style="margin:6px 0 8px">The commissioner gets it right away and confirms it. Bets are graded when he does.</p>${form}</details>`;
+}
+async function reportFinal(gid) {
+  const g = D.games.find(x => x.id === gid), me = auth.profile; if (!g || !myGame(g) || played(g)) return;
+  const ff = $('#rptFF').value, a = $('#rptA').value.trim(), h = $('#rptH').value.trim(), msg = $('#rptMsg');
+  let r;
+  if (ff) r = { ff };
+  else {
+    if (a === '' || h === '') return msg.textContent = 'Enter both scores (or pick a force win).';
+    if (+a === +h) return msg.textContent = "College games can't end tied. Check the scores.";
+    if (+a < 0 || +h < 0 || +a > 199 || +h > 199 || !Number.isInteger(+a) || !Number.isInteger(+h)) return msg.textContent = 'Those scores look off.';
+    r = { a: +a, h: +h };
+  }
+  try {
+    await batch([{ op: 'update', col: 'games', id: gid, data: { reported: { ...r, by: String(me.name || '').slice(0, 40), at: Date.now(), src: 'site', uid: me.id } } }]);
+    UI.rptOpen = null; route();
+  } catch (e) { msg.textContent = friendlyError(e); }
+}
 function challengeCard(g) {
   const c = challengeOf(g.id), me = auth.profile, mine = me && me.teamId && (me.teamId === g.home || me.teamId === g.away);
   const nm = uid => (D.users.find(u => u.id === uid) || {}).name || 'Coach', amt = c && Number(c.amount).toLocaleString();
@@ -2203,7 +2253,7 @@ function offseasonAwardsCard() {
   const L = D.league; if (L.phase !== PHASES.PRE) return '';
   const h = D.history.find(x => x.season === L.season); if (!h || !(h.awards || []).length) return '';
   const champ = h.champTeam ? `<div class="awchamp">🏆 <b>League Champion:</b> ${chip(h.champTeam, { season: h.season, rank: false })}${h.champCoach && h.champCoach !== 'CPU' ? ` · <a href="#coach/${slug(h.champCoach)}">${esc(h.champCoach)}</a>` : ''}</div>` : '';
-  return `<div class="card gotw awhome"><span class="ribbon">🏆 Season ${seasonNum(h.season)} Awards · ${h.season}</span>${champ}${awardsTable(h)}<p class="small" style="margin:8px 0 0;text-align:center"><a href="#history">Every season's winners →</a></p></div>`;
+  return `<div class="card gotw awhome"><span class="ribbon">🏆 Season ${seasonNum(h.season)} Awards · ${h.season}</span>${champ}${awardsTable(h)}<p class="small" style="margin:8px 0 0;text-align:center"><a href="#history/awards">Every season's winners →</a></p></div>`;
 }
 // Once the season is finalized and the awards are in, everyone sees them in a pop-up the first time they open the site
 // (once per season per device).
@@ -2217,7 +2267,7 @@ function awardsPopup() {
   $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card awpop" style="max-width:480px;max-height:90vh;overflow:auto">
     <h2 style="margin-top:0;text-align:center">🏆 Season ${seasonNum(h.season)} Awards</h2><p class="muted small" style="text-align:center;margin-top:0">The ${h.season} league awards are in.</p>
     ${champ}${awardsTable(h)}
-    <div class="row" style="margin-top:12px;justify-content:center"><button class="gold" data-close="1">Nice</button><a class="btn ghost" href="#history" data-close="1">See History →</a></div></div></div>`;
+    <div class="row" style="margin-top:12px;justify-content:center"><button class="gold" data-close="1">Nice</button><a class="btn ghost" href="#history/awards" data-close="1">See all the awards →</a></div></div></div>`;
 }
 // Home: while awards voting is open, a card that takes coaches straight to their ballot.
 function awardsVoteCard() {
@@ -2354,6 +2404,11 @@ function todoCard(me, T) {
   if (g && canSchedule(g) && !inv.length) { const opp = team(g.home === T.id ? g.away : g.home), ko = kickoffOf(g);
     if (!ko) add(`#game/${g.id}`, I.clock, '#6fa8ff', `Set a kickoff time with Coach ${opp.coach}`, `Your ${wkOf(g)} game ${g.home === T.id ? 'vs' : 'at'} ${opp.name}`);
     else add(`#game/${g.id}`, I.clock, '#6fa8ff', `Kickoff set vs ${opp.name}`, `${wkOf(g)} · 🕗 ${fmtKick(ko, true)}`, true); }
+  // Report the final: once the game's kickoff has passed (or someone already reported it).
+  const rg = D.games.find(x => x.season === s && x.week === L.week && !played(x) && (x.home === T.id || x.away === T.id));
+  if (rg) { const opp = team(rg.home === T.id ? rg.away : rg.home), ko = kickoffOf(rg), r = rg.reported && (rg.reported.ff || rg.reported.h != null) ? rg.reported : null;
+    if (r) add(`#game/${rg.id}`, I.trophy, '#43c97e', `Final reported vs ${opp.name}`, `${reportTxt(rg, r)} · waiting for the commissioner`, true);
+    else if (ko && +new Date(ko) < Date.now()) add(`#game/${rg.id}`, I.trophy, '#43c97e', `Report your final vs ${opp.name}`, 'One tap on the game page; the commissioner confirms it'); }
   if (picksOpen() && myPicksReady()) { const mine = D.picks.some(p => p.season === s && p.uid === me.id);
     add('#vote/picks', I.star, '#f5b82e', mine ? 'Preseason picks are in' : 'Make your preseason picks', mine ? 'You can change them until the first game of the season is in' : 'Open until the first game of the season is in', mine); }
   if (L.awards?.open) { const v = D.ballots.some(b => b.season === s && b.uid === me.id);
@@ -3109,6 +3164,7 @@ PAGES.game = function (id) {
       ${l && !g.forfeit ? (done ? probBar(g, l, done) + finalLines(g, l, A, H) : `<div class="gp-odds"><div><span>Spread</span><b>${l.spread === 0 ? 'PK' : esc(fav.abbr || fav.name) + ' ' + fmtLine(-Math.abs(l.spread))}</b></div><div><span>Total</span><b>O/U ${l.total}</b></div>
         <div><span>Moneyline</span><b>${esc(A.abbr)} ${fmtOdds(l.mlAway)}</b><b>${esc(H.abbr)} ${fmtOdds(l.mlHome)}</b></div></div>${l.ttHome != null ? `<p class="muted small" style="margin:6px 0 0;text-align:center">Team totals: <b>${esc(A.abbr)} ${l.ttAway}</b> · <b>${esc(H.abbr)} ${l.ttHome}</b></p>` : ''}`) + (done ? '' : probBar(g, l, done)) : ''}
       ${canBet ? `<button class="gold" data-betgame="${g.week}" style="margin-top:12px">Bet this game${g.type === 'ccg' ? ` · +${Math.round((CCG_BOOST - 1) * 100)}% boost` : isOpener(g) ? ` · +${Math.round((OPENER_BOOST - 1) * 100)}% ML boost` : isGotw ? ` · +${Math.round((GOTW_BOOST - 1) * 100)}% boost` : ''} →</button>` : ''}${ko.ctl}</div>
+    ${reportCard(g)}
     ${challengeCard(g)}
     ${done ? broadcastCard(g) : ''}
     ${l && !g.forfeit ? winChart(g, A, H) : ''}
@@ -3174,11 +3230,12 @@ function acctHtml(p) {
     bits.push(`<a class="nextg" href="#game/${esc(g.id)}">Next: ${wk} ${g.neutral ? 'vs' : home ? 'vs' : '@'} ${esc(opp.abbr || opp.name)}${ko ? ` · 🕗 ${esc(fmtKick(ko, true))}` : ''} ›</a>`);
   }
   const bal = openBallots();
-  if (bal.length) bits.unshift(`<a class="nextg votepill" href="${esc(bal[0].href)}">🗳️ ${bal.length === 1 ? 'Vote: ' + esc(bal[0].label) : bal.length + ' votes open'} ›</a>`);
+  // Balance first (it's cut off last on narrow phones), then anything waiting on a vote.
+  if (bal.length) bits.splice(T ? 1 : 0, 0, `<a class="nextg votepill" href="${esc(bal[0].href)}">🗳️ ${bal.length === 1 ? 'Vote: ' + esc(bal[0].label) : bal.length + ' votes open'} ›</a>`);
   const chs = p ? challengesFor(p.id) : [];
-  if (chs.length) bits.unshift(`<a class="nextg chalpill" href="#game/${esc(chs[0].gameId)}">⚔️ Challenge from ${esc(chs[0].fromName)} ›</a>`);
+  if (chs.length) bits.splice(T ? 1 : 0, 0, `<a class="nextg chalpill" href="#game/${esc(chs[0].gameId)}">⚔️ Challenge from ${esc(chs[0].fromName)} ›</a>`);
   const inv = p ? invitesFor(p.id) : [];
-  if (inv.length) bits.unshift(`<a class="nextg kinvpill" href="#game/${esc(inv[0].gameId)}">📅 ${inv.length === 1 ? 'Kickoff invite' : inv.length + ' kickoff invites'} ›</a>`);
+  if (inv.length) bits.splice(T ? 1 : 0, 0, `<a class="nextg kinvpill" href="#game/${esc(inv[0].gameId)}">📅 ${inv.length === 1 ? 'Kickoff invite' : inv.length + ' kickoff invites'} ›</a>`);
   return `<div class="greet"><div class="hello">${hello}</div>${bits.length ? `<div class="gsub">${bits.join('')}</div>` : ''}</div>
     <div class="acctbtns"><button class="btn ghost icon" data-search aria-label="Search teams, coaches and games">${SEARCH_SVG}</button>${isCommish() ? '<a class="btn gold" href="admin.html"><span class="cm-ic" aria-hidden="true">⚙︎</span><span class="cm-t">Commissioner</span></a>' : ''}<a class="btn ghost acct-btn" href="#account">Account</a></div>`;
 }
@@ -3220,6 +3277,7 @@ function route() {
   // Keep the selected tab in view when the tab bar scrolls sideways (phones).
   requestAnimationFrame(() => { const n = $('.ap-row .ap-it.next'), r = $('.ap-row'); if (n && r && r.scrollWidth > r.clientWidth) r.scrollLeft = Math.max(0, n.offsetLeft - r.clientWidth + n.offsetWidth + 8); });
   requestAnimationFrame(() => { const wp = $('.wp-row .wp.on'), wr = $('.wp-row'); if (wp && wr && wr.scrollWidth > wr.clientWidth) wr.scrollLeft = Math.max(0, wp.offsetLeft - (wr.clientWidth - wp.offsetWidth) / 2); });
+  requestAnimationFrame(() => { const hn = $('.histnav'), on = hn && hn.querySelector('.on'); if (on && hn.scrollWidth > hn.clientWidth) hn.scrollLeft = Math.max(0, on.offsetLeft - hn.offsetLeft - (hn.clientWidth - on.offsetWidth) / 2); });
   requestAnimationFrame(() => { const on = $('#subnav a.on'), n = $('#subnav'); if (on && n.scrollWidth > n.clientWidth) n.scrollLeft = Math.max(0, on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2); edgeHint(n); });
   header();
   try { $('#view').innerHTML = (PAGES[page] || PAGES.home)(decodeURIComponent(arg || '')); parlayBar(); nameFields($('#view')); }
@@ -3410,6 +3468,8 @@ document.addEventListener('click', async e => {
   const lx = e.target.closest('[data-livex]');
   if (lx) { try { localStorage.setItem('oecLiveDismissed', lx.dataset.livex); } catch (err) { /* ignore */ } showLive(); return; }
   const tf = e.target.closest('[data-tsflip]'); if (tf) { UI.tsFlip = !UI.tsFlip; route(); return; }
+  const tt = e.target.closest('[data-tt]'); if (tt) { const id = tt.dataset.tt; UI.tt = { ...(UI.tt || {}), [id]: tt.getAttribute('aria-expanded') !== 'true' }; const y = scrollY; route(); scrollTo(0, y); return; }
+  const lm = e.target.closest('[data-more]'); if (lm) { UI.more = { ...(UI.more || {}), [lm.dataset.more]: true }; const y = scrollY; route(); scrollTo(0, y); return; }
   const gb = e.target.closest('[data-gbf]'); if (gb) { const id = gb.dataset.gbg, f = { ...((UI.gbf || {})[id] || {}), [gb.dataset.gbf]: gb.dataset.gbv }; if (gb.dataset.gbf === 'team' && f.type === 'total') f.type = ''; UI.gbf = { ...(UI.gbf || {}), [id]: f }; const y = scrollY; route(); scrollTo(0, y); return; }
   const hh = e.target.closest('[data-h2h]'); if (hh && !e.target.closest('a')) { const k = hh.dataset.h2h; UI.h2h = { ...(UI.h2h || {}), [k]: !(UI.h2h || {})[k] }; const y = scrollY; route(); scrollTo(0, y); return; }
   const ct = e.target.closest('[data-cbtrend]'); if (ct) { const v = ct.dataset.cbtrend; UI.cbTrend = UI.cbTrend === v && v !== 'all' ? 'all' : v; const y = scrollY; route(); scrollTo(0, y); return; }
@@ -3498,6 +3558,9 @@ document.addEventListener('click', async e => {
   else if (t.dataset.act === 'clearLegs') { UI.legs = []; route(); }
   else if (t.dataset.act === 'reviewParlay') showParlaySlip();
   else if (t.dataset.act === 'logout') logout();
+  else if (t.dataset.act === 'reportFinal') { t.disabled = true; await reportFinal(t.dataset.gid); t.disabled = false; }
+  else if (t.dataset.act === 'reportEdit') { UI.rptOpen = t.dataset.gid; route(); }
+  else if (t.dataset.act === 'reportCancel') { UI.rptOpen = null; route(); }
   else if (t.dataset.act === 'pushOn' || t.dataset.act === 'pushOff') {
     t.disabled = true;
     try { if (t.dataset.act === 'pushOn') await pushEnable(); else await pushDisable(); } catch (err) { alert(err.message || String(err)); }

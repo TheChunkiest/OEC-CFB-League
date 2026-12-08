@@ -190,6 +190,7 @@ function demoApply(op) {
   const arr = D[op.col] || (D[op.col] = []);
   const i = arr.findIndex(x => x.id === op.id);
   if (op.op === 'del') { if (i >= 0) arr.splice(i, 1); return; }
+  if (op.op === 'update') { if (i >= 0) arr[i] = { ...arr[i], ...op.data, id: op.id }; return; }
   const v = op.merge === false || i < 0 ? { ...op.data, id: op.id } : { ...arr[i], ...op.data, id: op.id };
   if (i >= 0) arr[i] = v; else arr.push(v);
 }
@@ -214,6 +215,8 @@ export async function batch(ops) {
       // Snapshot collections get a server "last changed" stamp, and deletes become a `deleted` flag, so
       // visitors only have to read what changed since the last season.json snapshot.
       if (o.op === 'del') { if (snap) b.set(ref, { deleted: true, upd: fs.serverTimestamp() }, { merge: true }); else b.delete(ref); }
+      // update: each field given replaces its whole value (a map isn't merged into the old one), on an existing doc
+      else if (o.op === 'update') b.update(ref, snap ? { ...strip(o.data), upd: fs.serverTimestamp() } : strip(o.data));
       else {
         const merge = o.merge !== false, data = strip(o.data);
         // Saving a doc again clears any old `deleted` flag (merge saves only; a full overwrite replaces it anyway).
