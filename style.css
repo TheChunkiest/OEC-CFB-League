@@ -2317,3 +2317,4 @@ html:has(#modal .modal){overflow:hidden}
 .bp-rs{font-size:10px;padding:1px 6px;vertical-align:1px}
 .aireview{background:rgba(245,184,46,.1);border:1px solid rgba(245,184,46,.45);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:13px;line-height:1.4}
 .mom-row{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line)}.mom-row>div{flex:1;min-width:0}.mom-row button{flex:none}
+.gnote[hidden]{display:none!important}.gnote-add{color:var(--gold);font-weight:700;text-decoration:none}

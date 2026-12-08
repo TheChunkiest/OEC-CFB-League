@@ -5,7 +5,7 @@ import {
 , loadAI, aiPublished, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=134';
+} from './core.js?v=135';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -225,9 +225,11 @@ function scoreRows(games, dr) {
     const rep = rp ? `<div class="dsc-rep"><span>💬 Discord${rp.by ? ` · ${esc(rp.by)}` : ''}: <b>${rpTxt}</b></span><button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm &amp; save</button><button class="sm ghost" data-act="useReport" data-g="${esc(g.id)}">Edit</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button></div>` : '';
     // Game notes for user-vs-user games: a few key plays or big performances, for the AI that watches the broadcast.
     const nv = d && d.n != null ? d.n : (g.gameNotes || ''), uvu = isUserTeam(team(g.home)) && isUserTeam(team(g.away));
-    const notes = uvu ? `<textarea class="gnote" data-gnote="${esc(g.id)}" rows="2" maxlength="500" placeholder="Game notes for the AI (optional): 2–3 key plays or big performances (J. Smith 3 rush TDs; K. Riley 75-yd TD catch), and say if it was restarted after a lag-out (scores added up) or called early">${esc(nv)}</textarea>` : '';
+    // Shown once a score is typed in (or when there are notes already); a finished game gets a small "+ Notes" link instead.
+    const showN = !!nv || (!played(g) && av !== '' && hv !== '');
+    const notes = uvu ? `<textarea class="gnote" data-gnote="${esc(g.id)}" rows="2" maxlength="500"${showN ? '' : ' hidden'} placeholder="Game notes for the AI (optional): 2–3 key plays or big performances (J. Smith 3 rush TDs; K. Riley 75-yd TD catch), and say if it was restarted after a lag-out (scores added up) or called early">${esc(nv)}</textarea>` : '';
     return `<div class="card scorecard">${rep}${row('away', av)}${row('home', hv)}${notes}
-      <div class="meta sc-line">${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b> · ` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
+      <div class="meta sc-line">${uvu && !showN ? `<a href="javascript:void 0" class="gnote-add" data-gnadd="${esc(g.id)}">＋ Notes</a> · ` : ''}${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b> · ` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
       <details class="sc-more"${ff ? ' open' : ''}><summary><div class="sumrow"><em>${sum}</em><span>Edit</span></div></summary>${kick}${lock}
       <div class="kickrow"><span class="muted small">Result</span><select data-ff="${esc(g.id)}" style="font-size:13px;padding:4px 8px;width:auto"><option value="">Played</option><option value="away" ${ff === 'away' ? 'selected' : ''}>Away forfeit win</option><option value="home" ${ff === 'home' ? 'selected' : ''}>Home forfeit win</option></select></div></details></div>`;
   }).join('');
@@ -1539,3 +1541,14 @@ document.addEventListener('change', e => {
     $('#panel').innerHTML = `<div class="card"><b>Couldn't load data.</b><p class="muted">${esc(e.message)}</p></div>`;
   }
 })();
+
+// Game notes: the box opens as soon as both scores of a user-vs-user game are typed in, or from its "+ Notes" link.
+document.addEventListener('input', e => {
+  const sc = e.target.closest && e.target.closest('[data-sc]'); if (!sc) return;
+  const id = sc.dataset.sc, both = [...document.querySelectorAll(`[data-sc="${CSS.escape(id)}"]`)].every(x => x.value !== '');
+  const box = document.querySelector(`[data-gnote="${CSS.escape(id)}"]`); if (box && both && box.hidden) { box.hidden = false; document.querySelector(`[data-gnadd="${CSS.escape(id)}"]`)?.remove(); }
+});
+document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('[data-gnadd]'); if (!a) return;
+  e.preventDefault(); const box = document.querySelector(`[data-gnote="${CSS.escape(a.dataset.gnadd)}"]`); if (box) { box.hidden = false; box.focus(); } a.remove();
+});

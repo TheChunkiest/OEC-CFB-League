@@ -1250,7 +1250,9 @@ export function accolades(uid, season = D.league.season) {
   return (accCache.out[ck] = { total: list.reduce((t, x) => t + x.v, 0), n: list.length, list });
 }
 // Cracker Pass levels. A season with no names saved uses the default set.
-export const ARTIFACT_TIERS = [500, 1000, 1500, 2000, 3000, 4000, 5000, 6000, 8000, 10000];
+// Spaced from real seasons: in 2028 most coaches finished between 700 and 2,000 accolade Crackers and the champion near
+// 6,000. Early levels come quickly so everyone unlocks a few; the last ones take a title-level season.
+export const ARTIFACT_TIERS = [300, 600, 1000, 1500, 2000, 2600, 3300, 4100, 5000, 6000];
 export const DEFAULT_ARTIFACTS = { title: 'Relics of the Cracker Vault', tag: '', list: [
   { i: '🪙', n: 'The Saltine Token' }, { i: '⛓️', n: 'The First Down Chain' }, { i: '🎟️', n: 'The Golden Ticket' }, { i: '📒', n: "The Bookie's Ledger" },
   { i: '🏈', n: 'The Game Ball' }, { i: '💍', n: 'The Crackerjack Ring' }, { i: '🔥', n: 'The Bowl Season Torch' }, { i: '🛡️', n: 'The Conference Crest' },
