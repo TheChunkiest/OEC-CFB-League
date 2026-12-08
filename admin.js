@@ -5,7 +5,7 @@ import {
 , loadAI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=130';
+} from './core.js?v=131';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -223,7 +223,10 @@ function scoreRows(games, dr) {
     const rp = !played(g) && hasReport(g) ? g.reported : null;
     const rpTxt = rp && (rp.ff ? `${esc(team(g[rp.ff]).abbr)} force win` : `${esc(team(g.away).abbr)} ${esc(rp.a)}, ${esc(team(g.home).abbr)} ${esc(rp.h)}`);
     const rep = rp ? `<div class="dsc-rep"><span>💬 Discord${rp.by ? ` · ${esc(rp.by)}` : ''}: <b>${rpTxt}</b></span><button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm &amp; save</button><button class="sm ghost" data-act="useReport" data-g="${esc(g.id)}">Edit</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button></div>` : '';
-    return `<div class="card scorecard">${rep}${row('away', av)}${row('home', hv)}
+    // Game notes for user-vs-user games: a few key plays or big performances, for the AI that watches the broadcast.
+    const nv = d && d.n != null ? d.n : (g.gameNotes || ''), uvu = isUserTeam(team(g.home)) && isUserTeam(team(g.away));
+    const notes = uvu ? `<textarea class="gnote" data-gnote="${esc(g.id)}" rows="2" maxlength="500" placeholder="Game notes (optional): 2–3 key plays or big performances, e.g. J. Smith 3 rush TDs; K. Riley 75-yd TD catch">${esc(nv)}</textarea>` : '';
+    return `<div class="card scorecard">${rep}${row('away', av)}${row('home', hv)}${notes}
       <div class="meta sc-line">${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b> · ` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
       <details class="sc-more"${ff ? ' open' : ''}><summary><div class="sumrow"><em>${sum}</em><span>Edit</span></div></summary>${kick}${lock}
       <div class="kickrow"><span class="muted small">Result</span><select data-ff="${esc(g.id)}" style="font-size:13px;padding:4px 8px;width:auto"><option value="">Played</option><option value="away" ${ff === 'away' ? 'selected' : ''}>Away forfeit win</option><option value="home" ${ff === 'home' ? 'selected' : ''}>Home forfeit win</option></select></div></details></div>`;
@@ -237,7 +240,8 @@ function readScores(games) {
     const a = $(`[data-sc="${g.id}"][data-side=away]`)?.value, h = $(`[data-sc="${g.id}"][data-side=home]`)?.value;
     if (a === '' || h === '' || a == null || h == null) { missing.push(g); return; }
     if (+a === +h) throw new Error(`${team(g.away).name} @ ${team(g.home).name} is tied — college games can't end tied.`);
-    ops.push({ op: 'set', col: 'games', id: g.id, data: { forfeit: false, awayScore: +a, homeScore: +h, homeCoach: team(g.home).coach || 'CPU', awayCoach: team(g.away).coach || 'CPU', playedAt: g.playedAt || Date.now() } });
+    const nt = $(`[data-gnote="${g.id}"]`)?.value.trim().slice(0, 500);
+    ops.push({ op: 'set', col: 'games', id: g.id, data: { forfeit: false, awayScore: +a, homeScore: +h, homeCoach: team(g.home).coach || 'CPU', awayCoach: team(g.away).coach || 'CPU', playedAt: g.playedAt || Date.now(), ...(nt != null && nt !== (g.gameNotes || '') ? { gameNotes: nt } : {}) } });
   });
   return { ops, missing };
 }
@@ -271,7 +275,8 @@ function collectScores() {
   wizGames().forEach(g => {
     const a = $(`[data-sc="${g.id}"][data-side=away]`), h = $(`[data-sc="${g.id}"][data-side=home]`), f = $(`[data-ff="${g.id}"]`);
     if (!a) return;
-    const v = { a: a.value, h: h.value, ff: f ? f.value : '' };
+    const v = { a: a.value, h: h.value, ff: f ? f.value : '' }, nt = $(`[data-gnote="${g.id}"]`);
+    if (nt) v.n = nt.value.trim().slice(0, 500);
     if (!v.ff && v.a !== '' && v.h !== '' && +v.a === +v.h) throw new Error(`${team(g.away).name} @ ${team(g.home).name} is tied — college games can't end tied.`);
     dr.scores[g.id] = v;
   });
@@ -280,7 +285,7 @@ function draftScoreOps() {
   const ops = [];
   Object.entries(draft().scores).forEach(([id, v]) => {
     const g = D.games.find(x => x.id === id); if (!g) return;
-    const base = { homeCoach: team(g.home).coach || 'CPU', awayCoach: team(g.away).coach || 'CPU', playedAt: g.playedAt || Date.now() };
+    const base = { homeCoach: team(g.home).coach || 'CPU', awayCoach: team(g.away).coach || 'CPU', playedAt: g.playedAt || Date.now(), ...(v.n != null && v.n !== (g.gameNotes || '') ? { gameNotes: v.n } : {}) };
     if (v.ff) ops.push({ op: 'set', col: 'games', id, data: { ...base, forfeit: true, awayScore: v.ff === 'away' ? 1 : 0, homeScore: v.ff === 'home' ? 1 : 0 } });
     else if (v.a !== '' && v.h !== '') ops.push({ op: 'set', col: 'games', id, data: { ...base, forfeit: false, awayScore: +v.a, homeScore: +v.h } });
   });
@@ -351,7 +356,7 @@ const autoVids = g => { const r = VIDS?.links?.[g.id]; return !r ? [] : Array.is
 const vidsOfGame = g => g.video === 'none' ? [] : g.video ? (Array.isArray(g.video) ? g.video : [g.video]) : autoVids(g);
 // Key moments status: what the Game moments workflow has done (moments.json), what's waiting and what failed.
 let MOMS = null, momsLoading = false;
-function loadMoms() { if (MOMS || momsLoading) return; momsLoading = true; fetch('moments.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { MOMS = j || { games: {} }; if (ST.tab === 'games') render(); }).catch(() => { MOMS = { games: {} }; }); }
+function loadMoms() { if (MOMS || momsLoading) return; momsLoading = true; fetch('moments.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { MOMS = j || { games: {} }; if (ST.tab === 'games') render(); }).catch(() => { MOMS = { games: {} }; if (ST.tab === 'games') render(); }); }
 function momentsCard() {
   loadMoms(); loadVids();
   const head = `<details class="card" data-keepopen="mom" ${ST.open?.mom ? 'open' : ''}><summary><b>🤖 Key moments (AI)</b> `;
@@ -359,19 +364,21 @@ function momentsCard() {
   const done = MOMS.games || {}, fails = MOMS.fails || {}, redo = L().momRedo || {}, q = MOMS.quota || {};
   const glabel = g => `S${seasonNum(g.season)} ${g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? 'Bowl Season' : wkShort(g.week, g.season)}: ${esc(team(g.away).abbr || team(g.away).name)} @ ${esc(team(g.home).abbr || team(g.home).name)} ${g.awayScore}-${g.homeScore}`;
   const link = g => `<a href="index.html#game/${esc(g.id)}" target="_blank">${glabel(g)}</a>`;
-  const games = D.games.filter(g => played(g) && !g.forfeit && vidsOfGame(g).length);
+  // What the bot watches: this season's user-vs-user finals with a linked broadcast (version 6).
+  const uvu = g => (g.homeCoach || team(g.home).coach || 'CPU') !== 'CPU' && (g.awayCoach || team(g.away).coach || 'CPU') !== 'CPU';
+  const games = D.games.filter(g => g.season === L().season && played(g) && !g.forfeit && uvu(g) && vidsOfGame(g).length);
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
-  const isDone = g => done[g.id] && same(done[g.id].vids, vidsOfGame(g)) && !(redo[g.id] > done[g.id].at * 1000);
+  const isDone = g => done[g.id] && done[g.id].ver === 6 && same(done[g.id].vids, vidsOfGame(g)) && !(redo[g.id] > done[g.id].at * 1000);
   const ok = games.filter(isDone).sort((a, b) => (done[b.id].at || 0) - (done[a.id].at || 0));
   const bad = games.filter(g => !isDone(g) && fails[g.id] && !/timed out|^(429|50\d)/i.test(fails[g.id].err || ''));
   const wait = games.filter(g => !isDone(g) && !bad.includes(g)).sort((a, b) => (redo[b.id] ? 1 : 0) - (redo[a.id] ? 1 : 0) || (b.playedAt || 0) - (a.playedAt || 0) || b.season - a.season || (b.week || 0) - (a.week || 0));
-  const day = new Date().toISOString().slice(0, 10), used = q.day === day ? (q.sec || 0) / 3600 : 0;
+  const day = new Date(Date.now() - 8 * 3600e3).toISOString().slice(0, 10), used = q.day === day ? (q.sec || 0) / 3600 : 0;
   const when = t => t ? new Date(t * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   return head + `<span class="muted small">${ok.length} of ${games.length} done${wait.length ? ` · ${wait.length} waiting` : ''}${bad.length ? ` · <span class="loss">${bad.length} problem${bad.length === 1 ? '' : 's'}</span>` : ''}</span></summary>
-    <p class="muted small">Every finished game with a linked broadcast, as the Game moments workflow sees it. It runs every 30 minutes, working through each broadcast in 15-minute pieces (newest games first, progress kept between runs), as much as Google's free limits allow each day (${used.toFixed(1)} hours of video so far today, UTC; past the limit Google just says no until it resets, it never bills). A new final shows up here after the site's season.json copy refreshes (a few hours at most).</p>
+    <p class="muted small">This season's user-vs-user finals with a linked broadcast (CPU games and past seasons are skipped). Gemini Flash-Lite watches each one in 10-minute pieces every 30 minutes (newest games first, progress kept between runs), then checks its scoring plays against the final score and re-watches any stretch where a score went missing. It uses up to 7.5 hours of video a day, Google's free limit (${used.toFixed(1)} so far today, Pacific time); it never bills. Game notes entered with the score help it. Fix anything it gets wrong with ✎ Edit on the game page.</p>
     ${bad.length ? `<h4>Problems</h4>${bad.map(g => `<div class="small" style="padding:6px 0;border-top:1px solid var(--line)">${link(g)}<div class="muted">Last try ${when(fails[g.id].last)}${fails[g.id].n >= 3 ? ' · stopped trying (tap Redo on the game page to try again)' : /timed out|^(429|50\d)/i.test(fails[g.id].err || '') ? ' · Gemini was busy or slow; pieces already done are kept and it picks up on the next run' : ' · will retry'}</div><div class="vreason">${esc(String(fails[g.id].err || '').slice(0, 160))}</div></div>`).join('')}` : ''}
     ${wait.length ? `<h4>Waiting (in order)</h4>${wait.slice(0, 15).map((g, i) => `<div class="small" style="padding:4px 0">${i === 0 ? '<b>Next:</b> ' : ''}${link(g)}${(() => { const pp = MOMS.partials?.[g.id] || (MOMS.partial?.gid === g.id ? MOMS.partial : null), n = pp ? Object.keys(pp.chunks || {}).length : 0; return n ? ` <span class="muted">· in progress (${n} piece${n === 1 ? '' : 's'} done)</span>` : ''; })()}${redo[g.id] ? ' <span class="muted">· redo requested</span>' : ''}${done[g.id] ? ' <span class="muted">· broadcast changed</span>' : ''}</div>`).join('')}${wait.length > 15 ? `<div class="muted small">+ ${wait.length - 15} more</div>` : ''}` : ''}
-    ${ok.length ? `<h4>Done</h4>${ok.map(g => { const r = done[g.id], hid = (L().momHide || {})[g.id] || []; return `<div class="small" style="padding:4px 0">${link(g)} <span class="muted">· ${(r.m || []).length} moments · ${esc(r.model || '')} · ${r.r ? (hid.includes('recap') ? 'recap hidden' : 'recap ✓') : 'recap pending'} · ${when(r.at)}</span></div>`; }).join('')}` : ''}
+    ${ok.length ? `<h4>Done</h4>${ok.map(g => { const r = done[g.id], hid = (L().momHide || {})[g.id] || []; return `<div class="small" style="padding:4px 0">${link(g)} <span class="muted">· ${(r.m || []).length} plays · ${r.chk?.probs?.length ? '<span class="loss">score check: ' + esc(r.chk.probs.join('; ')) + '</span>' : 'score check ✓'} · ${r.r ? (hid.includes('recap') ? 'recap hidden' : 'recap ✓') : 'recap pending'}${g.aiEdit ? ' · edited' : ''} · ${when(r.at)}</span></div>`; }).join('')}` : ''}
     ${!games.length ? '<p class="muted small">No finished games have a linked broadcast yet.</p>' : ''}</details>`;
 }
 function broadcastCard() {
@@ -548,7 +555,7 @@ const views = {
       ${scoreRows(games)}${games.length ? `<div class="card row"><button data-act="saveGames">Save scores</button> ${games.map(g => `<button class="sm danger" data-delgame="${esc(g.id)}">✕ ${esc(team(g.away).abbr)} @ ${esc(team(g.home).abbr)}</button>`).join('')}</div>` : ''}
       <div class="card"><h3 style="margin-top:0">Add a game to ${wkName(wk)}</h3><div class="row"><select id="gA">${teamOpts('', 'Away')}</select> @ <select id="gH">${teamOpts('', 'Home')}</select>
         <select id="gT"><option value="reg">Regular season</option><option value="ccg">League Championship</option><option value="bowl">Bowl Season</option></select><label class="row" style="margin:0"><input type="checkbox" id="gN" style="width:auto"> Neutral</label><button data-act="addGame">Add</button></div></div>
-      ${broadcastCard()}`;
+      ${broadcastCard()}${momentsCard()}`;
   },
 
   teams() {
@@ -897,7 +904,7 @@ const ACT = {
     if (!confirm(`Save as final?\n\n${gs.map(txt).join('\n')}\n\nThis locks ${gs.length === 1 ? 'the game' : 'these games'} and grades the bets.`)) return;
     try { if (ST.step === 1) collectScores(); } catch (e) { }
     const dr = draft();
-    const ops = gs.map(g => { const r = g.reported, base = { homeCoach: team(g.home).coach || 'CPU', awayCoach: team(g.away).coach || 'CPU', playedAt: g.playedAt || Date.now(), reported: null };
+    const ops = gs.map(g => { const r = g.reported, nt = $(`[data-gnote="${g.id}"]`)?.value.trim().slice(0, 500), base = { homeCoach: team(g.home).coach || 'CPU', awayCoach: team(g.away).coach || 'CPU', playedAt: g.playedAt || Date.now(), reported: null, ...(nt ? { gameNotes: nt } : {}) };
       dr.scores[g.id] = r.ff ? { a: '', h: '', ff: r.ff } : { a: String(r.a), h: String(r.h), ff: '' };
       return { op: 'set', col: 'games', id: g.id, data: r.ff ? { ...base, forfeit: true, awayScore: r.ff === 'away' ? 1 : 0, homeScore: r.ff === 'home' ? 1 : 0 } : { ...base, forfeit: false, awayScore: +r.a, homeScore: +r.h } }; });
     await batch(ops); await batch(settleOps(ops.map(o => o.id))); await refreshBooks();

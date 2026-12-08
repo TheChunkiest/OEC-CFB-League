@@ -1755,26 +1755,38 @@ export function recSnapshot() { const R = recordBook(), o = {}; RECORDS.forEach(
 /* ---------------- Storylines ---------------- */
 /* ---------- AI game recaps (moments.json from the Game moments workflow; loaded by app.js) ---------- */
 export const AI = { moms: null, loading: null };
-// Switched off: the broadcast-watching bot didn't work well enough, so the site is back to its own recaps,
-// previews and storylines. Nothing here fetches moments.json or uses AI data while this is false.
-export const AI_ON = false;
-// moments.json is a static file from GitHub (no database reads). Loading it re-runs the model, because the
-// broadcast scouting nudges team ratings a little (see ratings()).
+// Version 6 of the Game moments bot (Flash-Lite, this season's user-vs-user games). Its public results are in
+// ai.json: a small static file from GitHub (no database reads), fetched once per visit and only re-downloaded when it
+// changed. Loading it re-runs the model, because the broadcast scouting nudges team ratings a little (see ratings()).
+export const AI_ON = true;
 export function loadAI() {
-  if (!AI_ON) { AI.moms ||= { games: {} }; return Promise.resolve(AI.moms); }
   if (AI.moms) return Promise.resolve(AI.moms);
-  return AI.loading ||= fetch('moments.json?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' })
+  return AI.loading ||= fetch('ai.json', { cache: 'no-cache' })
     .then(r => r.ok ? r.json() : null).catch(() => null).then(j => { AI.moms = j && j.games ? j : { games: {} }; clearCache(); return AI.moms; });
 }
 const aiHidden = (gid, k) => ((D.league.momHide || {})[gid] || []).includes(k);
-// The written recap for a final, unless the commissioner hid it.
+// The commissioner's corrections for a game (saved on the game): any part he edited replaces the bot's.
+export const aiEditOf = g => (g && g.aiEdit && typeof g.aiEdit === 'object' && !Array.isArray(g.aiEdit)) ? g.aiEdit : null;
+// The written recap for a final (the bot's, with the commissioner's edits on top), unless the commissioner hid it.
+// Without text (no broadcast, or only players were entered) it can still carry the players.
 export const aiRecap = g => {
-  if (!AI_ON) return null;
-  const rec = g && AI.moms?.games?.[g.id], r = (rec && rec.ok && !aiHidden(g.id, 'recap') && rec.r) || null;   // ok = the bot confirmed it got the video
-  if (!r || !(D.league.pnames && (D.league.pnames[g.home] || D.league.pnames[g.away]))) return r;
+  if (!AI_ON || !g) return null;
+  const rec = AI.moms?.games?.[g.id], e = aiEditOf(g);
+  let r = (rec && !aiHidden(g.id, 'recap') && rec.r) || null;
+  if (e) { r = { pl: [], tn: {}, lk: 0, ...(r || {}) }; ['h', 'p', 'o', 'pt', 'pp', 'pl'].forEach(k => { if (e[k] != null) r[k] = e[k]; }); }
+  if (!r) return null;
+  if (!(D.league.pnames && (D.league.pnames[g.home] || D.league.pnames[g.away]))) return r;
   const f = t => fixText(t, [g.home, g.away]);   // commissioner name fixes, applied to the written text too
   return { ...r, h: f(r.h), p: (r.p || []).map(f), o: f(r.o), pt: f(r.pt), pp: f(r.pp) };
 };
+// The big plays of a final, in order (the commissioner's edited list when he made one).
+export const aiPlays = g => {
+  if (!AI_ON || !g) return [];
+  const e = aiEditOf(g);
+  return (e && Array.isArray(e.m) ? e.m : AI.moms?.games?.[g.id]?.m || []).filter(m => m && m.x);
+};
+export const PLAY_ICON = { td: '🏈', fg: '🥅', safety: '🛡️', turnover: '🔄', big: '💥', stop: '🧱', twopt: '✌️', final: '🏁', other: '⭐' };
+const UNIT_OF = { QB: 'O', RB: 'O', FB: 'O', WR: 'O', TE: 'O', OL: 'O', DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', K: 'ST', P: 'ST' };
 // How many points the final margin flattered the home team (garbage time, flukes), as judged from the broadcast.
 const aiLuck = g => { const r = aiRecap(g), x = r && typeof r.lk === 'number' ? r.lk : 0; return clamp(x, -7, 7); };
 // Players seen in a team's broadcasts this season (merged by first initial + last name), best first.
@@ -1806,7 +1818,8 @@ export function teamPlayers(tid, season = D.league.season) {
   gs.forEach(g => (aiRecap(g)?.pl || []).forEach(p0 => {
     if (g[p0.s] !== tid) return;
     const p = { ...p0, n: fixName(tid, p0.n) }, fixedName = p.n !== p0.n;
-    const k = pkey(p.n), x = by[k] ||= { name: p.n, pos: {}, games: 0, grades: [], lines: [] };
+    const k = pkey(p.n), x = by[k] ||= { name: p.n, pos: {}, u: {}, games: 0, grades: [], lines: [] };
+    const u = p.u || UNIT_OF[p.pos] || 'O'; x.u[u] = (x.u[u] || 0) + 1;
     if (fixedName) x.fixed = true;
     if (p.n.length > x.name.length && !x.fixed) x.name = p.n;
     if (fixedName) x.name = p.n;
@@ -1821,11 +1834,17 @@ export function teamPlayers(tid, season = D.league.season) {
     if (full.length !== 1) return;
     const x = by[k], y = by[full[0]];
     Object.entries(x.pos).forEach(([ps, n]) => y.pos[ps] = (y.pos[ps] || 0) + n);
+    Object.entries(x.u).forEach(([u, n]) => y.u[u] = (y.u[u] || 0) + n);
     y.games += x.games; y.grades.push(...x.grades); y.lines = [...y.lines, ...x.lines].sort((a, b) => b.w - a.w).slice(0, 3);
     delete by[k];
   });
-  return Object.values(by).map(x => ({ ...x, pos: Object.entries(x.pos).sort((a, b) => b[1] - a[1])[0]?.[0] || '', grade: x.grades.length ? x.grades.reduce((a, b) => a + b, 0) / x.grades.length : null }))
+  return Object.values(by).map(x => ({ ...x, pos: Object.entries(x.pos).sort((a, b) => b[1] - a[1])[0]?.[0] || '', u: Object.entries(x.u).sort((a, b) => b[1] - a[1])[0]?.[0] || 'O', grade: x.grades.length ? x.grades.reduce((a, b) => a + b, 0) / x.grades.length : null }))
     .sort((a, b) => (b.grade ?? 0) * Math.min(b.games, 3) - (a.grade ?? 0) * Math.min(a.games, 3) || b.games - a.games);
+}
+// A team's best 3 offensive and 3 defensive players this season (from broadcasts and the commissioner's edits).
+export function topPlayers(tid, season = D.league.season) {
+  const ps = teamPlayers(tid, season);
+  return { O: ps.filter(p => p.u === 'O').slice(0, 3), D: ps.filter(p => p.u === 'D').slice(0, 3) };
 }
 // The fullest name on record for a player on this team ("Battles" -> "Jim Battles"), for older recaps.
 export function playerName(tid, season, n) {

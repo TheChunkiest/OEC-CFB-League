@@ -2,11 +2,11 @@ import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
   resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
-  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
+  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiPlays, aiEditOf, PLAY_ICON, topPlayers, fixText, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=130';
+} from './core.js?v=131';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -76,14 +76,55 @@ function loadMoments() {
   if (AI.moms || momsLoading) return; momsLoading = true;
   loadAI().then(() => { if (/^#(game\/|team\/|home|$)/.test(location.hash || '#home')) route(); });
 }
-// What the AI saw in the broadcast, under the recap: the standout players, and the commissioner's controls.
+// Under a final's recap: the standout players for each side, the big plays (each one jumps to that moment of the
+// broadcast) and the commissioner's controls (edit, redo, hide).
 function aiExtras(g, A, H) {
-  const r = aiRecap(g), rec = AI.moms?.games?.[g.id], commish = isCommish(), hidden = (D.league.momHide || {})[g.id] || [];
+  const r = aiRecap(g), plays = aiPlays(g), rec = AI.moms?.games?.[g.id], commish = isCommish(), hidden = (D.league.momHide || {})[g.id] || [];
   const redo = (D.league.momRedo || {})[g.id], pending = redo && (!rec || redo > rec.at * 1000);
-  const stars = r?.pl?.length ? `<h4 class="aistars-h">Standouts</h4><ul class="aistars">${r.pl.slice(0, 4).map(p => { const t = p.s === 'home' ? H : A;
-    return `<li><i class="sw" style="background:${esc(teamColor(t))}"></i><div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(playerName(t.id, g.season, p.n)))}</b></a> <span class="muted small">${esc(t.abbr || t.name)}${p.pos && p.pos !== '?' ? ' · ' + esc(p.pos) : ''}</span>${p.l ? `<div class="muted small">${esc(p.l)}</div>` : ''}</div></li>`; }).join('')}</ul>` : '';
-  const ctl = commish && rec ? `<p class="muted small" style="margin:8px 0 0"><a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo with AI'}</a>${rec.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI recap' : 'Hide AI recap'}</a>` : ''}</p>` : '';
-  return stars + ctl;
+  const tm = side => side === 'home' ? H : A, UN = { O: 'Off', D: 'Def', ST: 'ST' };
+  const pl = ['away', 'home'].flatMap(side => (r?.pl || []).filter(p => p.s === side).slice(0, 4));
+  const stars = pl.length ? `<h4 class="aistars-h">Standouts</h4><ul class="aistars">${pl.map(p => { const t = tm(p.s);
+    return `<li><i class="sw" style="background:${esc(teamColor(t))}"></i><div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(playerName(t.id, g.season, p.n)))}</b></a> <span class="muted small">${esc(t.abbr || t.name)}${p.pos && p.pos !== '?' ? ' · ' + esc(p.pos) : p.u ? ' · ' + UN[p.u] : ''}</span>${p.l ? `<div class="muted small">${esc(p.l)}</div>` : ''}</div></li>`; }).join('')}</ul>` : '';
+  const scTxt = sc => { const m = /^(\d+)-(\d+)$/.exec(sc || ''); return m ? `${A.abbr || 'Away'} ${m[1]}, ${H.abbr || 'Home'} ${m[2]}` : ''; };
+  const big = plays.length ? `<h4 class="aistars-h">Big plays</h4><ul class="bigplays">${plays.slice(0, 14).map(m => {
+    const inner = `<span class="bp-i">${PLAY_ICON[m.k] || '⭐'}</span><span class="bp-x">${m.q ? `<b>${m.q > 4 ? 'OT' : 'Q' + m.q}</b> ` : ''}${esc(fixText(m.x, [g.home, g.away]))}${m.sc ? ` <span class="muted small">· ${esc(scTxt(m.sc))}</span>` : ''}</span>${m.v ? '<span class="bp-go">▶</span>' : ''}`;
+    return `<li>${m.v ? `<a href="https://youtu.be/${esc(m.v)}?t=${Math.max(0, +m.t || 0)}" target="_blank" rel="noopener">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('')}</ul>` : '';
+  const ctl = commish ? `<p class="muted small" style="margin:10px 0 0"><a href="javascript:void 0" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit recap, plays &amp; players</a>${rec || videosOf(g).length ? ` · <a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo with AI'}</a>` : ''}${rec?.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI recap' : 'Hide AI recap'}</a>` : ''}</p>` : '';
+  return stars + big + ctl;
+}
+// Commissioner: fix what the AI got wrong for one game (or fill it in by hand). Saved on the game as aiEdit;
+// each part replaces the bot's version of that part. Game notes (also asked for with the score) help the bot.
+function showAiEdit(gid) {
+  const g = D.games.find(x => x.id === gid); if (!g) return;
+  const A = team(g.away), H = team(g.home), r = aiRecap(g) || {}, plays = aiPlays(g), e = aiEditOf(g);
+  const sideSel = (v, cls) => `<select class="${cls}"><option value="away"${v === 'away' ? ' selected' : ''}>${esc(A.abbr || A.name)}</option><option value="home"${v === 'home' ? ' selected' : ''}>${esc(H.abbr || H.name)}</option></select>`;
+  const playRow = m => `<div class="aie-row aie-play" data-v="${esc(m.v || '')}" data-t="${+m.t || 0}" data-k="${esc(m.k || 'other')}"><select class="aie-k">${Object.entries(PLAY_ICON).map(([k, i]) => `<option value="${k}"${(m.k || 'other') === k ? ' selected' : ''}>${i}</option>`).join('')}</select>${sideSel(m.s, 'aie-s')}<input class="aie-q" inputmode="numeric" placeholder="Q" value="${esc(m.q || '')}" aria-label="Quarter"><input class="aie-x" value="${esc(m.x || '')}" placeholder="What happened, e.g. J. Smith 45-yd TD run" aria-label="Play"><input class="aie-sc" placeholder="${esc(A.abbr)}-${esc(H.abbr)}" value="${esc(m.sc || '')}" aria-label="Score after (away-home)"><button class="sm ghost" data-act="aieDel" aria-label="Remove">✕</button></div>`;
+  const plRow = p => `<div class="aie-row aie-pl" data-g="${esc(p.g || '')}"><input class="aie-n" value="${esc(p.n || '')}" placeholder="F. Last" aria-label="Name">${sideSel(p.s, 'aie-s')}<select class="aie-u">${[['O', 'Offense'], ['D', 'Defense'], ['ST', 'Special teams']].map(([k, t]) => `<option value="${k}"${(p.u || 'O') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><input class="aie-pos" value="${esc(p.pos && p.pos !== '?' ? p.pos : '')}" placeholder="Pos" aria-label="Position"><input class="aie-l" value="${esc(p.l || '')}" placeholder="e.g. 3 TD passes, 1 INT" aria-label="Their game"><button class="sm ghost" data-act="aieDel" aria-label="Remove">✕</button></div>`;
+  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card aie"><h2>Edit: ${esc(A.abbr || A.name)} ${g.awayScore} @ ${esc(H.abbr || H.name)} ${g.homeScore}</h2>
+    <p class="muted small" style="margin-top:0">Fix anything the AI got wrong, or fill it in yourself. Your version replaces the AI's${e ? ' (you already edited this game)' : ''}. Names as <b>F. Last</b>.</p>
+    <label class="aie-lbl">Game notes <span class="muted small">(2–3 key plays or big performances; the AI uses these)</span><textarea id="aieNotes" rows="2" maxlength="500">${esc(g.gameNotes || '')}</textarea></label>
+    <label class="aie-lbl">Headline<input id="aieH" maxlength="90" value="${esc(r.h || '')}"></label>
+    <label class="aie-lbl">Recap <span class="muted small">(a blank line between paragraphs)</span><textarea id="aieP" rows="6">${esc((r.p || []).join('\n\n'))}</textarea></label>
+    <h3 class="aie-h">Big plays</h3><div id="aiePlays">${plays.map(playRow).join('')}</div><button class="sm ghost" data-act="aieAddPlay">+ Add play</button>
+    <h3 class="aie-h">Players</h3><p class="muted small" style="margin:0 0 6px">These build each team's top 3 on offense and defense.</p><div id="aiePls">${(r.pl || []).map(plRow).join('')}</div><button class="sm ghost" data-act="aieAddPl">+ Add player</button>
+    <div class="row" style="margin-top:14px"><button class="gold" data-act="aieSave" data-gid="${esc(g.id)}">Save</button><button class="ghost" data-close="1">Cancel</button>${e ? `<button class="ghost" data-act="aieReset" data-gid="${esc(g.id)}">Back to the AI's version</button>` : ''}</div></div></div>`;
+  UI.aieRows = { play: playRow({ s: 'away' }), pl: plRow({ s: 'away' }) };
+}
+function readAiEdit() {
+  const v = (el, c) => (el.querySelector(c)?.value || '').trim();
+  const fl = n => { const w = n.replace(/\s+/g, ' ').trim().split(' '); return w.length > 1 && !/\.$/.test(w[0]) ? `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}` : n.replace(/\s+/g, ' ').trim(); };
+  const m = [...$$('#aiePlays .aie-play')].map(el => { const x = v(el, '.aie-x'); if (!x) return null; const q = parseInt(v(el, '.aie-q').replace(/ot/i, '5')) || null, sc = v(el, '.aie-sc').replace(/\s/g, '');
+    return { v: el.dataset.v || null, t: +el.dataset.t || 0, k: v(el, '.aie-k') || 'other', s: v(el, '.aie-s'), q, sc: /^\d+-\d+$/.test(sc) ? sc : null, x: x.slice(0, 110) }; }).filter(Boolean);
+  const pl = [...$$('#aiePls .aie-pl')].map(el => { const n = fl(v(el, '.aie-n')); if (!n) return null;
+    return { n: n.slice(0, 40), s: v(el, '.aie-s'), u: v(el, '.aie-u') || 'O', pos: v(el, '.aie-pos').toUpperCase().slice(0, 3) || '?', l: v(el, '.aie-l').slice(0, 90), g: +el.dataset.g || 7 }; }).filter(Boolean);   // players added by hand count as a solid game (7)
+  const h = $('#aieH').value.trim().slice(0, 90), p = $('#aieP').value.split(/\n\s*\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 4);
+  // Only the parts that differ from the AI's version are kept (null = use the AI's), so a later Redo still updates the rest.
+  const gid = $('[data-act="aieSave"]')?.dataset.gid, rec = AI.moms?.games?.[gid], base = { h: rec?.r?.h || '', p: rec?.r?.p || [], pl: rec?.r?.pl || [], m: rec?.m || [] };
+  const strip = (k, x) => k === 'pl' ? x.map(o => ({ n: o.n, s: o.s, u: o.u || 'O', pos: o.pos || '?', l: o.l || '' })) : k === 'm' ? x.map(o => ({ k: o.k, s: o.s || null, q: o.q || null, sc: o.sc || null, x: o.x })) : x;
+  const same = (k, x) => JSON.stringify(strip(k, x)) === JSON.stringify(strip(k, base[k]));
+  const ed = { h, p, pl, m };
+  Object.keys(ed).forEach(k => { if (same(k, ed[k])) ed[k] = null; });
+  return { aiEdit: Object.values(ed).some(x => x != null) ? ed : null, gameNotes: $('#aieNotes').value.trim().slice(0, 500) };
 }
 // Game preview: players to watch, from the AI's read of each team's broadcasts. A player gets called out
 // harder when his side of the ball lines up with something the other team has struggled with lately.
@@ -107,15 +148,18 @@ function playersToWatch(A, H, s) {
 }
 // "Taylor Coleman" -> "T. Coleman"; a last name alone stays as is. (Recaps and previews keep full names.)
 const shortName = n => { const w = String(n).trim().split(/\s+/); return w.length < 2 ? w[0] : `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}`; };
-// Team page: the players the AI has seen this season, and what's been working / where the team struggles.
+// Team page: the team's top 3 players on offense and defense this season (from the broadcasts the AI watched and the
+// commissioner's edits), and what's been working / where the team struggles.
 function scoutCard(t, s = D.league.season) {
   if (!AI.moms) { loadMoments(); return ''; }
-  const ps = teamPlayers(t.id, s).slice(0, 6), sc = teamScouting(t.id, s);
-  if (!ps.length && !sc.length) return '';
-  return `<div class="card"><h3 style="margin-top:0">Players to know</h3>
-    ${ps.length ? `<div class="tablewrap"><table><tr><th>Player</th><th class="num">Games</th><th class="num">Grade</th></tr>${ps.map(p => `<tr><td class="wrap"><b>${esc(shortName(p.name))}</b>${isCommish() ? ` <a href="javascript:void 0" class="pedit" data-pname="${esc(t.id)}|${esc(p.name)}" title="Fix this name">✎</a>` : ''}${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${p.lines[0] ? `<div class="muted small">${wkShort(p.lines[0].w)}: ${esc(p.lines[0].l)}</div>` : ''}</td><td class="num">${p.games}</td><td class="num">${p.grade ? p.grade.toFixed(1) : '–'}</td></tr>`).join('')}</table></div>` : ''}
+  const top = topPlayers(t.id, s), sc = teamScouting(t.id, s);
+  if (!top.O.length && !top.D.length && !sc.length) return '';
+  const fix = p => isCommish() ? ` <a href="javascript:void 0" class="pedit" data-pname="${esc(t.id)}|${esc(p.name)}" title="Fix this name">✎</a>` : '';
+  const unit = (lbl, ps) => ps.length ? `<h4 class="tp-h">${lbl}</h4><ol class="tp-list">${ps.map(p => `<li><div><b>${esc(shortName(p.name))}</b>${fix(p)}${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${p.lines[0]?.l ? `<div class="muted small">${esc(wkShort(p.lines[0].w, s))}: ${esc(p.lines[0].l)}</div>` : ''}</div><span class="tp-g">${p.games} gm${p.grade ? ` · <b>${p.grade.toFixed(1)}</b>` : ''}</span></li>`).join('')}</ol>` : '';
+  return `<div class="card"><h3 style="margin-top:0">Top players</h3>
+    <div class="tp-grid">${unit('Offense', top.O)}${unit('Defense', top.D)}</div>
     ${sc.length ? `<h4 style="margin:14px 0 6px">Scouting report</h4><ul class="clean small">${sc.map(x => `<li><span class="muted">${wkShort(x.g.week, x.g.season)}:</span> ${x.good ? `<span class="win">+</span> ${esc(x.good)}` : ''}${x.good && x.bad ? ' ' : ''}${x.bad ? `<span class="loss">−</span> ${esc(x.bad)}` : ''}</li>`).join('')}</ul>` : ''}
-    <p class="muted small" style="margin:10px 0 0">From the AI's read of this season's broadcasts. Grades are 1-10 per game, averaged.</p></div>`;
+    <p class="muted small" style="margin:10px 0 0">From this season's broadcasts and the commissioner's game edits. Grades are 1-10 per game, averaged.</p></div>`;
 }
 // Broadcasts the commissioner filed as "User vs CPU" (games against teams outside the league), on the team's page.
 // Each one belongs to a team AND a season: the season saved when it was filed, else "S2" / "Season 2" in the title,
@@ -2973,11 +3017,10 @@ PAGES.game = function (id) {
     ${challengeCard(g)}
     ${done ? broadcastCard(g) : ''}
     ${l && !g.forfeit ? winChart(g, A, H) : ''}
-    ${(() => { const air = done ? aiRecap(g) : null; if (done && !AI.moms && videosOf(g).length) loadMoments();
-      const showCtl = !air && isCommish() && AI.moms?.games?.[g.id]?.r;   // recap hidden: keep the Show link reachable
-      if (showCtl) return `<div class="card gp-story"><h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}${aiExtras(g, A, H)}</div>`;
-      return air ? `<div class="card gp-story"><h2 class="gp-title">${esc(air.h)}</h2>${air.p.map(t => `<p>${esc(t)}</p>`).join('')}${aiExtras(g, A, H)}<p class="aifoot">Recap written by AI from the broadcast.</p></div>`
-        : `<div class="card gp-story"><h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}</div>`; })()}
+    ${(() => { const air = done ? aiRecap(g) : null; if (done && !AI.moms) loadMoments();
+      const extras = done && !g.forfeit ? aiExtras(g, A, H) : '', edited = aiEditOf(g)?.p?.length;
+      if (air && air.h && (air.p || []).length) return `<div class="card gp-story"><h2 class="gp-title">${esc(air.h)}</h2>${air.p.map(t => `<p>${esc(t)}</p>`).join('')}${extras}${edited ? '' : '<p class="aifoot">Recap written by AI from the broadcast.</p>'}</div>`;
+      return `<div class="card gp-story"><h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}${extras}</div>`; })()}
 
     ${trends.length ? `<div class="card"><h3 style="margin-top:0">${done ? 'Trends going in' : 'Trends to watch'}</h3><ul class="clean gp-trends">${trends.slice(0, 6).map(t => `<li>${t}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3 style="margin-top:0">Tale of the tape</h3><p class="muted small" style="margin-top:0">${done ? 'How the teams stacked up going in. ' : ''}<span class="tb">✓ Green</span> = the edge in that category, <span class="tw">red</span> = behind.</p><div class="tablewrap"><table class="gp-tape">
@@ -3332,6 +3375,11 @@ document.addEventListener('click', async e => {
     try { await pushPrefs(prefs); } catch (err) { alert(err.message || String(err)); }
     route();
   }
+  else if (t.dataset.act === 'aiEdit') showAiEdit(t.dataset.gid);
+  else if (t.dataset.act === 'aieDel') t.closest('.aie-row')?.remove();
+  else if (t.dataset.act === 'aieAddPlay' || t.dataset.act === 'aieAddPl') { const box = $(t.dataset.act === 'aieAddPlay' ? '#aiePlays' : '#aiePls'); box.insertAdjacentHTML('beforeend', UI.aieRows[t.dataset.act === 'aieAddPlay' ? 'play' : 'pl']); box.lastElementChild.querySelector('input:not([class*=q])')?.focus(); }
+  else if (t.dataset.act === 'aieSave') { try { await put('games', t.dataset.gid, readAiEdit()); $('#modal').innerHTML = ''; route(); } catch (err) { alert(err.message || String(err)); } }
+  else if (t.dataset.act === 'aieReset') { if (!confirm('Throw away your edits and go back to the AI\'s version? (Game notes stay.)')) return; await put('games', t.dataset.gid, { aiEdit: null }); $('#modal').innerHTML = ''; route(); }
   else if (t.dataset.act === 'momRedo') { if (confirm('Run this game through the AI again? It will be redone within about an hour.')) { await put('meta', 'league', { momRedo: { [t.dataset.gid]: Date.now() } }); route(); } }
   else if (t.dataset.momhide) {
     const [gid, k] = t.dataset.momhide.split('|'), cur = (D.league.momHide || {})[gid] || [];
