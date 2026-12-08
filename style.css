@@ -2304,10 +2304,16 @@ html:has(#modal .modal){overflow:hidden}
 .aie-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
 .aie-row select,.aie-row input{font-size:13px;padding:6px 8px;min-height:0}
 .aie-row .aie-x,.aie-row .aie-l{flex:1 1 100%;order:5}.aie-row .aie-n{flex:1 1 120px;min-width:0}
-.aie-q{width:44px}.aie-sc{width:72px}.aie-pos{width:56px}.aie-row .sm{margin-left:auto}
+.aie-q{width:44px}.aie-c{width:62px}.aie-sc{width:72px}.aie-t{width:84px}.aie-tl{color:#ff4e45;font-size:12px;margin-right:-2px}.aie-pos{width:56px}.aie-row .sm{margin-left:auto}
+.aie-warn{background:rgba(245,184,46,.08);border-radius:8px}.aie-why{flex:1 1 100%;order:6;font-size:12px;color:#f5b82e}
+.aie-chk{display:flex;gap:8px;align-items:flex-start;margin:10px 0 0;font-size:13px;line-height:1.35}.aie-chk input{margin-top:2px;flex:none}
+.bp-warn{color:#f5b82e}
+.aireview-l{margin:6px 0;padding-left:0}.aireview-l li{padding:2px 0 2px 16px;position:relative}.aireview-l li:before{content:'⚠';position:absolute;left:0;color:#f5b82e;font-size:11px;top:3px}
+.pm-list li{align-items:center}.pm-list li>div{flex:1;min-width:0}.pm-n{font-size:18px;min-width:24px;text-align:right}
 .tp-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px}@media (max-width:520px){.tp-grid{grid-template-columns:1fr}}
 .tp-h{margin:4px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.6px;opacity:.75}
 .tp-list{margin:0;padding-left:20px}.tp-list li{padding:4px 0}.tp-list li>div{display:inline-block;vertical-align:top;max-width:calc(100% - 70px)}
 .tp-g{float:right;font-size:12px;opacity:.8;white-space:nowrap}
 .bp-rs{font-size:10px;padding:1px 6px;vertical-align:1px}
 .aireview{background:rgba(245,184,46,.1);border:1px solid rgba(245,184,46,.45);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:13px;line-height:1.4}
+.mom-row{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line)}.mom-row>div{flex:1;min-width:0}.mom-row button{flex:none}

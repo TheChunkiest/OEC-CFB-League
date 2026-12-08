@@ -1755,7 +1755,7 @@ export function recSnapshot() { const R = recordBook(), o = {}; RECORDS.forEach(
 /* ---------------- Storylines ---------------- */
 /* ---------- AI game recaps (moments.json from the Game moments workflow; loaded by app.js) ---------- */
 export const AI = { moms: null, loading: null };
-// Version 6 of the Game moments bot (Flash-Lite, this season's user-vs-user games). Its public results are in
+// The Game moments bot (version 8, "scoreboard first"; this season's user-vs-user games). Its public results are in
 // ai.json: a small static file from GitHub (no database reads), fetched once per visit and only re-downloaded when it
 // changed. Loading it re-runs the model, because the broadcast scouting nudges team ratings a little (see ratings()).
 export const AI_ON = true;
@@ -1772,7 +1772,10 @@ export const aiEditOf = g => (g && g.aiEdit && typeof g.aiEdit === 'object' && !
 // Nothing the bot writes is public until the commissioner publishes it (aiOk on the game), or, with automatic
 // publishing on, until it passed every check (clean: the scores added up and every scoring play was confirmed).
 // The commissioner always sees it, so he can check it first.
-export const aiLive = g => { const rec = g && AI.moms?.games?.[g.id]; return !!rec && (g.aiOk === true || (!!D.league.momAuto && !!rec.clean && g.aiOk !== false)); };
+// A publish only counts for the write-up he saw: once the bot redoes a game (new rec.at), it waits for him again.
+export const aiPublished = (g, rec) => !!g && !!rec && (g.aiOk === true && (g.aiPubAt == null || +g.aiPubAt >= (+rec.at || 0) * 1000 - 300000)
+  || (!!D.league.momAuto && !!rec.clean && g.aiOk !== false));
+export const aiLive = g => aiPublished(g, g && AI.moms?.games?.[g.id]);
 export const aiPending = g => !!(g && AI.moms?.games?.[g.id]) && !aiLive(g);
 const aiSeen = g => aiLive(g) || isCommish();
 export const aiRecap = g => {
@@ -1817,7 +1820,11 @@ export function fixText(t, tids) {
   let out = String(t || '');
   tids.forEach(tid => Object.entries((D.league.pnames || {})[tid] || {}).forEach(([orig, fixed]) => {
     if (!fixed || orig.split(/\s+/).length < 2) return;
-    out = out.replace(new RegExp('\\b' + orig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi'), fixed);
+    const rx = x => new RegExp('\\b' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+    out = out.replace(rx(orig), fixed);
+    // a recap often uses the last name alone ("Shurk ran for one"): that follows the fix too
+    const lo = orig.split(/\s+/).pop(), lf = String(fixed).trim().split(/\s+/).pop();
+    if (lo.length >= 4 && lo.toLowerCase() !== lf.toLowerCase()) out = out.replace(rx(lo), lf);
   }));
   return out;
 }

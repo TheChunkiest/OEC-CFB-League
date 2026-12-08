@@ -792,15 +792,43 @@ jobs:
                   # commissioner's edits from the game docs on top. Free: no database reads.
                   try: A = json.load(open('ai.json')).get('games') or {}
                   except Exception: return {}
-                  out = {}
+                  out, PN = {}, LG.get('pnames') or {}
+                  def pub(g, rec):   # a publish from before the bot last redid the game doesn't count
+                      pa = g.get('aiPubAt')
+                      return g.get('aiOk') is True and (not isinstance(pa, (int, float)) or pa >= int(rec.get('at') or 0) * 1000 - 300000)
+                  def fixn(tid, n):   # the commissioner's name fixes (same rules as the site)
+                      F, lo = PN.get(tid) or {}, str(n or '').strip().lower()
+                      if not F or not lo: return n
+                      if F.get(lo): return F[lo]
+                      w = lo.split(); last = w[-1].rstrip('.')
+                      for o, fx in F.items():
+                          ow = str(o).split()
+                          if fx and ow and ow[-1] == last and (len(w) == 1 or ow[0][:1] == w[0][:1]): return fx
+                      return n
+                  def fixt(tids, t):
+                      t = str(t or '')
+                      for tid in tids:
+                          for o, fx in (PN.get(tid) or {}).items():
+                              if not fx or len(str(o).split()) < 2: continue
+                              t = re.sub(r'\b' + re.escape(str(o)) + r'\b', fx, t, flags=re.I)
+                              lo, lf = str(o).split()[-1], str(fx).split()[-1]   # the last name alone follows the fix too
+                              if len(lo) >= 4 and lo.lower() != lf.lower(): t = re.sub(r'\b' + re.escape(lo) + r'\b', lf, t, flags=re.I)
+                      return t
                   for gid, rec in A.items():
                       r = dict(rec.get('r') or {}); g = next((x for x in G or [] if x.get('id') == gid), None)
                       # only what the commissioner published (or, with automatic publishing on, what passed every check)
-                      if not g or not (g.get('aiOk') is True or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False)): continue
+                      if not g or not (pub(g, rec) or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False)): continue
                       e = (g or {}).get('aiEdit') if isinstance((g or {}).get('aiEdit'), dict) else {}
                       for k in ('h', 'p', 'pt', 'pp', 'pl'):
                           if e.get(k) is not None: r[k] = e[k]
-                      out[gid] = {'r': r, 'm': e['m'] if isinstance(e.get('m'), list) else rec.get('m') or []}
+                      tids = [g.get('home'), g.get('away')]
+                      if PN:
+                          for k in ('h', 'o', 'pt', 'pp'):
+                              if r.get(k): r[k] = fixt(tids, r[k])
+                          if isinstance(r.get('p'), list): r['p'] = [fixt(tids, x) for x in r['p']]
+                          r['pl'] = [dict(p, n=fixn(g.get(p.get('s')), p.get('n'))) for p in r.get('pl') or [] if isinstance(p, dict)]
+                      m = e['m'] if isinstance(e.get('m'), list) else rec.get('m') or []
+                      out[gid] = {'r': r, 'm': [dict(x, x=fixt(tids, x.get('x'))) if PN and isinstance(x, dict) else x for x in m]}
                   return out
               def tweet_facts():
                   # Short true statements from the league's own data, each with a key so the same one isn't repeated soon.
