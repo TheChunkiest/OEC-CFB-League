@@ -1793,7 +1793,7 @@ export const aiPlays = g => {
   if (AI.moms?.games?.[g.id] && !aiSeen(g)) return [];
   return (e && Array.isArray(e.m) ? e.m : AI.moms?.games?.[g.id]?.m || []).filter(m => m && m.x);
 };
-export const PLAY_ICON = { td: '🏈', fg: '🥅', safety: '🛡️', turnover: '🔄', big: '💥', stop: '🧱', twopt: '✌️', final: '🏁', other: '⭐' };
+export const PLAY_ICON = { td: '🏈', fg: '🥅', miss: '❌', safety: '🛡️', turnover: '🔄', big: '💥', stop: '🧱', twopt: '✌️', final: '🏁', other: '⭐' };
 const UNIT_OF = { QB: 'O', RB: 'O', FB: 'O', WR: 'O', TE: 'O', OL: 'O', DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', K: 'ST', P: 'ST' };
 // How many points the final margin flattered the home team (garbage time, flukes), as judged from the broadcast.
 const aiLuck = g => { const r = aiRecap(g), x = r && typeof r.lk === 'number' ? r.lk : 0; return clamp(x, -7, 7); };
