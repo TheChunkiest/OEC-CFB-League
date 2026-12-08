@@ -72,7 +72,12 @@ jobs:
               if 'mapValue' in v: return {k: val(x) for k, x in v['mapValue'].get('fields', {}).items()}
               return None
 
+          _DOCS = {}   # each collection is read at most once per run (teams were being re-read for every tweet)
           def docs(col):
+              if col in _DOCS: return [dict(x) for x in _DOCS[col]]
+              out = docs_(col); _DOCS[col] = out
+              return [dict(x) for x in out]
+          def docs_(col):
               out, tok = [], ''
               while True:
                   q = {'pageSize': 300, 'key': key}
@@ -238,7 +243,15 @@ jobs:
               def call(url, body=None, method=None):
                   rq = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=H, method=method)
                   with urllib.request.urlopen(rq, timeout=30) as r: return json.load(r)
+              _Q = {}
               def query(col, field, op, value):
+                  # A season's games, bets or challenges are read once per run, however many features use them.
+                  ck = (col, value) if field == 'season' and op == 'EQUAL' else None
+                  if ck and ck in _Q: return [dict(x) for x in _Q[ck]]
+                  out = query_(col, field, op, value)
+                  if ck: _Q[ck] = out
+                  return [dict(x) for x in out] if ck else out
+              def query_(col, field, op, value):
                   v = {'booleanValue': value} if isinstance(value, bool) else {'integerValue': str(value)}
                   rows = call(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': field}, 'op': op, 'value': v}}}})
                   out = []
@@ -819,6 +832,7 @@ jobs:
                       # only what the commissioner published (or, with automatic publishing on, what passed every check)
                       if not g or not (pub(g, rec) or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False)): continue
                       e = (g or {}).get('aiEdit') if isinstance((g or {}).get('aiEdit'), dict) else {}
+                      if 'recap' in ((LG.get('momHide') or {}).get(gid) or []): r = {}   # the commissioner hid the write-up on the site
                       for k in ('h', 'p', 'pt', 'pp', 'pl'):
                           if e.get(k) is not None: r[k] = e[k]
                       tids = [g.get('home'), g.get('away')]
