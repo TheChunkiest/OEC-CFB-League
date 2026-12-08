@@ -795,6 +795,8 @@ jobs:
                   out = {}
                   for gid, rec in A.items():
                       r = dict(rec.get('r') or {}); g = next((x for x in G or [] if x.get('id') == gid), None)
+                      # only what the commissioner published (or, with automatic publishing on, what passed every check)
+                      if not g or not (g.get('aiOk') is True or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False)): continue
                       e = (g or {}).get('aiEdit') if isinstance((g or {}).get('aiEdit'), dict) else {}
                       for k in ('h', 'p', 'pt', 'pp', 'pl'):
                           if e.get(k) is not None: r[k] = e[k]
