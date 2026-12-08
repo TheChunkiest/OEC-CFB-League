@@ -1769,9 +1769,16 @@ const aiHidden = (gid, k) => ((D.league.momHide || {})[gid] || []).includes(k);
 export const aiEditOf = g => (g && g.aiEdit && typeof g.aiEdit === 'object' && !Array.isArray(g.aiEdit)) ? g.aiEdit : null;
 // The written recap for a final (the bot's, with the commissioner's edits on top), unless the commissioner hid it.
 // Without text (no broadcast, or only players were entered) it can still carry the players.
+// Nothing the bot writes is public until the commissioner publishes it (aiOk on the game), or, with automatic
+// publishing on, until it passed every check (clean: the scores added up and every scoring play was confirmed).
+// The commissioner always sees it, so he can check it first.
+export const aiLive = g => { const rec = g && AI.moms?.games?.[g.id]; return !!rec && (g.aiOk === true || (!!D.league.momAuto && !!rec.clean && g.aiOk !== false)); };
+export const aiPending = g => !!(g && AI.moms?.games?.[g.id]) && !aiLive(g);
+const aiSeen = g => aiLive(g) || isCommish();
 export const aiRecap = g => {
   if (!AI_ON || !g) return null;
   const rec = AI.moms?.games?.[g.id], e = aiEditOf(g);
+  if (rec && !aiSeen(g)) return null;   // waiting for the commissioner (his edits go public with it)
   let r = (rec && !aiHidden(g.id, 'recap') && rec.r) || null;
   if (e) { r = { pl: [], tn: {}, lk: 0, ...(r || {}) }; ['h', 'p', 'o', 'pt', 'pp', 'pl'].forEach(k => { if (e[k] != null) r[k] = e[k]; }); }
   if (!r) return null;
@@ -1783,6 +1790,7 @@ export const aiRecap = g => {
 export const aiPlays = g => {
   if (!AI_ON || !g) return [];
   const e = aiEditOf(g);
+  if (AI.moms?.games?.[g.id] && !aiSeen(g)) return [];
   return (e && Array.isArray(e.m) ? e.m : AI.moms?.games?.[g.id]?.m || []).filter(m => m && m.x);
 };
 export const PLAY_ICON = { td: '🏈', fg: '🥅', safety: '🛡️', turnover: '🔄', big: '💥', stop: '🧱', twopt: '✌️', final: '🏁', other: '⭐' };

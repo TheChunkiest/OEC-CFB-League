@@ -2,11 +2,11 @@ import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
   resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
-  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiPlays, aiEditOf, PLAY_ICON, topPlayers, fixText, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
+  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiPlays, aiEditOf, PLAY_ICON, topPlayers, fixText, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=131';
+} from './core.js?v=132';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -89,8 +89,15 @@ function aiExtras(g, A, H) {
   const big = plays.length ? `<h4 class="aistars-h">Big plays</h4><ul class="bigplays">${plays.slice(0, 14).map(m => {
     const inner = `<span class="bp-i">${PLAY_ICON[m.k] || '⭐'}</span><span class="bp-x">${m.q ? `<b>${m.q > 4 ? 'OT' : 'Q' + m.q}${m.c ? ' ' + esc(m.c) : ''}</b> ` : ''}${m.rs ? '<span class="tag bp-rs">restart</span> ' : ''}${esc(fixText(m.x, [g.home, g.away]))}${m.sc ? ` <span class="muted small">· ${esc(scTxt(m.sc))}</span>` : ''}</span>${m.v ? '<span class="bp-go">▶</span>' : ''}`;
     return `<li>${m.v ? `<a href="https://youtu.be/${esc(m.v)}?t=${Math.max(0, +m.t || 0)}" target="_blank" rel="noopener">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('')}</ul>` : '';
-  const ctl = commish ? `<p class="muted small" style="margin:10px 0 0"><a href="javascript:void 0" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit recap, plays &amp; players</a>${rec || videosOf(g).length ? ` · <a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo with AI'}</a>` : ''}${rec?.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI recap' : 'Hide AI recap'}</a>` : ''}</p>` : '';
+  const ctl = commish ? `<p class="muted small" style="margin:10px 0 0">${rec ? (aiLive(g) ? `<a href="javascript:void 0" data-act="aiPub" data-gid="${esc(g.id)}" data-on="0">Unpublish</a> · ` : '') : ''}<a href="javascript:void 0" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit recap, plays &amp; players</a>${rec || videosOf(g).length ? ` · <a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo with AI'}</a>` : ''}${rec?.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI recap' : 'Hide AI recap'}</a>` : ''}</p>` : '';
   return stars + big + ctl;
+}
+// Commissioner only: the bot's write-up for a game nobody else can see yet, with what its checks found.
+function aiReview(g) {
+  const rec = AI.moms?.games?.[g.id]; if (!isCommish() || !rec || !aiPending(g)) return '';
+  const chk = rec.chk || {}, probs = [...(chk.probs || []), ...(chk.unconfirmed ? [`${chk.unconfirmed} scoring play${chk.unconfirmed === 1 ? '' : 's'} without a confirmed player`] : [])];
+  return `<div class="aireview"><b>🔒 Only you can see this AI write-up.</b> ${rec.clean ? 'It passed every check: the scores add up to the final and every scoring play was confirmed.' : `Check it first${probs.length ? ': ' + esc(probs.join('; ')) : ''}.`} Fix anything with ✎ Edit, then publish it.
+    <div class="row" style="margin-top:8px"><button class="sm gold" data-act="aiPub" data-gid="${esc(g.id)}" data-on="1">Publish</button><button class="sm ghost" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit first</button></div></div>`;
 }
 // Commissioner: fix what the AI got wrong for one game (or fill it in by hand). Saved on the game as aiEdit;
 // each part replaces the bot's version of that part. Game notes (also asked for with the score) help the bot.
@@ -107,7 +114,7 @@ function showAiEdit(gid) {
     <label class="aie-lbl">Recap <span class="muted small">(a blank line between paragraphs)</span><textarea id="aieP" rows="6">${esc((r.p || []).join('\n\n'))}</textarea></label>
     <h3 class="aie-h">Big plays</h3><div id="aiePlays">${plays.map(playRow).join('')}</div><button class="sm ghost" data-act="aieAddPlay">+ Add play</button>
     <h3 class="aie-h">Players</h3><p class="muted small" style="margin:0 0 6px">These build each team's top 3 on offense and defense.</p><div id="aiePls">${(r.pl || []).map(plRow).join('')}</div><button class="sm ghost" data-act="aieAddPl">+ Add player</button>
-    <div class="row" style="margin-top:14px"><button class="gold" data-act="aieSave" data-gid="${esc(g.id)}">Save</button><button class="ghost" data-close="1">Cancel</button>${e ? `<button class="ghost" data-act="aieReset" data-gid="${esc(g.id)}">Back to the AI's version</button>` : ''}</div></div></div>`;
+    <div class="row" style="margin-top:14px">${aiPending(g) ? `<button class="gold" data-act="aieSave" data-gid="${esc(g.id)}" data-pub="1">Save &amp; publish</button><button class="ghost" data-act="aieSave" data-gid="${esc(g.id)}">Save</button>` : `<button class="gold" data-act="aieSave" data-gid="${esc(g.id)}">Save</button>`}<button class="ghost" data-close="1">Cancel</button>${e ? `<button class="ghost" data-act="aieReset" data-gid="${esc(g.id)}">Back to the AI's version</button>` : ''}</div></div></div>`;
   UI.aieRows = { play: playRow({ s: 'away' }), pl: plRow({ s: 'away' }) };
 }
 function readAiEdit() {
@@ -3019,8 +3026,8 @@ PAGES.game = function (id) {
     ${l && !g.forfeit ? winChart(g, A, H) : ''}
     ${(() => { const air = done ? aiRecap(g) : null; if (done && !AI.moms) loadMoments();
       const extras = done && !g.forfeit ? aiExtras(g, A, H) : '', edited = aiEditOf(g)?.p?.length;
-      if (air && air.h && (air.p || []).length) return `<div class="card gp-story"><h2 class="gp-title">${esc(air.h)}</h2>${air.p.map(t => `<p>${esc(t)}</p>`).join('')}${extras}${edited ? '' : '<p class="aifoot">Recap written by AI from the broadcast.</p>'}</div>`;
-      return `<div class="card gp-story"><h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}${extras}</div>`; })()}
+      if (air && air.h && (air.p || []).length) return `<div class="card gp-story">${aiReview(g)}<h2 class="gp-title">${esc(air.h)}</h2>${air.p.map(t => `<p>${esc(t)}</p>`).join('')}${extras}${edited ? '' : '<p class="aifoot">Recap written by AI from the broadcast.</p>'}</div>`;
+      return `<div class="card gp-story">${done ? aiReview(g) : ''}<h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}${extras}</div>`; })()}
 
     ${trends.length ? `<div class="card"><h3 style="margin-top:0">${done ? 'Trends going in' : 'Trends to watch'}</h3><ul class="clean gp-trends">${trends.slice(0, 6).map(t => `<li>${t}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3 style="margin-top:0">Tale of the tape</h3><p class="muted small" style="margin-top:0">${done ? 'How the teams stacked up going in. ' : ''}<span class="tb">✓ Green</span> = the edge in that category, <span class="tw">red</span> = behind.</p><div class="tablewrap"><table class="gp-tape">
@@ -3376,9 +3383,10 @@ document.addEventListener('click', async e => {
     route();
   }
   else if (t.dataset.act === 'aiEdit') showAiEdit(t.dataset.gid);
+  else if (t.dataset.act === 'aiPub') { const on = t.dataset.on === '1'; if (!on && !confirm('Hide the AI write-up for this game from everyone again?')) return; await put('games', t.dataset.gid, { aiOk: on }); route(); }
   else if (t.dataset.act === 'aieDel') t.closest('.aie-row')?.remove();
   else if (t.dataset.act === 'aieAddPlay' || t.dataset.act === 'aieAddPl') { const box = $(t.dataset.act === 'aieAddPlay' ? '#aiePlays' : '#aiePls'); box.insertAdjacentHTML('beforeend', UI.aieRows[t.dataset.act === 'aieAddPlay' ? 'play' : 'pl']); box.lastElementChild.querySelector('input:not([class*=q])')?.focus(); }
-  else if (t.dataset.act === 'aieSave') { try { await put('games', t.dataset.gid, readAiEdit()); $('#modal').innerHTML = ''; route(); } catch (err) { alert(err.message || String(err)); } }
+  else if (t.dataset.act === 'aieSave') { try { await put('games', t.dataset.gid, { ...readAiEdit(), ...(t.dataset.pub === '1' ? { aiOk: true } : {}) }); $('#modal').innerHTML = ''; route(); } catch (err) { alert(err.message || String(err)); } }
   else if (t.dataset.act === 'aieReset') { if (!confirm('Throw away your edits and go back to the AI\'s version? (Game notes stay.)')) return; await put('games', t.dataset.gid, { aiEdit: null }); $('#modal').innerHTML = ''; route(); }
   else if (t.dataset.act === 'momRedo') { if (confirm('Run this game through the AI again? It will be redone within about an hour.')) { await put('meta', 'league', { momRedo: { [t.dataset.gid]: Date.now() } }); route(); } }
   else if (t.dataset.momhide) {

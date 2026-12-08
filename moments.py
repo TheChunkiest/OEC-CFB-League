@@ -1,24 +1,23 @@
-# Finds the big plays and standout players in each game's broadcast with Google Gemini (Flash-Lite), for the game
-# recaps, the team pages, storylines and the OEC 𝕏 feed. Run by the "Game moments" workflow. Needs GEMINI_API_KEY.
+# Finds the scoring plays, turnovers and standout players in each game's broadcast with Google Gemini (Flash-Lite), for
+# the game recaps, team pages, storylines and OEC 𝕏. Run by the "Game moments" workflow. Needs GEMINI_API_KEY.
 #
-# What it watches: this season's finished USER vs USER games that have a linked broadcast (games against CPU teams
-# and past seasons are skipped). Newest games first, then the rest of this season.
+# What it watches: this season's finished USER vs USER games with a linked broadcast (CPU games and past seasons skipped).
 #
-# How (version 6):
-# - The stream goes to Gemini Flash-Lite in 10-minute pieces (never smaller) at medium resolution (so the on-screen name banners
-#   are readable), one frame every 2 seconds. Most of a stream is downtime (huddles, replays, menus, quarter
-#   breaks), so the prompt says to skip it and read only play results, the scoreboard and the stat graphics.
-# - Score check: the scoring plays it found must add up to the real final score. Where a team's score jumps
-#   without a play to explain it, that stretch of the stream is watched again closely (up to 3 times a game).
-# - Names are always "F. Last" (like the game's own graphics), and players the commissioner already confirmed
-#   for these teams are given to it, so the same player keeps the same name all season.
-# - The commissioner's game notes (entered with the score) are passed along as trusted facts.
-# - Stays inside Google's free limits: Flash-Lite only (about 500 requests a day), and at most 7.5 hours of
-#   YouTube video a day (Google's free cap is 8). The OEC 𝕏 bot shares the same key but uses very little.
-#
-# Database: 1 read for the league doc (Redo requests and name fixes) plus the few games changed since season.json
-# was built (so fresh scores, notes and links count right away). It never writes to the database: everything goes
-# into moments.json, which the site loads for free. The commissioner's edits live on the game and always win.
+# How (version 8, "scoreboard first"):
+# 1. Scan: the stream goes to Gemini in 10-minute clips, and the ONLY thing it does is read the score bug: every time a
+#    score changes, it writes down both scores by team abbreviation (e.g. PUR 7, WYO 0), plus possible turnovers and the end
+#    of the game. Reading numbers is far more reliable than describing plays.
+# 2. The plays come from the math: the score changes must climb to the real final score. +7 is a TD and its extra point,
+#    +3 a field goal, +1 an extra point that belongs to the TD before it, and so on. Misread scores are thrown out, and
+#    stretches where points went missing are watched again closely.
+# 3. Check every play: each score gets a 2-minute second look, told which team scored, to read who scored and how off the
+#    on-screen graphics. A possible turnover is only listed if a close second look confirms it.
+# 4. Players come only from those confirmed plays (TDs, interceptions, fumble recoveries, field goals), always on the team
+#    that made the play.
+# 5. Nothing shows on the site until the commissioner publishes it (or, if he turns on automatic publishing, until the
+#    game passes every check: the scores add up to the final and every scoring play was confirmed).
+# Stays inside Google's free limits (Flash-Lite, at most 7.5 hours of video a day). Database: reads only (the league doc
+# and games changed since season.json was built); results go to moments.json and ai.json.
 import json, os, re, sys, time, urllib.request, urllib.parse, urllib.error
 
 NOW = time.time()
@@ -56,10 +55,9 @@ def note(m, **k):
     for key, v in k.items():
         r[key] = r.get(key, 0) + v if key in ('ok', 'bad') else v
 BUSY = (429, 500, 502, 503, 504)
-VER = 7                  # records from older versions aren't shown on the site any more; every game gets redone
+VER = 8                  # records from older versions aren't shown on the site any more; every game gets redone
 DAILY_HOURS = float(os.environ.get('MOMENTS_DAILY_HOURS') or 7.5)   # Google's free YouTube allowance is 8 hours a day
-CHUNK = 10 * 60          # 10-minute pieces (about 6 per game): small enough to watch closely, and a missed score
-                         # gets a closer second look. Fixed size: a slow piece goes to another model, it's never cut smaller.
+CHUNK = 10 * 60          # 10-minute clips for the scoreboard scan; fixed size (a slow one goes to another model)
 FPS = 0.5                # one frame every 2 seconds: result banners stay up longer than that
 RUN_BUDGET = 20 * 60     # stop starting new pieces after this long; the next run picks up where this one left off
 REQ_TIMEOUT = 420        # a piece can take Gemini a few minutes; past 7, another model gets it
@@ -261,52 +259,10 @@ def text_call(prompt):
     raise RuntimeError(err or 'no model available')
 
 
-NAME_RULES = ("NAMES: write every player as first initial + last name, exactly like the game's on-screen graphics: \"J. Williams\". "
-              "Only use names you can actually read on screen (or that a commentator clearly says). If you can't read a name, "
-              "leave the player out or describe the play without a name; never guess. This is a video game dynasty several seasons in: "
-              "the rosters are made-up players, NOT the real-life players at these schools, so never use a real player's name you know.")
-
-
-def chunk_prompt(ctx, start, end, extra):
-    return f"""This is a {round((end - start) / 60)}-minute clip of a livestream of a College Football 27 video game (an online dynasty league).
-The clip starts at 00:00.
-{ctx}
-{extra}
-Most of a stream is downtime: huddles, play calling, pre-snap, replays, cut-scenes, menus, timeouts, quarter breaks, two-minute
-warnings and talk between plays. Skip all of it. The stream may also show pregame, menus or another game: only report this game.
-Report each play ONCE, at the moment it happens live. Replays, slow-motion, highlight packages and halftime recaps are not new plays.
-Report ONLY these:
-- touchdowns, field goals, safeties and two-point tries, with the score on the scoreboard right after the play
-- turnovers: interceptions, lost fumbles, turnovers on downs
-- the end of the GAME (the final whistle or final score screen). Not the end of a quarter or half.
-Nothing else: no punts, no ordinary gains, no quarter or half endings.
-For each one, read the scoreboard: the quarter and game clock shown, and the score. If you can't read the score, use null; never guess it.
-{NAME_RULES}
-Players: list the ones who made a big play here: touchdowns (scored or thrown), gains of 40+ yards, sacks, tackles for loss,
-interceptions, forced or recovered fumbles. Only those plays, no completions, passing yards or other totals.
-Reply with JSON only:
-{{"moments": [{{"time": "<MM:SS into this clip when the play happened>", "kind": "td|fg|safety|twopt|turnover|final",
-"team": "<home|away: the team that made the play (for a turnover, the team that got the ball)>", "q": <quarter on the scoreboard 1-4, 5 for OT, or null>,
-"clock": "<game clock on the scoreboard, e.g. 4:12, or null>", "score": "<away>-<home> after the play, or null",
-"yards": <yards on the play or null>, "who": ["<F. Last>", ...], "text": "<one short sentence under 14 words, e.g. 'J. Williams 45-yd TD pass to K. Riley'>"}}],
-"players": [{{"name": "<F. Last>", "team": "home|away", "pos": "QB|RB|WR|TE|OL|DL|LB|CB|S|K|P|?", "did": "<only the plays above, e.g. '2 TD runs' or 'sack, forced fumble'>"}}],
-"notes": "<2-3 sentences on how this part went>"}}
-If nothing from this game happens in this clip, reply {{"moments": [], "players": [], "notes": ""}}."""
-
-
-def rescan_prompt(ctx, start, end, extra, side_name, before, after, gap):
-    return f"""This is a {round((end - start) / 60)}-minute clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
-{ctx}
-{extra}
-Between these times the scoreboard should show {side_name} going from {before} to {after} points ({gap} points), but that scoring
-play was missed the first time through. Watch closely, ignore replays and menus, and find the scoring play(s) for {side_name}
-in this stretch: the kind (touchdown, field goal, safety, two-point try), who made it and the score right after.
-Report the live play, not a replay of it.
-{NAME_RULES}
-Reply with JSON only:
-{{"moments": [{{"time": "<MM:SS into this clip>", "kind": "td|fg|safety|twopt", "team": "home|away", "q": <quarter or null>, "clock": "<game clock or null>",
-"score": "<away>-<home> after the play", "yards": <yards or null>, "who": ["<F. Last>"], "text": "<under 14 words>"}}]}}
-If there's no such play in this stretch, reply {{"moments": []}}."""
+NAME_RULES = ("NAMES: write players as first initial + last name, exactly like the game's on-screen graphics: \"J. Williams\". "
+              "Only use a name you can actually read on screen. If you can't read it, use null; never guess. This is a video game "
+              "dynasty several seasons in: the rosters are made-up players, NOT the real-life players at these schools.")
+LEGAL = {1, 2, 3, 6, 7, 8}       # what one scoring play (with its try) can add to a team's score
 
 
 def secs(v):
@@ -319,200 +275,145 @@ def secs(v):
     except Exception: return None
 
 
-def clean(raw, vid, start, end, part_len):
-    out, clip = [], end - start
-    for x in raw or []:
-        if not isinstance(x, dict): continue
-        rel = secs(x.get('time'))
-        if rel is None:   # older answer style: seconds from the start of the stream
-            t = secs(x.get('t'))
-            if t is None: continue
-        elif rel <= clip + 30: t = start + rel                                  # time into the clip (what we ask for)
-        elif start <= rel <= end + 30: t = rel                                  # it counted from the start of the stream instead
-        else: continue
-        if t < 0 or t > part_len + 30: continue
-        kind = x.get('kind')
-        text = re.sub(r'\s+', ' ', str(x.get('text') or '')).strip()[:110]
-        if kind not in KEEP or not text: continue
-        if kind == 'final' and re.search(r'quarter|half|\b(1st|2nd|3rd|first|second|third)\b', text, re.I): continue   # end of a quarter, not the game
-        side = x.get('team') if x.get('team') in ('home', 'away') else None
-        q = x.get('q') if isinstance(x.get('q'), int) and 1 <= x.get('q') <= 9 else None
-        sc = x.get('score') if isinstance(x.get('score'), str) and re.match(r'^\d+-\d+$', (x.get('score') or '').strip()) else None
-        try: yd = int(x.get('yards')) if x.get('yards') is not None else None
-        except Exception: yd = None
-        who = [fl(n) for n in (x.get('who') or []) if isinstance(n, str) and fl(n)][:3]
-        clock = str(x.get('clock') or '')[:6] if secs(x.get('clock')) is not None else None
-        out.append({'v': vid, 't': max(0, t - 5), 'k': kind, 's': side, 'q': q, 'c': clock, 'sc': sc, 'y': yd, 'w': who, 'x': text})
+def at(rel, start, end, part_len):
+    """A time Gemini gave (MM:SS into the clip) -> seconds into the stream, or None."""
+    rel = secs(rel)
+    if rel is None: return None
+    clip = end - start
+    t = start + rel if rel <= clip + 30 else rel if start <= rel <= end + 30 else None
+    return t if t is not None and 0 <= t <= part_len + 30 else None
+
+
+def num(v):
+    try: return int(str(v).strip())
+    except Exception: return None
+
+
+def clock(v):
+    return str(v)[:6] if secs(v) is not None else None
+
+
+# ---------------- prompts ----------------
+def scan_prompt(ctx, ab_a, ab_h, start, end, extra):
+    return f"""This is a {round((end - start) / 60)}-minute clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
+{ctx}
+{extra}
+Your ONLY job is to READ THE SCOREBOARD: the score bug on screen that shows {ab_a} and {ab_h}.
+1. Every time either team's score on the scoreboard changes, report when (MM:SS into this clip) and both scores exactly as shown.
+   A touchdown usually changes the score twice (+6, then +1 for the extra point or +2 for a two-point try): report each change.
+2. Possible turnovers: when the ball changes hands on an interception, a fumble the other team recovers, or a turnover on downs,
+   report when and which team GOT the ball.
+3. The end of the game (the final whistle or final score screen) if it's in this clip. Not the end of a quarter or half.
+Ignore replays, highlight packages, menus and other games. If you can't read the score clearly, skip that moment; never guess.
+Reply with JSON only:
+{{"scores": [{{"time": "MM:SS", "q": <quarter on the scoreboard 1-4, 5 for OT, or null>, "clock": "<game clock or null>", "{ab_a}": <number>, "{ab_h}": <number>}}],
+"turnovers": [{{"time": "MM:SS", "q": <quarter or null>, "clock": "<game clock or null>", "got_ball": "{ab_a}|{ab_h}", "how": "interception|fumble|downs"}}],
+"end": {{"time": "MM:SS"}} or null}}
+If the score never changes in this clip, reply {{"scores": [], "turnovers": [], "end": null}} (plus the end of the game if you see it)."""
+
+
+def score_check_prompt(ctx, ab_a, ab_h, start, end, extra, who, before, after):
+    return scan_prompt(ctx, ab_a, ab_h, start, end, extra) + f"""
+Look closely: somewhere in this clip {who}'s score should go from {before} to {after}. Report those scoreboard changes."""
+
+
+def verify_prompt(ctx, team, ab, kind, before, after, n):
+    what = {'td': 'a touchdown', 'fg': 'a field goal', 'safety': 'a safety'}[kind]
+    return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
+{ctx}
+In this clip, {team} ({ab}) scores {what}: the scoreboard goes from {before} to {after}.
+Find that play (the live play, not a replay) and read the on-screen graphics to say who did it.
+{NAME_RULES}
+Reply with JSON only:
+{{"found": true, "time": "<MM:SS into this clip when the play ended>", "how": "run|pass|kick return|punt return|interception return|fumble return|field goal|safety|other",
+"scorer": "<F. Last of the {team} player who scored (ball carrier, receiver or kicker), or null>", "passer": "<F. Last of the {team} passer if it was a pass, else null>",
+"yards": <yards on the play, or null>}}
+If you can't find the play, reply {{"found": false}}."""
+
+
+def verify_to_prompt(ctx, team, ab, other, n):
+    return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
+{ctx}
+Question: does {team} ({ab}) take the ball away from {other} in this clip, by an interception, a fumble recovery or a turnover on downs?
+Only count the live play (not a replay), and only if you clearly see the ball change hands. Punts and kickoffs don't count.
+{NAME_RULES}
+Reply with JSON only:
+{{"happened": true, "time": "<MM:SS into this clip>", "how": "interception|fumble|downs", "by": "<F. Last of the {team} player who intercepted or recovered it, or null>",
+"lost_by": "<F. Last of the {other} player who threw it or fumbled, or null>"}}
+If it didn't clearly happen, reply {{"happened": false}}."""
+
+
+# ---------------- turning scoreboard readings into plays ----------------
+def combine(states, mode):
+    """Restarted games (the league restarts after a disconnect and adds both parts for the final): the scoreboard starts
+    over at 0-0. Believed only when the game notes say so ('notes') or at the start of a new part of a multi-part stream
+    ('parts'). Returns the readings with 'A'/'H' = running game score and 'rs' = which restart they belong to."""
+    base, last, seg, vi = [0, 0], (0, 0), 0, None
+    out = []
+    for s in sorted(states, key=lambda s: (s['vi'], s['t'])):
+        new_part = vi is not None and s['vi'] != vi
+        vi = s['vi']
+        a, h = s['a'], s['h']
+        drop = (a < last[0] or h < last[1]) and a + h <= last[0] + last[1] - 3 and a + h <= 8
+        if drop and (mode == 'notes' or (mode == 'parts' and new_part)):
+            base = [base[0] + last[0], base[1] + last[1]]; seg += 1
+        if (a >= last[0] and h >= last[1]) or (seg and a + h <= 8): last = (a, h)
+        out.append(dict(s, A=base[0] + a, H=base[1] + h, rs=seg))
     return out
 
 
-def dedupe(ms):
-    """Each play once: the same play seen twice (the 30-second overlap between pieces), and replays or highlight
-    packages shown later (same kind of play by the same players or for the same yards) keep only the first, live one."""
-    ms = sorted(ms, key=lambda m: (m.get('v_i', 0), m['t']))
-    keep = []
-    def same(k, m):
-        if k['v'] != m['v'] or k['k'] != m['k']: return False
-        gap = abs(k['t'] - m['t'])
-        if gap < 45: return True
-        if m['k'] in PTS and m.get('sc') and k.get('sc') == m['sc'] and m.get('s') == k.get('s') and gap < 900: return True   # a score already counted
-        who = set(m.get('w') or []) & set(k.get('w') or [])
-        if gap < 600 and m['k'] not in PTS and (who and (m.get('y') == k.get('y') or not m.get('y') or not k.get('y'))): return True   # a replay of the same big play
-        if gap < 600 and m['k'] in PTS and who and not m.get('sc') and m.get('y') == k.get('y'): return True   # a replay of a score (no new scoreboard)
-        return False
-    for m in ms:
-        dup = next((k for k in keep[-8:] if same(k, m)), None)
-        if dup:
-            if not dup.get('w') and m.get('w'): dup['w'] = m['w']
-            if dup.get('y') is None and m.get('y') is not None: dup['y'] = m['y']
-            continue
-        keep.append(m)
-    return keep
+def best_chain(states, fa, fh):
+    """The most believable run of scoreboard readings: scores only go up, never past the final, and each step is what
+    one scoring play adds (a misread reading breaks that, so it gets left out). Ends at the final score if it can."""
+    S = [s for s in states if s['A'] <= fa and s['H'] <= fh]
+    pen = lambda p, s: sum(0.6 for d in (s['A'] - p[0], s['H'] - p[1]) if d and d not in LEGAL) + (0.3 if s['A'] > p[0] and s['H'] > p[1] else 0)
+    dp, prv = [], []
+    for i, s in enumerate(S):
+        if s['A'] == 0 and s['H'] == 0: dp.append(-1e9); prv.append(None); continue
+        best, bj = 1 - pen((0, 0), s), None
+        for j in range(i):
+            p = S[j]
+            if dp[j] > -1e8 and p['A'] <= s['A'] and p['H'] <= s['H'] and (p['A'], p['H']) != (s['A'], s['H']):
+                v = dp[j] + 1 - pen((p['A'], p['H']), s)
+                if v > best: best, bj = v, j
+        dp.append(best); prv.append(bj)
+    if not S or max(dp, default=-1e9) < -1e8: return []
+    end = max(range(len(S)), key=lambda i: dp[i] + (2 if (S[i]['A'], S[i]['H']) == (fa, fh) else 0) + 0.01 * (S[i]['A'] + S[i]['H']))
+    chain, i = [], end
+    while i is not None: chain.append(S[i]); i = prv[i]
+    return chain[::-1]
 
 
-def combine(ms, mode):
-    """Restarted games: when a coach disconnects, the league sometimes restarts the game and adds the scores of both
-    parts for the final; the scoreboard then starts over at 0-0. Only believed when the game notes say so (mode
-    'notes'), or at the start of a new part of a multi-part broadcast (mode 'parts'); never from a single misread score.
-    Each play keeps what the scoreboard showed ('raw'); 'sc' becomes the running game score. Plays after a restart get 'rs'."""
-    base, last, seg, vi = [0, 0], (0, 0), 0, None
-    for m in sorted(ms, key=lambda m: (m.get('v_i', 0), m['t'])):
-        new_part = vi is not None and m.get('v_i', 0) != vi
-        vi = m.get('v_i', 0)
-        sc = m.get('raw') or m.get('sc')
-        if sc:
-            a, h = (int(x) for x in sc.split('-'))
-            drop = (a < last[0] or h < last[1]) and a + h <= last[0] + last[1] - 3 and a + h <= 8
-            if drop and (mode == 'notes' or (mode == 'parts' and new_part)):
-                base = [base[0] + last[0], base[1] + last[1]]; seg += 1
-            if a >= last[0] and h >= last[1] or (seg and a + h <= 8): last = (a, h)
-            m['raw'] = sc
-            m['sc'] = f'{base[0] + a}-{base[1] + h}'
-        m['_b'] = tuple(base)
-        if seg: m['rs'] = seg
-        else: m.pop('rs', None)
-    return ms
-
-
-def tidy(ms, final_a, final_h, mode):
-    """Make the play list make sense: scores only ever go up and never past the recorded final (a reading that breaks
-    that was a misread, so it's dropped rather than shown wrong), quarters only move forward, and only one end of game."""
-    ms = combine(sorted(ms, key=lambda m: (m.get('v_i', 0), m['t'])), mode)
-    if mode and any(m.get('rs') for m in ms) and any(m.get('sc') and (int(m['sc'].split('-')[0]) > final_a or int(m['sc'].split('-')[1]) > final_h) for m in ms):
-        for m in ms: m['sc'] = m.pop('raw', m.get('sc')); m.pop('rs', None)
-        ms = combine(ms, None)   # adding the parts overshoots the final: it wasn't a restart after all
-    last, q_max = (0, 0), 0
-    for m in ms:
-        if m.get('sc'):
-            a, h = (int(x) for x in m['sc'].split('-'))
-            if a < last[0] or h < last[1] or a > final_a or h > final_h: m['sc'] = None; m.pop('raw', None)
-            else: last = (a, h)
-        if m.get('q'):
-            if m['q'] < q_max and not m.get('rs'): m['q'] = None   # a quarter going backwards was misread
-            else: q_max = max(q_max, m['q']) if not m.get('rs') else q_max
-    finals = [m for m in ms if m['k'] == 'final']
-    last_score_t = max((m['t'] for m in ms if m['k'] in PTS or m['k'] == 'twopt'), default=-1)
-    keep_final = finals[-1] if finals and (finals[-1].get('v_i', 0), finals[-1]['t']) >= max(((m.get('v_i', 0), m['t']) for m in ms if m['k'] != 'final'), default=(0, 0)) else None
-    ms = [m for m in ms if m['k'] != 'final' or m is keep_final]
-    if keep_final: keep_final['sc'] = f'{final_a}-{final_h}'; keep_final.pop('raw', None)
-    return ms
-
-
-def score_check(ms, final_a, final_h):
-    """Do the scoring plays add up to the final? Returns (problems, gaps): a gap is a stretch where one team's score
-    jumped with no play found to explain it, to be watched again."""
-    sc = [m for m in ms if m.get('sc')]
-    gaps, prev, prev_t, prev_v = [], (0, 0), 0, (sc[0]['v'] if sc else None)
-    for m in sc:
-        a, h = (int(x) for x in m['sc'].split('-'))
-        if a > final_a + 2 or h > final_h + 2: continue   # misread scoreboard
-        for side, before, after in (('away', prev[0], a), ('home', prev[1], h)):
-            jump = after - before
-            own = PTS.get(m['k'], 0) + 2 if m.get('s') == side else 0   # a TD plus its extra point(s)
-            if jump >= 3 and jump > own:   # in a new part of the broadcast, the missing play is at the start of that part
-                bs = m.get('_b', (0, 0))[0 if side == 'away' else 1]   # earlier parts of a restarted game: not on this scoreboard
-                gaps.append({'side': side, 'v': m['v'], 'a': prev_t if m['v'] == prev_v else 0, 'b': m['t'] + 10, 'fwd': m['v'] != prev_v,
-                             'before': max(0, before - bs), 'after': after - bs - (PTS.get(m['k'], 0) + 1 if m.get('s') == side else 0)})
-        if a >= prev[0] and h >= prev[1]: prev, prev_t, prev_v = (a, h), m['t'], m['v']
-    probs = []
-    got = {'away': prev[0], 'home': prev[1]}
-    lb = sc[-1].get('_b', (0, 0)) if sc else (0, 0)
-    for side, fin in (('away', final_a), ('home', final_h)):
-        if fin - got[side] >= 3:
-            probs.append(f'{side} final {fin}, last seen {got[side]}')
-            last = max((m['t'] for m in ms), default=0)
-            bs = lb[0 if side == 'away' else 1]
-            if sc: gaps.append({'side': side, 'v': sc[-1]['v'], 'a': prev_t, 'b': last + 600, 'before': got[side] - bs, 'after': fin - bs, 'end': True})
-    return probs, [g for g in gaps if g['b'] > g['a']]
-
-
-def pick(ms):
-    keep = [m for m in ms]
-    if len(keep) > MAX_MOMENTS:
-        rank = {'td': 0, 'final': 0, 'turnover': 1, 'fg': 2, 'safety': 2, 'twopt': 3}
-        top = sorted(keep, key=lambda m: (rank.get(m['k'], 5), -(m.get('y') or 0)))[:MAX_MOMENTS]
-        keep = [m for m in keep if m in top]
-    for m in keep: m.pop('v_i', None)
-    return keep
-
-
-UNIT = {'QB': 'O', 'RB': 'O', 'FB': 'O', 'WR': 'O', 'TE': 'O', 'OL': 'O', 'DL': 'D', 'DE': 'D', 'DT': 'D', 'LB': 'D', 'CB': 'D', 'S': 'D', 'K': 'ST', 'P': 'ST'}
-
-
-def write_recap(ctx, moments, notes, seen, stats, known, gnotes):
-    plays = '\n'.join(f"- {m['x']} ({m['k']}{', Q' + str(m['q']) if m.get('q') else ''}{', score away-home ' + m['sc'] if m.get('sc') else ''}{', by ' + ', '.join(m['w']) if m.get('w') else ''})" for m in moments)
-    seen_t = '\n'.join(f"- {p.get('name')} ({p.get('team')}, {p.get('pos') or '?'}): {p.get('did') or ''}" for p in seen)
-    stats_t = '\n'.join(f"- {s.get('name')} ({s.get('team')}): {s.get('line')}" for s in stats)
-    prompt = f"""You write game recaps for an online College Football 27 video game dynasty league's website.
-{ctx}
-{('Notes from the league about this game (trust these): ' + gnotes) if gnotes else ''}
-Key plays, in order:
-{plays or '(none found)'}
-Players seen making plays:
-{seen_t or '(none listed)'}
-Notes from watching the broadcast:
-{chr(10).join('- ' + n for n in notes if n) or '(none)'}
-Players already confirmed on these teams (use these exact spellings for the same player):
-{known or '(none yet)'}
-Write a short sports-site recap: 2-3 paragraphs that tell the story of the game and mention only the moments that decided it.
-Confident and fun. Use the coaches' names and the schools. Never mention AI, streams or video. The players are fictional video game
-players: use ONLY the player names above, never real-life players. In the paragraphs, name players naturally like a sportswriter:
-"J. Williams" or just "Williams" (once it's clear who he is). Don't put a number on anything except scores, touchdowns, sacks,
-turnovers and plays of 40+ yards: no completions, passing or rushing yard totals.
-Reply with JSON only:
-{{"headline": "<under 70 characters, names the winner>",
-"recap": ["<paragraph>", "<paragraph>", "<optional short paragraph>"],
-"oneliner": "<one sentence recap, under 30 words>",
-"potg_title": "<the single best play, under 45 characters>",
-"potg": "<one sentence on the play of the game and why it mattered, under 35 words>",
-"players": [{{"name": "<F. Last>", "team": "home|away", "unit": "O|D|ST", "pos": "QB|RB|WR|TE|OL|DL|LB|CB|S|K|P|?",
-  "line": "<only TDs, 40+ yard plays, sacks, tackles for loss and turnovers, under 10 words: e.g. '3 TD passes, 1 INT' or '2 sacks, forced fumble'>", "grade": <1-10>}}],
-"teams": {{"home": {{"good": "<what worked, under 20 words>", "bad": "<where they struggled, under 20 words>"}}, "away": {{"good": "...", "bad": "..."}}}},
-"luck": <-10 to 10: how many points the final margin FLATTERED the home team versus how the game was played; 0 if fair>}}
-List up to 3 offensive and 3 defensive players for EACH team who mattered most (fewer if you didn't see them), best first."""
-    out = text_call(prompt)
-    clip = lambda v, n: re.sub(r'\s+', ' ', str(v or '')).strip()[:n]
-    paras = [clip(x, 900) for x in (out.get('recap') or []) if clip(x, 900)][:3]
-    if not out.get('headline') or not paras: raise RuntimeError('recap came back empty')
-    corpus = ' '.join([str(p.get('name') or '') for p in seen] + [str(s.get('name') or '') for s in stats] + [' '.join(m.get('w') or []) + ' ' + m.get('x', '') for m in moments] + list(notes) + [gnotes or '', known or '']).lower()
-    pl = []
-    for p in (out.get('players') or [])[:14]:
-        if not isinstance(p, dict) or p.get('team') not in ('home', 'away'): continue
-        n = fl(p.get('name'))
-        if not n or n.split(' ')[-1].lower().strip('.') not in corpus: continue   # only players actually seen (never made-up names)
-        pos = clip(p.get('pos'), 3).upper() or '?'
-        u = p.get('unit') if p.get('unit') in ('O', 'D', 'ST') else UNIT.get(pos, 'O')
-        try: gr = max(1, min(10, int(round(float(p.get('grade'))))))
-        except Exception: gr = None
-        pl.append({'n': n, 's': p['team'], 'u': u, 'pos': pos, 'l': clip(p.get('line'), 90), 'g': gr})
-    tn = {}
-    for side in ('home', 'away'):
-        x = (out.get('teams') or {}).get(side) or {}
-        if isinstance(x, dict): tn[side] = {'good': clip(x.get('good'), 140), 'bad': clip(x.get('bad'), 140)}
-    try: lk = max(-10.0, min(10.0, float(out.get('luck') or 0)))
-    except Exception: lk = 0.0
-    return {'v': 3, 'h': clip(out.get('headline'), 90), 'p': paras, 'o': clip(out.get('oneliner'), 260), 'pt': clip(out.get('potg_title'), 60),
-            'pp': clip(out.get('potg'), 300), 'pl': pl, 'tn': tn, 'lk': round(lk, 1)}
+def plays_from(chain):
+    """Score changes -> scoring plays. Extra points and two-point tries join the touchdown before them. Returns (plays,
+    gaps): a gap is a jump that isn't one scoring play (something was missed), to be watched again."""
+    plays, gaps, prev = [], [], {'A': 0, 'H': 0, 't': 0, 'vi': chain[0]['vi'] if chain else 0, 'v': chain[0]['v'] if chain else None}
+    last_td = {}
+    for s in chain:
+        both = s['A'] > prev['A'] and s['H'] > prev['H']
+        for side, key in (('away', 'A'), ('home', 'H')):
+            d = s[key] - prev[key]
+            if d <= 0: continue
+            td = last_td.get(side)
+            fresh_td = td and not td.get('try') and td['vi'] == s['vi'] and s['t'] - td['t'] < 300
+            sc = f"{s['A']}-{s['H']}"
+            if d == 1 and fresh_td: td['try'] = 'xp'; td['sc'] = sc; continue
+            if d == 2 and fresh_td: td['try'] = '2pt'; td['sc'] = sc; continue
+            off = s[key] - s[key.lower()]   # earlier parts of a restarted game, which aren't on this scoreboard
+            base = dict(v=s['v'], vi=s['vi'], t=s['t'], q=s.get('q'), c=s.get('c'), s=side, sc=sc, rs=s.get('rs', 0),
+                        before=max(0, prev[key] - off), after=s[key.lower()])
+            if d in (6, 7, 8):
+                p = dict(base, k='td', **({'try': 'xp'} if d == 7 else {'try': '2pt'} if d == 8 else {}))
+                plays.append(p); last_td[side] = p
+            elif d == 3: plays.append(dict(base, k='fg'))
+            elif d == 2: plays.append(dict(base, k='safety'))
+            else:   # 1 with no touchdown before it, or a jump that's more than one play: something was missed here
+                gaps.append({'side': side, 'v': s['v'], 'vi': s['vi'], 'a': prev['t'] if prev['vi'] == s['vi'] else 0, 'b': s['t'] + 15,
+                             'before': prev[key], 'after': s[key], 'fwd': prev['vi'] != s['vi']})
+        if both: gaps.append({'side': 'both', 'v': s['v'], 'vi': s['vi'], 'a': prev['t'] if prev['vi'] == s['vi'] else 0, 'b': s['t'] + 15,
+                              'before': f"{prev['A']}-{prev['H']}", 'after': f"{s['A']}-{s['H']}", 'fwd': prev['vi'] != s['vi']})
+        prev = s
+    return plays, gaps
 
 
 # ---------------- the run ----------------
@@ -540,13 +441,14 @@ def run():
         r['ok'] = round(r.get('ok', 0) * 0.9, 2); r['bad'] = round(r.get('bad', 0) * 0.9, 2)
     state['models'] = MS
     print('moments: model order:', ', '.join(ranked()))
-    state.pop('size', None)   # older versions shrank their pieces; this one never does
+    state.pop('size', None)
     if state.get('ver') != VER:
         state['ver'] = VER; fails.clear(); state['partials'] = {}
+
     def save():
         json.dump(state, open('moments.json', 'w'), separators=(',', ':'))
-        # ai.json: just what the site shows (recap, big plays, players), so phones download as little as possible.
-        pub = {gid: {'at': r['at'], 'm': [{k: v for k, v in m.items() if k != 'v_i'} for m in r.get('m') or []], **({'r': r['r']} if r.get('r') else {})}
+        # ai.json: just what the site shows, so phones download as little as possible. 'clean' = passed every check.
+        pub = {gid: {'at': r['at'], 'clean': bool(r.get('clean')), 'chk': r.get('chk') or {}, 'm': r.get('m') or [], **({'r': r['r']} if r.get('r') else {})}
                for gid, r in done.items() if r.get('ver') == VER and r.get('ok')}
         json.dump({'ver': VER, 'games': pub}, open('ai.json', 'w'), separators=(',', ':'))
 
@@ -567,6 +469,7 @@ def run():
         return sorted([x for x in raw if x], key=lambda x: when.get(x, 0))
 
     def fix_name(tid, n):
+        if not n: return n
         F, lo = PN.get(tid) or {}, str(n).strip().lower()
         if F.get(lo): return fl(F[lo])
         k = pkey(n)
@@ -576,61 +479,69 @@ def run():
 
     nm = lambda tid: teams.get(tid, {}).get('name') or tid.replace('-', ' ').title()
 
-    def make_ctx(g):
-        A, H = teams.get(g['away'], {}), teams.get(g['home'], {})
-        kind = {'ccg': ' This was the league championship game.', 'bowl': ' This was a postseason bowl game.'}.get(g.get('type'), '')
-        return (f"The game: Week {g.get('week')}. AWAY team: {nm(g['away'])} (scoreboard: {A.get('abbr', '')}), coached by {coach(g, 'away')}. "
-                f"HOME team: {nm(g['home'])} (scoreboard: {H.get('abbr', '')}), coached by {coach(g, 'home')}"
-                f"{' (neutral site)' if g.get('neutral') else ''}. Final score: away {g['awayScore']}, home {g['homeScore']}.{kind}")
+    def abbrs(g):
+        a = str(teams.get(g['away'], {}).get('abbr') or '').strip().upper() or 'AWAY'
+        h = str(teams.get(g['home'], {}).get('abbr') or '').strip().upper() or 'HOME'
+        return (a, h) if a != h else ('AWAY', 'HOME')
 
-    def known(g):
-        """Players on record for these two teams this season (commissioner edits first), so names stay consistent."""
-        out = []
-        for side in ('away', 'home'):
-            tid, names = g[side], {}
-            for og in games.values():
-                if og['id'] == g['id'] or og.get('season') != cur or tid not in (og.get('home'), og.get('away')): continue
-                side_of = 'home' if og['home'] == tid else 'away'
-                edit = (og.get('aiEdit') or {}).get('pl')
-                pls = edit if isinstance(edit, list) else ((done.get(og['id']) or {}).get('r') or {}).get('pl') or []
-                for p in pls:
-                    if isinstance(p, dict) and p.get('s') == side_of and p.get('n'): names.setdefault(fix_name(tid, p['n']), p.get('pos') or '?')
-            if names: out.append(f"{nm(tid)} ({side}): " + ', '.join(f'{n} ({ps})' for n, ps in list(names.items())[:30]))
-        return '\n'.join(out)
+    def make_ctx(g):
+        ab_a, ab_h = abbrs(g)
+        kind = {'ccg': ' This was the league championship game.', 'bowl': ' This was a postseason bowl game.'}.get(g.get('type'), '')
+        return (f"The game: Week {g.get('week')}, {nm(g['away'])} ({ab_a} on the scoreboard, coached by {coach(g, 'away')}) at "
+                f"{nm(g['home'])} ({ab_h}, coached by {coach(g, 'home')}){' (neutral site)' if g.get('neutral') else ''}. "
+                f"Final score: {ab_a} {g['awayScore']}, {ab_h} {g['homeScore']}.{kind}")
 
     EARLY = re.compile(r"\b(called|call(ed)? (it|the game)|lag(ged|s)?|disconnect(ed|s)?|dc'?d|ended early|cut short|quit|rage ?quit|mercy|didn'?t finish|unfinished)\b", re.I)
-    early = lambda g: bool(EARLY.search(str(g.get('gameNotes') or ''))) and not RESTART.search(str(g.get('gameNotes') or ''))
     RESTART = re.compile(r"\b(restart(ed)?|started (it )?over|replay(ed)?|added (up|together)|combined|both halves|both parts)\b", re.I)
+    early = lambda g: bool(EARLY.search(str(g.get('gameNotes') or ''))) and not RESTART.search(str(g.get('gameNotes') or ''))
 
-    def extra_for(g):
+    def extra_for(g, vl, v):
         x = []
-        if RESTART.search(str(g.get('gameNotes') or '')): x.append('Per the league, this game was restarted after a disconnect: the scoreboard starts over at 0-0 in the restarted part, and the final score adds both parts together. Report the scoreboard exactly as shown.')
-        if early(g): x.append('This game ended early (see the notes below): the final score above is what the league recorded when it was called. Do not report plays after the stream stops or invent an ending.')
-        gn = str(g.get('gameNotes') or '').strip()
-        if gn: x.append(f'Notes from the league about this game (trust these): {gn[:500]}')
-        k = known(g)
-        if k: x.append('Players already confirmed on these teams (use these exact spellings for the same player):\n' + k)
+        if len(vl) > 1: x.append(f'This game was streamed in {len(vl)} parts because of a disconnect; this is part {vl.index(v) + 1}. '
+                                 'The score may carry over or start again from 0-0. Report the scoreboard exactly as shown.')
+        if RESTART.search(str(g.get('gameNotes') or '')): x.append('Per the league, this game was restarted after a disconnect: the scoreboard starts over at 0-0 in the restarted part.')
+        if early(g): x.append('This game ended early (it was called): the stream may stop before the recorded final score.')
         return '\n'.join(x)
 
-    def part_note(vl, v):
-        if len(vl) < 2: return ''
-        return (f'This game was streamed in {len(vl)} parts because of a disconnect; this is part {vl.index(v) + 1}. The game may have been resumed '
-                '(the score carries over) or restarted from 0-0 (the league then adds the scores of both parts for the final). '
-                'Report the scoreboard exactly as it shows on screen.')
+    def ask_factory(gid_state):
+        def ask_video(url, s, e, prompt, fps):
+            """One video request: models best-first; a model that refuses our settings steps down to simpler ones; busy
+            ones get a second chance. Raises only when nothing works right now."""
+            err = None
+            for rnd in range(3):
+                any_busy = False
+                for model in ranked():
+                    cfg = int((MS.get(model) or {}).get('cfg', 0))
+                    tried_busy = False
+                    while cfg < len(CONFIGS):
+                        try:
+                            out = video_call(model, url, s, e, prompt, fps, cfg)
+                            gid_state['model'] = model; note(model, ok=1, cfg=cfg, busy=0)
+                            return out
+                        except ApiErr as x:
+                            err = x
+                            if x.code == 400:
+                                print(f'  {model}: refused settings #{cfg + 1} ({x.body[:90]}); trying simpler ones'); cfg += 1; continue
+                            if x.code == 404: print(f'  {model}: not available'); note(model, gone=time.time() + 7 * 86400); break
+                            if x.code == 429: print(f'  {model}: free limit reached for now'); note(model, busy=time.time() + 3600); any_busy = True; break
+                            if x.code in BUSY:
+                                if not tried_busy: print(f'  {model}: busy ({x.code}); one more try in 10s'); tried_busy = True; time.sleep(10); continue
+                                print(f'  {model}: still busy; next model'); note(model, busy=time.time() + 600, bad=0.3); any_busy = True; break
+                            print(f'  {model}: error {x.code}: {x.body[:150]}'); note(model, bad=1); break
+                        except NotWatched as x:
+                            err = x; print(f'  {x}: not using that answer'); note(model, bad=1); break
+                        except (TimeoutError, OSError, urllib.error.URLError):
+                            err = RuntimeError(f'timed out on a {(e - s) // 60}-min clip'); print(f'  {model}: no answer within {REQ_TIMEOUT // 60} min; next model')
+                            note(model, busy=time.time() + 900, bad=0.3); any_busy = True; break
+                    else:
+                        note(model, bad=1, cfg=0)
+                if not any_busy or time.time() - START > RUN_BUDGET - 120: break
+                print('  every model is busy right now; waiting a minute and going through them again'); time.sleep(60)
+            raise err or RuntimeError('no model available')
+        return ask_video
 
-    def recap_for(gid, rec):
-        g = games[gid]
-        rs = ' The game was restarted after a disconnect, and the final score adds both parts together (scores below are the combined game score).' if any(m.get('rs') for m in rec.get('m') or []) else ''
-        return write_recap(make_ctx(g) + rs, rec.get('m') or [], rec.get('n') or [], rec.get('p') or [], rec.get('st') or [], known(g), str(g.get('gameNotes') or '').strip()[:500])
-
-    # Recaps that failed to write earlier (text only, cheap): up to 3 a run.
-    wrote = 0
-    for gid, rec in sorted(done.items(), key=lambda kv: -kv[1].get('at', 0)):
-        if wrote >= 3 or rec.get('ver') != VER or not rec.get('ok') or rec.get('r') or gid not in games or rec.get('rfail', 0) >= 3: continue
-        try: rec['r'] = recap_for(gid, rec); wrote += 1; print(f'moments: wrote the recap for {gid}')
-        except Exception as x:
-            rec['rfail'] = rec.get('rfail', 0) + 1; print('moments: recap failed:', str(x)[:200])
-            if '429' in str(x): break
+    def out_of_budget():
+        return time.time() - START > RUN_BUDGET or q['sec'] >= DAILY_HOURS * 3600
 
     todo = []
     for gid, g in games.items():
@@ -643,154 +554,266 @@ def run():
         f = fails.get(gid) or {}
         if f and not want_redo:
             wait = 3 * 3600 if f.get('notready') else 30 * 60 if f.get('busy') else 6 * 3600 * min(4, f.get('n', 1))
-            if NOW - f.get('last', 0) < wait or f.get('n', 0) >= 4 or f.get('nr', 0) >= 16: continue   # a video still unusable after 2 days: give up (Redo tries again)
+            if NOW - f.get('last', 0) < wait or f.get('n', 0) >= 4 or f.get('nr', 0) >= 16: continue
         rank = 0 if want_redo or gid in (state.get('partials') or {}) else 1
         todo.append((rank, -(g.get('playedAt') or 0), -(g.get('week') or 0), gid, vl))
     if not todo:
         print('moments: up to date'); save(); return
     todo.sort()
+
     def do_game(gid, vl):
-        """Works on one game. Returns 'done', 'stop' (out of time or allowance, or it failed) or 'skip' (its video isn't ready)."""
+        """One game, in stages (scan -> check -> confirm -> write up), saved as it goes so the next run picks up where this
+        one stopped. Returns 'done', 'stop' (out of time/allowance, or it failed) or 'skip' (its video isn't ready)."""
         g = games[gid]
         lens = durations(vl)
         total = sum(lens.get(v) or 3 * 3600 for v in vl)
         parts = state.setdefault('partials', {})
         part = parts.get(gid) or {}
-        if part.get('vids') != vl: part = {'vids': vl, 'chunks': {}, 'pos': {}, 'rescans': 0}
+        if part.get('vids') != vl: part = {'vids': vl, 'scan': {}, 'pos': {}, 'extra': [], 'rescans': 0, 'stage': 'scan'}
         parts[gid] = part
-        left = total - sum(min(lens.get(v) or 3 * 3600, int(part['pos'].get(v, 0))) for v in vl)
         if q['sec'] >= DAILY_HOURS * 3600:
-            print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); {len(todo)} game(s) waiting until midnight Pacific'); save(); return 'stop'
-        ctx, extra = make_ctx(g), extra_for(g)
-        rmode = 'notes' if RESTART.search(str(g.get('gameNotes') or '')) else 'parts' if len(vl) > 1 else None
-        print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}), {len(vl)} video(s), {total / 60:.0f} min, {left / 60:.0f} min left")
-        used_model, size, good = part.get('model') or ranked()[0], CHUNK, 0
+            print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); waiting until midnight Pacific'); save(); return 'stop'
+        ctx = make_ctx(g); ab_a, ab_h = abbrs(g)
+        fa, fh = int(g['awayScore']), int(g['homeScore'])
+        mode = 'notes' if RESTART.search(str(g.get('gameNotes') or '')) else 'parts' if len(vl) > 1 else None
+        ask_video = ask_factory(part)
+        print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}, final {ab_a} {fa}-{ab_h} {fh}), {len(vl)} video(s), {total / 60:.0f} min, stage: {part['stage']}")
 
-        def ask_video(url, s, e, prompt, fps):
-            """One video request. Tries the models best-first; a model that refuses our settings steps down to simpler
-            ones; busy ones get a second chance after a short wait. Raises only when nothing works right now."""
-            nonlocal used_model
-            err = None
-            for rnd in range(3):
-                any_busy = False
-                for model in ranked():
-                    cfg = int((MS.get(model) or {}).get('cfg', 0))
-                    tried_busy = False
-                    while cfg < len(CONFIGS):
-                        try:
-                            out = video_call(model, url, s, e, prompt, fps, cfg)
-                            used_model = model; note(model, ok=1, cfg=cfg, busy=0)
-                            return out
-                        except ApiErr as x:
-                            err = x
-                            if x.code == 400:   # usually a setting this model doesn't take: try the next, simpler one
-                                print(f'  {model}: refused settings #{cfg + 1} ({x.body[:90]}); trying simpler ones'); cfg += 1; continue
-                            if x.code == 404: print(f'  {model}: not available'); note(model, gone=time.time() + 7 * 86400); break
-                            if x.code == 429: print(f'  {model}: free limit reached for now'); note(model, busy=time.time() + 3600); any_busy = True; break
-                            if x.code in BUSY:
-                                if not tried_busy: print(f'  {model}: busy ({x.code}); one more try in 10s'); tried_busy = True; time.sleep(10); continue
-                                print(f'  {model}: still busy; next model'); note(model, busy=time.time() + 600, bad=0.3); any_busy = True; break
-                            print(f'  {model}: error {x.code}: {x.body[:150]}'); note(model, bad=1); break
-                        except NotWatched as x:
-                            err = x; print(f'  {x}: not using that answer'); note(model, bad=1); break
-                        except (TimeoutError, OSError, urllib.error.URLError) as x:   # slow, not wrong: let another model try this piece
-                            err = RuntimeError(f'timed out on a {(e - s) // 60}-min piece'); print(f'  {model}: no answer within {REQ_TIMEOUT // 60} min; next model')
-                            note(model, busy=time.time() + 900, bad=0.3); any_busy = True; break
-                    else:
-                        note(model, bad=1, cfg=0)   # refused every setting: start from the top next time
-                if not any_busy or time.time() - START > RUN_BUDGET - 120: break
-                print('  every model is busy right now; waiting a minute and going through them again'); time.sleep(60)
-            raise err or RuntimeError('no model available')
+        def read_scan(out, v, vi, s, e, L):
+            st, to, en = [], [], []
+            for x in (out.get('scores') or []):
+                if not isinstance(x, dict): continue
+                t = at(x.get('time'), s, e, L); a, h = num(x.get(ab_a)), num(x.get(ab_h))
+                if t is None or a is None or h is None or a < 0 or h < 0 or a > 120 or h > 120: continue
+                st.append({'v': v, 'vi': vi, 't': t, 'a': a, 'h': h, 'q': x.get('q') if isinstance(x.get('q'), int) and 1 <= x['q'] <= 9 else None, 'c': clock(x.get('clock'))})
+            for x in (out.get('turnovers') or []):
+                if not isinstance(x, dict): continue
+                t = at(x.get('time'), s, e, L); gb = str(x.get('got_ball') or '').strip().upper()
+                side = 'away' if gb == ab_a else 'home' if gb == ab_h else None
+                if t is None or not side: continue
+                to.append({'v': v, 'vi': vi, 't': t, 'got': side, 'how': str(x.get('how') or '')[:12], 'q': x.get('q') if isinstance(x.get('q'), int) else None, 'c': clock(x.get('clock'))})
+            if isinstance(out.get('end'), dict):
+                t = at(out['end'].get('time'), s, e, L)
+                if t is not None: en.append({'v': v, 'vi': vi, 't': t})
+            return st, to, en
 
         try:
-            for i, v in enumerate(vl):
-                L = lens.get(v) or 3 * 3600
-                url = f'https://www.youtube.com/watch?v={v}'
-                pos = int(part['pos'].get(v, 0))
-                while pos < L - 20:
-                    if time.time() - START > RUN_BUDGET or q['sec'] >= DAILY_HOURS * 3600:
-                        print(f'moments: stopping for now ({"time" if time.time() - START > RUN_BUDGET else "daily video allowance"}); {len(part["chunks"])} piece(s) saved')
-                        save(); return 'stop'
-                    e = min(L, pos + size + 30)
-                    t0 = time.time()
-                    out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS)
-                    ms = clean(out.get('moments'), v, pos, e, L)
-                    pl = [p for p in (out.get('players') or []) if isinstance(p, dict) and fl(p.get('name'))][:20]
-                    for p in pl: p['name'] = fl(p['name'])
-                    st = []
-                    part['chunks'][f'{v}@{pos}'] = {'i': i, 'm': ms, 'n': str(out.get('notes') or '')[:600], 'p': pl, 'st': st}
-                    part['model'] = used_model
-                    q['sec'] += e - pos
-                    print(f'  video {i + 1}, {pos // 60}-{e // 60} min: {len(ms)} play(s) in {time.time() - t0:.0f}s ({used_model}, {WATCHED["tokens"]:,} video tokens)')
-                    pos = e if e >= L else e - 30
-                    part['pos'][v] = pos if e < L else L
-                    good += 1
-                    save()
-                    time.sleep(8)   # stay well under the free per-minute token limit
-            # ---- score check: watch again where a score went missing ----
-            chunks = sorted(part['chunks'].values(), key=lambda c: c['i'])
-            found = tidy(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]), int(g['awayScore']), int(g['homeScore']), rmode)
-            probs, gaps = score_check(found, int(g['awayScore']), int(g['homeScore']))
-            for gp in gaps:
-                if gp.get('end') and early(g):
-                    print(f"  score check: {nm(g[gp['side']])} ended at {gp['after']} but was last seen at {gp['before']}; the game was called early (notes), so no second look"); continue
-                # Step through the gap in 6-minute windows, newest first (the missing play is usually closer to when the
-                # new score was first seen), until a scoring play by that team turns up.
-                a0, b0 = max(0, int(gp['a'])), min(int(gp['b']), lens.get(gp['v']) or int(gp['b']))
-                side_name, hit = nm(g[gp['side']]), False
-                print(f"  score check: {side_name} went {gp['before']}→{gp['after']} with no play found ({a0 // 60}-{b0 // 60} min); watching again")
-                b = b0 if not gp.get('fwd') else min(b0, a0 + RESCAN_MAX)   # a new part: the missing play is near its start
-                tries = 0
-                while b > a0 and not hit and part['rescans'] < MAX_RESCANS and (not gp.get('end') or tries < 2) and time.time() - START < RUN_BUDGET and q['sec'] < DAILY_HOURS * 3600:
-                    a = max(a0, b - RESCAN_MAX)
-                    part['rescans'] += 1; tries += 1
-                    try:
-                        out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, rescan_prompt(ctx, a, b, extra, side_name, gp['before'], gp['after'], gp['after'] - gp['before']), 1)
-                        add = [m for m in clean(out.get('moments'), gp['v'], a, b, lens.get(gp['v']) or 3 * 3600) if m.get('s') == gp['side'] and m['k'] in ('td', 'fg', 'safety', 'twopt')]
-                        part.setdefault('extra', []).extend(add); q['sec'] += b - a; hit = bool(add)
-                        print(f'    {a // 60}-{b // 60} min: {"found " + add[0]["x"] if add else "nothing"}')
-                    except Exception as x:
-                        print('    second look failed:', str(x)[:150]); break
-                    if gp.get('fwd'):
-                        if b >= b0: break
-                        b = min(b0, b + RESCAN_MAX - 20)
-                    else: b = a + 20
-                    save()
-            found = tidy(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]), int(g['awayScore']), int(g['homeScore']), rmode)
-            probs, _ = score_check(found, int(g['awayScore']), int(g['homeScore']))
+            # ---- 1. scan: read the scoreboard, 10 minutes at a time ----
+            if part['stage'] == 'scan':
+                for vi, v in enumerate(vl):
+                    L = lens.get(v) or 3 * 3600
+                    pos = int(part['pos'].get(v, 0))
+                    while pos < L - 20:
+                        if out_of_budget():
+                            print(f'moments: stopping for now; {len(part["scan"])} clip(s) read, continuing next run'); save(); return 'stop'
+                        e = min(L, pos + CHUNK + 30)
+                        t0 = time.time()
+                        out = ask_video(f'https://www.youtube.com/watch?v={v}', pos, e, scan_prompt(ctx, ab_a, ab_h, pos, e, extra_for(g, vl, v)), FPS)
+                        st, to, en = read_scan(out, v, vi, pos, e, L)
+                        part['scan'][f'{v}@{pos}'] = {'st': st, 'to': to, 'en': en}
+                        q['sec'] += e - pos
+                        print(f'  video {vi + 1}, {pos // 60}-{e // 60} min: {len(st)} score change(s), {len(to)} possible turnover(s) in {time.time() - t0:.0f}s ({part.get("model")})')
+                        pos = e if e >= L else e - 30
+                        part['pos'][v] = pos if e < L else L
+                        save(); time.sleep(6)
+                part['stage'] = 'check'; save()
+
+            def readings():
+                return [s for c in part['scan'].values() for s in c['st']] + part['extra']
+
+            # ---- 2. check: the score changes must climb to the final; watch again where points went missing ----
+            if part['stage'] == 'check':
+                while True:
+                    chain = best_chain(combine(readings(), mode), fa, fh)
+                    plays, gaps = plays_from(chain)
+                    last = chain[-1] if chain else {'A': 0, 'H': 0, 't': 0, 'vi': len(vl) - 1, 'v': vl[-1]}
+                    if not early(g):
+                        for side, key, fin in (('away', 'A', fa), ('home', 'H', fh)):
+                            if fin - last[key] >= 1:
+                                gaps.append({'side': side, 'v': last['v'], 'vi': last['vi'], 'a': last['t'], 'b': (lens.get(last['v']) or last['t'] + 900), 'before': last[key], 'after': fin, 'fwd': True})
+                    gaps = [gp for gp in gaps if f"{gp['v']}@{gp['a']}-{gp['b']}" not in part.setdefault('looked', [])]
+                    if not gaps or part['rescans'] >= MAX_RESCANS or out_of_budget(): break
+                    gp = gaps[0]; part['looked'].append(f"{gp['v']}@{gp['a']}-{gp['b']}")
+                    L = lens.get(gp['v']) or 3 * 3600
+                    a0, b0 = max(0, int(gp['a'])), min(int(gp['b']), L)
+                    who = nm(g[gp['side']]) if gp['side'] in ('away', 'home') else 'either team'
+                    print(f"  score check: {who} went {gp['before']} → {gp['after']} with a step that isn't one scoring play; watching {a0 // 60}-{b0 // 60} min again")
+                    b = min(b0, a0 + RESCAN_MAX) if gp.get('fwd') else b0
+                    while b > a0 and part['rescans'] < MAX_RESCANS and not out_of_budget():
+                        a = max(a0, b - RESCAN_MAX)
+                        part['rescans'] += 1
+                        out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, score_check_prompt(ctx, ab_a, ab_h, a, b, extra_for(g, vl, gp['v']), who, gp['before'], gp['after']), 1)
+                        st, _, _ = read_scan(out, gp['v'], gp['vi'], a, b, L)
+                        part['extra'] += st; q['sec'] += b - a
+                        print(f'    {a // 60}-{b // 60} min: {len(st)} score change(s)')
+                        save()
+                        _, still = plays_from(best_chain(combine(readings(), mode), fa, fh))
+                        if not any(x['side'] == gp['side'] and x['vi'] == gp['vi'] and x['a'] <= b and x['b'] >= a for x in still): break   # gap filled
+                        if gp.get('fwd'):
+                            if b >= b0: break
+                            b = min(b0, b + RESCAN_MAX - 20)
+                        else:
+                            if a <= a0: break
+                            b = a + 20
+                chain = best_chain(combine(readings(), mode), fa, fh)
+                plays, gaps = plays_from(chain)
+                last = chain[-1] if chain else {'A': 0, 'H': 0}
+                # turnovers: one candidate per team per minute
+                tos = []
+                for c in sorted([x for c in part['scan'].values() for x in c['to']], key=lambda x: (x['vi'], x['t'])):
+                    if not any(o['got'] == c['got'] and o['vi'] == c['vi'] and abs(o['t'] - c['t']) < 60 for o in tos): tos.append(c)
+                ends = sorted([x for c in part['scan'].values() for x in c['en']], key=lambda x: (x['vi'], x['t']))
+                part['plays'] = plays
+                part['tos'] = [dict(c, k='turnover') for c in tos][:12]
+                part['end'] = ends[-1] if ends else None
+                part['probs'] = ([f"scores reached {last['A']}-{last['H']}, final {fa}-{fh}"] if (last['A'], last['H']) != (fa, fh) and not early(g) else []) + \
+                                ([f'{len(gaps)} step(s) that aren\'t one scoring play'] if gaps else [])
+                part['stage'] = 'confirm'; save()
+                print(f"  {len(plays)} scoring play(s) from the scoreboard, {len(part['tos'])} possible turnover(s){'; ' + '; '.join(part['probs']) if part['probs'] else ''}")
+
+            # ---- 3. confirm each play with a close second look (who did it; did a turnover really happen) ----
+            if part['stage'] == 'confirm':
+                for p in part['plays'] + part['tos']:
+                    if 'ok' in p: continue
+                    if out_of_budget():
+                        print('moments: stopping for now; confirming plays continues next run'); save(); return 'stop'
+                    L = lens.get(p['v']) or 3 * 3600
+                    team, ab = nm(g[p['s'] if p['k'] != 'turnover' else p['got']]), (ab_a if (p['s'] if p['k'] != 'turnover' else p['got']) == 'away' else ab_h)
+                    if p['k'] == 'turnover':
+                        a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
+                        other = nm(g['home' if p['got'] == 'away' else 'away'])
+                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_to_prompt(ctx, team, ab, other, b - a), 1)
+                        p['ok'] = bool(out.get('happened')) and str(out.get('how') or '').lower() in ('interception', 'fumble', 'downs')
+                        if p['ok']:
+                            p['how'] = str(out['how']).lower(); t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
+                            p['by'] = fix_name(g[p['got']], fl(out.get('by'))) if out.get('by') else None
+                            p['lost_by'] = fix_name(g['home' if p['got'] == 'away' else 'away'], fl(out.get('lost_by'))) if out.get('lost_by') else None
+                    else:
+                        a, b = max(0, p['t'] - 120), min(L, p['t'] + 15)
+                        before = f"{ab} {p['before']}" ; after = f"{ab} {p['after']}"
+                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_prompt(ctx, team, ab, p['k'], before, after, b - a), 1)
+                        p['ok'] = bool(out.get('found'))
+                        if p['ok']:
+                            t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
+                            p['how'] = str(out.get('how') or '')[:20].lower()
+                            p['scorer'] = fix_name(g[p['s']], fl(out.get('scorer'))) if out.get('scorer') else None
+                            p['passer'] = fix_name(g[p['s']], fl(out.get('passer'))) if out.get('passer') and 'pass' in p['how'] else None
+                            p['y'] = num(out.get('yards'))
+                    q['sec'] += b - a
+                    print(f"  confirm {p['k']} ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: {'yes' if p['ok'] else 'not confirmed'}{(' — ' + str(p.get('scorer') or p.get('by') or '')) if p['ok'] else ''}")
+                    save(); time.sleep(3)
+                part['stage'] = 'write'; save()
         except NotReady as x:
             f = fails.get(gid) or {}
             fails[gid] = {'n': f.get('n', 0), 'nr': f.get('nr', 0) + 1, 'last': int(NOW), 'err': f'YouTube video not ready: {str(x)[:200]}', 'notready': True}
-            print(f'moments: {nm(g["away"])} @ {nm(g["home"])}: Google can\'t use its video yet ({str(x)[:120]}). A stream that just ended can take hours to process; trying again in 3 hours. Moving on to the next game.')
+            print(f'moments: {nm(g["away"])} @ {nm(g["home"])}: Google can\'t use its video yet ({str(x)[:120]}); trying again in 3 hours. Moving on.')
             save(); return 'skip'
         except Exception as x:
             f = fails.get(gid) or {}
             busy = str(x)[:3] in {str(c) for c in BUSY} or 'timed out' in str(x)
             fails[gid] = {'n': f.get('n', 0) + (0.5 if busy else 1), 'last': int(NOW), 'err': str(x)[:300], 'busy': busy}
             print('moments: failed:', str(x)[:300]); save(); return 'stop'
-        notes = [c['n'] for c in chunks if c.get('n')]
-        seen = [p for c in chunks for p in (c.get('p') or [])]
-        stats = [s for c in chunks for s in (c.get('st') or [])]
-        for m in found:   # names from the commissioner's fixes
-            side_tid = g.get(m.get('s')) if m.get('s') in ('home', 'away') else None
-            if side_tid: m['w'] = [fix_name(side_tid, n) for n in m.get('w') or []]
-        for m in found: m.pop('_b', None)
-        parts.pop(gid, None); fails.pop(gid, None)
-        done[gid] = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': used_model, 'm': pick(found), 'n': notes, 'p': seen[:60], 'st': stats[:30],
-                     'ok': 1, 'chk': {'probs': probs, 'rescans': part.get('rescans', 0)}}
+
+        # ---- 4. write it up: plays, players and the recap, only from what was confirmed ----
+        m, P = [], {}
+        def credit(side, name, what, unit, pos, pts):
+            if not name: return
+            x = P.setdefault((side, name), {'n': name, 's': side, 'u': unit, 'pos': pos, 'did': {}, 'pts': 0})
+            x['did'][what] = x['did'].get(what, 0) + 1; x['pts'] += pts
+        for p in part['plays']:
+            team = nm(g[p['s']]); y = f"{p['y']}-yd " if p.get('y') else ''
+            if p['k'] == 'td':
+                how = p.get('how') or ''
+                if p.get('ok') and p.get('scorer') and 'pass' in how:
+                    x = f"{p['passer']} {y}TD pass to {p['scorer']}" if p.get('passer') else f"{p['scorer']} {y}TD catch"
+                    credit(p['s'], p.get('passer'), 'TD pass', 'O', 'QB', 1.5); credit(p['s'], p['scorer'], 'TD catch', 'O', '?', 1.5)
+                elif p.get('ok') and p.get('scorer') and 'return' in how:
+                    x = f"{p['scorer']} {y}{how.replace('return', '').strip() or 'return'} return TD"
+                    credit(p['s'], p['scorer'], 'return TD', 'D' if ('interception' in how or 'fumble' in how) else 'ST', '?', 2)
+                elif p.get('ok') and p.get('scorer'):
+                    x = f"{p['scorer']} {y}TD run"; credit(p['s'], p['scorer'], 'TD run', 'O', '?', 1.5)
+                else: x = f'{team} touchdown'
+                x += ' (two-point try good)' if p.get('try') == '2pt' else ''
+            elif p['k'] == 'fg':
+                x = f"{p['scorer']} {y}field goal" if p.get('ok') and p.get('scorer') else f'{team} field goal'
+                if p.get('ok'): credit(p['s'], p.get('scorer'), 'FG', 'ST', 'K', 0.5)
+            else: x = f'{team} safety'
+            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': p['k'], 's': p['s'], 'q': p.get('q'), 'c': p.get('c'), 'sc': p['sc'], 'x': x[:110],
+                      'w': [n for n in (p.get('scorer'), p.get('passer')) if n], **({'rs': p['rs']} if p.get('rs') else {}), 'vi': p['vi'], 'ok': bool(p.get('ok') and p.get('scorer'))})
+        for p in part['tos']:
+            if not p.get('ok'): continue
+            team = nm(g[p['got']])
+            x = {'interception': f"{p.get('by') or team} interception" + (f" off {p['lost_by']}" if p.get('lost_by') else ''),
+                 'fumble': f"{p.get('by') or team} fumble recovery" + (f" ({p['lost_by']} fumble)" if p.get('lost_by') else ''),
+                 'downs': f'{team} stop on downs'}[p['how']]
+            if p['how'] != 'downs': credit(p['got'], p.get('by'), 'INT' if p['how'] == 'interception' else 'fumble recovery', 'D', '?', 2 if p['how'] == 'interception' else 1.5)
+            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'turnover', 's': p['got'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110], 'w': [n for n in (p.get('by'),) if n], 'vi': p['vi'], 'ok': True})
+        m.sort(key=lambda x: (x['vi'], x['t']))
+        # score at turnovers: the last score before them
+        cur_sc = '0-0'
+        for x in m:
+            if x.get('sc'): cur_sc = x['sc']
+            elif x['k'] == 'turnover': x['sc'] = cur_sc
+        if part.get('end') and (part['end']['vi'], part['end']['t']) >= max(((x['vi'], x['t']) for x in m), default=(0, 0)):
+            w, ws, ls = (g['home'], fh, fa) if fh > fa else (g['away'], fa, fh)
+            m.append({'v': part['end']['v'], 't': max(0, part['end']['t'] - 5), 'k': 'final', 's': None, 'q': None, 'c': None, 'sc': f'{fa}-{fh}', 'x': f'Final: {nm(w)} {ws}-{ls}', 'w': [], 'vi': part['end']['vi'], 'ok': True})
+        for x in m: x.pop('vi', None)
+        pl = []
+        for (side, n), x in P.items():
+            PL = {'TD pass': 'TD passes', 'TD catch': 'TD catches', 'TD run': 'TD runs', 'return TD': 'return TDs', 'FG': 'FGs', 'INT': 'INTs', 'fumble recovery': 'fumble recoveries'}
+            did = ', '.join(f"{c} {PL.get(w, w) if c > 1 else w}" for w, c in x['did'].items())
+            pl.append({'n': n, 's': side, 'u': x['u'], 'pos': x['pos'], 'l': did, 'g': min(10, round(5 + x['pts']))})
+        pl.sort(key=lambda p: -p['g'])
+        scoring = [x for x in m if x['k'] in ('td', 'fg', 'safety')]
+        clean = not part['probs'] and all(x['ok'] for x in scoring) and bool(scoring) and \
+            all(p.get('ok') is not None for p in part['tos'])
+        rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': part.get('model'), 'm': [{k: v for k, v in x.items() if k != 'ok'} for x in m][:MAX_MOMENTS + 6],
+               'ok': 1, 'clean': clean, 'chk': {'probs': part['probs'], 'rescans': part['rescans'], 'unconfirmed': sum(1 for x in scoring if not x['ok'])}}
         try:
-            done[gid]['r'] = recap_for(gid, done[gid])
-            for p in done[gid]['r']['pl']: p['n'] = fix_name(g[p['s']], p['n'])
+            rec['r'] = write_recap(g, ctx, rec['m'], pl, nm, ab_a, ab_h, any(x.get('rs') for x in m), early(g))
         except Exception as x:
             print('moments: recap not written yet:', str(x)[:200])
+            rec['r'] = {'v': 4, 'pl': pl}
+        rec['r']['pl'] = pl
+        done[gid] = rec
+        parts.pop(gid, None); fails.pop(gid, None)
         save()
-        print(f'moments: saved {len(done[gid]["m"])} play(s) for {gid}' + (f' (score check: {"; ".join(probs)})' if probs else ' (score check passed)') + f'; {len(todo) - 1} game(s) left')
+        print(f"moments: saved {len(m)} play(s) for {gid}; {'passed every check' if clean else 'needs a look before publishing: ' + '; '.join(rec['chk']['probs'] + ([str(rec['chk']['unconfirmed']) + ' scoring play(s) not confirmed'] if rec['chk']['unconfirmed'] else []))}")
         return 'done'
 
     for _, _, _, gid, vl in todo:
         if do_game(gid, vl) != 'skip': break
     else:
         save()
+
+
+def write_recap(g, ctx, m, pl, nm, ab_a, ab_h, restarted, early):
+    """A short recap written only from the confirmed facts (no other plays, players or stats)."""
+    side_name = lambda s: nm(g[s]) if s in ('home', 'away') else ''
+    facts = '\n'.join(f"- {('Q' + str(x['q']) + ' ') if x.get('q') else ''}{x['x']} ({side_name(x['s'])}){', score ' + ab_a + ' ' + x['sc'].split('-')[0] + ', ' + ab_h + ' ' + x['sc'].split('-')[1] if x.get('sc') else ''}" for x in m)
+    stars = '\n'.join(f"- {p['n']} ({side_name(p['s'])}): {p['l']}" for p in pl)
+    gn = str(g.get('gameNotes') or '').strip()[:500]
+    prompt = f"""You write game recaps for an online College Football 27 video game dynasty league's website.
+{ctx}
+{' The game was restarted after a disconnect, and the final adds both parts together.' if restarted else ''}{' The game was called early; the final is what the league recorded.' if early else ''}
+{('Notes from the league about this game (trust these): ' + gn) if gn else ''}
+The game's scoring plays and turnovers, in order (these are the ONLY facts you have):
+{facts or '(none found)'}
+Players who made those plays:
+{stars or '(none named)'}
+Write a short sports-site recap: 2-3 paragraphs that tell the story of the game using ONLY the facts above. Don't invent any other
+plays, players, stats, yards or quotes. Confident and fun. Use the coaches' names and the schools. Never mention AI, streams or video.
+Name players like a sportswriter: "J. Williams", or just "Williams" once it's clear who he is.
+Reply with JSON only:
+{{"headline": "<under 70 characters, names the winner>", "recap": ["<paragraph>", "<paragraph>", "<optional short paragraph>"],
+"oneliner": "<one sentence recap, under 30 words>", "potg_title": "<the single best play from the list, under 45 characters>",
+"potg": "<one sentence on that play and why it mattered, under 35 words>"}}"""
+    out = text_call(prompt)
+    clip = lambda v, n: re.sub(r'\s+', ' ', str(v or '')).strip()[:n]
+    paras = [clip(x, 900) for x in (out.get('recap') or []) if clip(x, 900)][:3]
+    if not out.get('headline') or not paras: raise RuntimeError('recap came back empty')
+    return {'v': 4, 'h': clip(out.get('headline'), 90), 'p': paras, 'o': clip(out.get('oneliner'), 260), 'pt': clip(out.get('potg_title'), 60),
+            'pp': clip(out.get('potg'), 300), 'pl': pl, 'tn': {}, 'lk': 0}
 
 
 if __name__ == '__main__':
