@@ -88,7 +88,7 @@ function aiExtras(g, A, H) {
   const scTxt = sc => { const m = /^(\d+)-(\d+)$/.exec(sc || ''); return m ? `${A.abbr || 'Away'} ${m[1]}, ${H.abbr || 'Home'} ${m[2]}` : ''; };
   const big = plays.length ? `<h4 class="aistars-h">Big plays</h4><ul class="bigplays">${plays.slice(0, 14).map(m => {
     const inner = `<span class="bp-i">${PLAY_ICON[m.k] || '⭐'}</span><span class="bp-x">${m.q ? `<b>${m.q > 4 ? 'OT' : 'Q' + m.q}${m.c ? ' ' + esc(m.c) : ''}</b> ` : ''}${m.rs ? '<span class="tag bp-rs">restart</span> ' : ''}${esc(fixText(m.x, [g.home, g.away]))}${m.sc ? ` <span class="muted small">· ${esc(scTxt(m.sc))}</span>` : ''}</span>${m.v ? '<span class="bp-go">▶</span>' : ''}`;
-    return `<li>${m.v ? `<a href="https://youtu.be/${esc(m.v)}?t=${Math.max(0, +m.t || 0)}" target="_blank" rel="noopener">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('')}</ul>` : '';
+    return `<li>${m.v ? `<a href="https://youtu.be/${esc(m.v)}?t=${Math.max(0, (+m.t || 0) - (m.k === 'final' ? 5 : PLAY_LEAD))}" target="_blank" rel="noopener">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('')}</ul>` : '';
   const ctl = commish ? `<p class="muted small" style="margin:10px 0 0">${rec ? (aiLive(g) ? `<a href="javascript:void 0" data-act="aiPub" data-gid="${esc(g.id)}" data-on="0">Unpublish</a> · ` : '') : ''}<a href="javascript:void 0" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit recap, plays &amp; players</a>${rec || videosOf(g).length ? ` · <a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo with AI'}</a>` : ''}${rec?.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI recap' : 'Hide AI recap'}</a>` : ''}</p>` : '';
   return stars + big + ctl;
 }
@@ -99,6 +99,8 @@ function aiReview(g) {
   return `<div class="aireview"><b>🔒 Only you can see this AI write-up.</b> ${rec.clean ? 'It passed every check: the scores add up to the final and every scoring play was confirmed.' : `Check it first${probs.length ? ': ' + esc(probs.join('; ')) : ''}.`} Fix anything with ✎ Edit, then publish it.
     <div class="row" style="margin-top:8px"><button class="sm gold" data-act="aiPub" data-gid="${esc(g.id)}" data-on="1">Publish</button><button class="sm ghost" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit first</button></div></div>`;
 }
+// The bot times a play at the moment it ends; a Big Play link starts this many seconds earlier so you see the snap.
+const PLAY_LEAD = 15;
 // Commissioner: fix what the AI got wrong for one game (or fill it in by hand). Saved on the game as aiEdit;
 // each part replaces the bot's version of that part. Game notes (also asked for with the score) help the bot.
 function showAiEdit(gid) {
