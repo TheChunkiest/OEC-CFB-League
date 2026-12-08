@@ -24,7 +24,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: league-notifications
+  group: league-notifications-2
   cancel-in-progress: false
 jobs:
   build:
@@ -39,7 +39,11 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     timeout-minutes: 8
     steps:
+      # Always start from the newest commit, so a run that waited in line reads the latest memory (push-state.json)
+      # instead of the copy from when it was queued, and never repeats what the run before it already posted.
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Notification tools
         if: env.SA != ''
         run: |
@@ -891,6 +895,7 @@ jobs:
                   opn = [w for w in ws if w.get('status') == 'open' and int(w.get('week') or -1) == WK]
                   if len(opn) >= 3: add(f'open-{S}-{WK}-{len(opn)//5}', 'bet', f"{len(opn)} bets are riding on this week's games, {sum(int(w.get('stake') or 0) for w in opn):,} Crackers in all.")
                   F = (LG.get('futures') or {}).get('odds') or {} if (LG.get('futures') or {}).get('season') == S else {}
+                  F = {t: o for t, o in F.items() if isinstance(o, (int, float)) and not isinstance(o, bool) and o != 0}   # skip teams with no odds set
                   if F:
                       imp = lambda o: -o / (100 - o) if o < 0 else 100 / (o + 100)
                       fav = max(F, key=lambda t: imp(F[t])); lng = min(F, key=lambda t: imp(F[t]))
@@ -913,10 +918,17 @@ jobs:
               TW_FORMATS = ['a hot take', 'a one-liner', 'a fake poll with 2 or 3 options', 'a mock BREAKING report', 'a quick top-3 list', 'a question to the timeline',
                             'a quote from an unnamed source', 'a complete overreaction', 'a grade out of 10', 'a bold prediction', 'a fake correction or "update"',
                             'a sarcastic "congrats"', 'a short thread opener ("1/")', 'a comparison to something that has nothing to do with football']
+              def tw_replier(R, pid):
+                  # Who replies: picked here (not by the AI, which kept choosing the same account), rotating through everyone.
+                  recent = st.get('replyHist', [])[-8:]
+                  pool = [k for k in R if k != pid]
+                  if not pool: return None
+                  return random.choices(pool, weights=[1 / (1 + recent.count(k)) ** 2 for k in pool])[0]
               def tweet_ai(R, pid, fact, coaches, live=False):
                   key = os.environ.get('GEMINI_API_KEY', '').strip()
                   if not key: return None
                   r = R[pid]
+                  rp_by = tw_replier(R, pid) if random.random() < 0.3 else None
                   others = ', '.join(f"{k} = {v['name']} (@{v['handle']}) [tone: {tone(v)}]{' [SWEARS]' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items() if k != pid)
                   task = (f"You're reacting live to a game that just went final. Use only these facts, and invent no other scores or numbers: {fact}" if live else
                           f"Use only this fact, and invent no other scores, records or numbers: {fact}" if fact else
@@ -929,24 +941,29 @@ jobs:
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
                             f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
                             + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
-                            "Rules: at most 240 characters; at most 2 hashtags. " + TONES[tone(r)] + " "
+                            "Rules: at most 240 characters. Most posts have no hashtag at all; never end with #OEC. " + TONES[tone(r)] + " "
                             "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
                             + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
                             + "A reply follows the replying account's own tone, and only accounts marked [SWEARS] may swear in one. "
                             "Don't mention AI. No quotation marks around the post.\n"
-                            f"About one time in four, add a short reply from one other reporter ({others}).\n"
-                            'Return JSON only: {"text": "...", "reply": null} or {"text": "...", "reply": {"who": "<key>", "text": "..."}}')
+                            + (f"Also write a short reply to the post from {R[rp_by]['name']} (@{R[rp_by].get('handle')}; tone: {tone(R[rp_by])}{'; SWEARS' if R[rp_by].get('swears') else ''}): "
+                               f"{R[rp_by].get('voice') or ''} The reply reacts to the post in that account's own voice.\n"
+                               'Return JSON only: {"text": "...", "reply": {"who": "' + rp_by + '", "text": "..."}}' if rp_by else
+                               'No reply this time. Return JSON only: {"text": "...", "reply": null}'))
                   body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
                           # Trash talk between friends: only block clearly harmful text, so crude jokes aren't refused.
                           'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
-                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                  for model in ('gemini-flash-lite-latest', 'gemini-flash-latest'):   # Lite first: it's been the most reliable for us
                       try:
                           rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
                                                       headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
                           with urllib.request.urlopen(rq, timeout=40) as res_: res = json.loads(res_.read())
                           txt = ''.join(p.get('text', '') for p in res['candidates'][0]['content']['parts'])
                           j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
-                          if isinstance(j, dict) and str(j.get('text') or '').strip(): return j
+                          if isinstance(j, dict) and str(j.get('text') or '').strip():
+                              rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
+                              j['reply'] = {'who': rp_by, 'text': str(rp.get('text') or '')} if rp_by and rp else None
+                              return j
                       except Exception as e: print('tweet writer:', model, repr(e)[:160])
                   return None
 
@@ -976,8 +993,19 @@ jobs:
                   rp_ = int(likes * random.uniform(0.01, 0.06)) if reach != 'small' else random.choice([0, 0, 1, 2])
                   pl = lambda n, w: f"{tw_k(n)} {w}{'' if n == 1 else 's'}"
                   return f"OEC 𝕏 · {pl(rts, 'repost')} · {pl(likes, 'like')}" + (f" · {pl(rp_, 'reply').replace('replys', 'replies')}" if rp_ else '')
+              def tw_tags(text):
+                  # Hashtags are a sometimes thing: about 1 post in 5 keeps one, and #OEC is rarer still.
+                  t = str(text).strip()
+                  if random.random() < 0.2:
+                      tags = re.findall(r'#\w+', t)
+                      if len(tags) > 1: t = re.sub(r'(?:\s*#\w+)+\s*$', ' ' + tags[-1], t).strip()
+                      if '#OEC' in t.upper() and random.random() < 0.5: t = re.sub(r'\s*#OEC\b', '', t, flags=re.I).strip()
+                      return t
+                  t = re.sub(r'(?:\s*#\w+)+\s*$', '', t).strip()   # drop the hashtags tacked on at the end
+                  return re.sub(r'#(\w+)', r'\1', t)               # and turn any mid-sentence ones into plain words
               def tw_send(R, p, text, ref=None, tag=None):
                   r = R[p]
+                  text = tw_tags(text) or str(text).strip()
                   e = {'description': str(text).strip()[:400], 'color': colint(r.get('color')), 'author': {'name': f"{str(r['name'])[:40]} ✔ @{str(r.get('handle') or '')[:24]}", 'icon_url': 'attachment://av.png'},
                        'footer': {'text': (f"{tag} · " if tag else '') + tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
                   pl = {'embeds': [e], 'allowed_mentions': {'parse': [], 'replied_user': False}}
@@ -990,6 +1018,7 @@ jobs:
                   rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
                   if rp and rp.get('who') in R and rp.get('who') != pid and str(rp.get('text') or '').strip() and m and m.get('id'):
                       time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id']); tw_remember(rp['who'], rp['text'])
+                      st['replyHist'] = (st.get('replyHist', []) + [rp['who']])[-12:]
               def tw_coaches():
                   return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and t.get('conf') == LG.get('conference')}))[:900]
               def big_result(g, gotw_id=''):
@@ -1061,7 +1090,7 @@ jobs:
                   if not key: return None
                   body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
                           'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
-                  for model in ('gemini-flash-latest', 'gemini-flash-lite-latest'):
+                  for model in ('gemini-flash-lite-latest', 'gemini-flash-latest'):   # Lite first: it's been the most reliable for us
                       try:
                           rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
                                                       headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
@@ -1124,7 +1153,12 @@ jobs:
                   out = [known[str(c).strip().lower().replace('coach ', '')] for c in (names or []) if str(c).strip().lower().replace('coach ', '') in known]
                   return list(dict.fromkeys(out))[:3] or list(fallback)[:2]
               def story_state():
-                  return st.setdefault('stories', {'open': [], 'done': []})
+                  S = st.setdefault('stories', {'open': [], 'done': []})
+                  ren = (LG.get('stories') or {}).get('titles') or {}
+                  for s in S['open']:
+                      t = str(ren.get(s.get('id')) or '').strip()
+                      if t and t != s.get('title'): s['title'] = t[:48]   # the commissioner renamed it on the site
+                  return S
               def story_cast_news(s, T, G):
                   # Real finals involving the storyline's coaches since its last update, plus their records, for the AI to weave in.
                   names = {str(c).strip().lower() for c in s.get('cast') or []}
@@ -1177,7 +1211,7 @@ jobs:
                             + "Write the opening: 2 or 3 posts. The first breaks the story, from a straight insider/news account or a gossip account. Then 1 or 2 different accounts react, "
                             "each replying to the post before it (for example gossip spins it, then a savage account says something ridiculous). Each post at most 240 characters, "
                             "in that account's own voice and tone; only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES +
-                            "No hashtags beyond one per post. Don't mention AI.\n"
+                            "Most posts have no hashtag at all; never end with #OEC. Don't mention AI.\n"
                             'Return JSON only: {"title": "2-5 word name for the storyline", "cast": ["coach name", ...], "summary": "what has happened so far, 1-2 sentences", '
                             '"plan": "where it is headed and how it will end, 2-3 sentences (private, never posted)", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
                   j = gem_json(prompt)
@@ -1216,7 +1250,7 @@ jobs:
                             + (f"Work Coach {cameo[0]} into this update in a small way: a cameo, a quote, a rumor, getting dragged into it or picking a side. Keep the main cast at the center. " if cameo else '')
                             + f"Write 1 to 3 posts. The first moves the story forward (pick the account that fits best{', not ' + lead + ' this time' if lead and not final else ''}). "
                             "Then 0 to 2 different accounts react, each replying to the post before it. Each post at most 240 characters, in that account's own voice and tone; "
-                            "only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES + "At most one hashtag per post. Don't mention AI.\n"
+                            "only accounts marked SWEARS may swear, and straight accounts don't roast anyone. " + SAFE_RULES + "Most posts have no hashtag at all; never end with #OEC. Don't mention AI.\n"
                             'Return JSON only: {"summary": "updated so-far summary, 1-3 sentences", "plan": "updated private plan", "posts": [{"who": "<account key>", "text": "..."}, ...]}')
                   j = gem_json(prompt)
                   posts = story_posts(R, j or {})
@@ -1270,13 +1304,13 @@ jobs:
                       S['lastPost'] = now
                   return ok
               def tweet_due(now):
-                  # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 9 AM Central.
+                  # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 8 AM Central.
                   (lo, hi), _ = TWEET_FREQ.get((LG.get('tweets') or {}).get('freq') or 'normal', TWEET_FREQ['normal'])
                   t = now + random.uniform(lo, hi) * 3600
                   from datetime import datetime, timedelta
                   from zoneinfo import ZoneInfo
                   ct = datetime.fromtimestamp(t, ZoneInfo('America/Chicago'))
-                  if 1 <= ct.hour < 9: t = ct.replace(hour=9, minute=0, second=0).timestamp() + random.uniform(0, 3) * 3600
+                  if 1 <= ct.hour < 8: t = ct.replace(hour=8, minute=0, second=0).timestamp() + random.uniform(0, 3) * 3600
                   return t
               # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
               if DTOK and DFEED and not st.get('feedOk'):
@@ -1670,7 +1704,9 @@ jobs:
                                     if want_c == 'story': print('no storyline post this time (see the storyline lines above); posting a regular tweet instead')
                                     post_tweet()
                                 st['tweetDay'] = {day: cnt.get(day, 0) + 1}
-                            except Exception as e: print('tweet failed:', card_err(e))
+                            except Exception as e:
+                                import traceback
+                                print('tweet failed:', card_err(e)); print(traceback.format_exc()[-700:])
                             st['tweetNext'] = tweet_due(nowt)
                         elif nowt >= st['tweetNext']: st['tweetNext'] = tweet_due(nowt)
                 # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
