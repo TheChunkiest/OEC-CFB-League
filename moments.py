@@ -5,7 +5,7 @@
 # and past seasons are skipped). Newest games first, then the rest of this season.
 #
 # How (version 6):
-# - The stream goes to Gemini Flash-Lite in 20-minute pieces (never smaller) at medium resolution (so the on-screen name banners
+# - The stream goes to Gemini Flash-Lite in 10-minute pieces (never smaller) at medium resolution (so the on-screen name banners
 #   are readable), one frame every 2 seconds. Most of a stream is downtime (huddles, replays, menus, quarter
 #   breaks), so the prompt says to skip it and read only play results, the scoreboard and the stat graphics.
 # - Score check: the scoring plays it found must add up to the real final score. Where a team's score jumps
@@ -58,11 +58,11 @@ def note(m, **k):
 BUSY = (429, 500, 502, 503, 504)
 VER = 6                  # records from older versions aren't shown on the site any more; every game gets redone
 DAILY_HOURS = float(os.environ.get('MOMENTS_DAILY_HOURS') or 7.5)   # Google's free YouTube allowance is 8 hours a day
-CHUNK = 20 * 60          # 20-minute pieces (about 3 per game). Fixed size: pieces are never cut smaller, so the game
-                         # is always watched in a few big looks, not lots of little check-ins.
+CHUNK = 10 * 60          # 10-minute pieces (about 6 per game): small enough to watch closely, and a missed score
+                         # gets a closer second look. Fixed size: a slow piece goes to another model, it's never cut smaller.
 FPS = 0.5                # one frame every 2 seconds: result banners stay up longer than that
 RUN_BUDGET = 20 * 60     # stop starting new pieces after this long; the next run picks up where this one left off
-REQ_TIMEOUT = 600        # a 20-minute piece can take Gemini several minutes; give it up to 10
+REQ_TIMEOUT = 420        # a piece can take Gemini a few minutes; past 7, another model gets it
 MAX_RESCANS = 8          # close second looks (6-minute windows) at stretches where a score went missing
 RESCAN_MAX = 6 * 60      # longest stretch watched again in one go
 START = time.time()
@@ -273,6 +273,8 @@ def chunk_prompt(ctx, start, end, extra):
 Most of a stream is downtime: huddles, play calling, pre-snap, replays, cut-scenes, menus, timeouts, quarter breaks, two-minute
 warnings and talk between plays. Skip all of it. Watch for the RESULT of each play: the scoreboard, the play-result banners and the
 stat graphics that name players and yards. The stream may also show pregame, menus or another game: only report this game.
+Report each play ONCE, at the moment it happens live. Replays, slow-motion, highlight packages and halftime recaps are not new
+plays: skip them. The first 30 seconds of this part may overlap the end of the previous part; report what you see there anyway.
 Report every:
 - touchdown, field goal, safety and two-point try, with the score shown on the scoreboard right after it
 - turnover: interception, lost fumble, turnover on downs
@@ -297,6 +299,7 @@ def rescan_prompt(ctx, start, end, extra, side_name, before, after, gap):
 Between these times the scoreboard should show {side_name} going from {before} to {after} points ({gap} points), but that scoring
 play was missed the first time through. Watch closely, ignore replays and menus, and find the scoring play(s) for {side_name}
 in this stretch: the kind (touchdown, field goal, safety, two-point try), who made it and the score right after.
+Report the live play, not a replay of it.
 {NAME_RULES}
 Reply with JSON only:
 {{"moments": [{{"t": <seconds from the very start of the stream>, "kind": "td|fg|safety|twopt|other", "team": "home|away", "q": <quarter or null>,
@@ -326,12 +329,24 @@ def clean(raw, vid, start, end, part_len):
 
 
 def dedupe(ms):
+    """Each play once: the same play seen twice (the 30-second overlap between pieces), and replays or highlight
+    packages shown later (same kind of play by the same players or for the same yards) keep only the first, live one."""
     ms = sorted(ms, key=lambda m: (m.get('v_i', 0), m['t']))
     keep = []
-    for m in ms:   # the same play reported twice (overlapping pieces, replays)
-        dup = next((k for k in keep[-4:] if k['v'] == m['v'] and k['k'] == m['k'] and (abs(k['t'] - m['t']) < 40 or (m['sc'] and k['sc'] == m['sc'] and m['k'] in PTS))), None)
+    def same(k, m):
+        if k['v'] != m['v'] or k['k'] != m['k']: return False
+        gap = abs(k['t'] - m['t'])
+        if gap < 45: return True
+        if m['k'] in PTS and m.get('sc') and k.get('sc') == m['sc'] and m.get('s') == k.get('s') and gap < 900: return True   # a score already counted
+        who = set(m.get('w') or []) & set(k.get('w') or [])
+        if gap < 600 and m['k'] not in PTS and (who and (m.get('y') == k.get('y') or not m.get('y') or not k.get('y'))): return True   # a replay of the same big play
+        if gap < 600 and m['k'] in PTS and who and not m.get('sc') and m.get('y') == k.get('y'): return True   # a replay of a score (no new scoreboard)
+        return False
+    for m in ms:
+        dup = next((k for k in keep[-8:] if same(k, m)), None)
         if dup:
             if not dup.get('w') and m.get('w'): dup['w'] = m['w']
+            if dup.get('y') is None and m.get('y') is not None: dup['y'] = m['y']
             continue
         keep.append(m)
     return keep
