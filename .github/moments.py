@@ -328,6 +328,7 @@ Reply with JSON only:
 {{"found": true, "time": "<MM:SS into this clip when the play ended>", "how": "run|pass|kick return|punt return|interception return|fumble return|field goal|safety|other",
 "scorer": "<F. Last of the {team} player who scored (ball carrier, receiver or kicker), or null>", "passer": "<F. Last of the {team} passer if it was a pass, else null>",
 "yards": <yards on the play, or null>}}
+On a pass, the passer and the receiver are always two DIFFERENT players: the passer threw it, the scorer caught it.
 If you can't find the play, reply {{"found": false}}."""
 
 
@@ -699,6 +700,10 @@ def run():
                             p['scorer'] = fix_name(g[p['s']], fl(out.get('scorer'))) if out.get('scorer') else None
                             p['passer'] = fix_name(g[p['s']], fl(out.get('passer'))) if out.get('passer') and 'pass' in p['how'] else None
                             p['y'] = num(out.get('yards'))
+                            if p['passer'] and p.get('scorer') and pkey(p['passer']) == pkey(p['scorer']):
+                                # A player can't throw a touchdown to himself: keep the passer, leave the catch unnamed, and flag it.
+                                print(f"    passer and receiver came back as the same player ({p['passer']}); keeping the TD pass, receiver left blank")
+                                p['scorer'], p['iffy'] = None, True
                     q['sec'] += b - a
                     print(f"  confirm {p['k']} ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: {'yes' if p['ok'] else 'not confirmed'}{(' — ' + str(p.get('scorer') or p.get('by') or '')) if p['ok'] else ''}")
                     save(); time.sleep(3)
@@ -724,7 +729,9 @@ def run():
             team = nm(g[p['s']]); y = f"{p['y']}-yd " if p.get('y') else ''
             if p['k'] == 'td':
                 how = p.get('how') or ''
-                if p.get('ok') and p.get('scorer') and 'pass' in how:
+                if p.get('ok') and p.get('passer') and not p.get('scorer') and 'pass' in how:
+                    x = f"{p['passer']} {y}TD pass"; credit(p['s'], p['passer'], 'TD pass', 'O', 'QB', 1.5)
+                elif p.get('ok') and p.get('scorer') and 'pass' in how:
                     x = f"{p['passer']} {y}TD pass to {p['scorer']}" if p.get('passer') else f"{p['scorer']} {y}TD catch"
                     credit(p['s'], p.get('passer'), 'TD pass', 'O', 'QB', 1.5); credit(p['s'], p['scorer'], 'TD catch', 'O', '?', 1.5)
                 elif p.get('ok') and p.get('scorer') and 'return' in how:
@@ -739,7 +746,7 @@ def run():
                 if p.get('ok'): credit(p['s'], p.get('scorer'), 'FG', 'ST', 'K', 0.5)
             else: x = f'{team} safety'
             m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': p['k'], 's': p['s'], 'q': p.get('q'), 'c': p.get('c'), 'sc': p['sc'], 'x': x[:110],
-                      'w': [n for n in (p.get('scorer'), p.get('passer')) if n], **({'rs': p['rs']} if p.get('rs') else {}), 'vi': p['vi'], 'ok': bool(p.get('ok') and p.get('scorer'))})
+                      'w': [n for n in (p.get('scorer'), p.get('passer')) if n], **({'rs': p['rs']} if p.get('rs') else {}), 'vi': p['vi'], 'ok': bool(p.get('ok') and p.get('scorer') and not p.get('iffy'))})
         for p in part['tos']:
             if not p.get('ok'): continue
             team = nm(g[p['got']])
@@ -765,6 +772,25 @@ def run():
             pl.append({'n': n, 's': side, 'u': x['u'], 'pos': x['pos'], 'l': did, 'g': min(10, round(5 + x['pts']))})
         pl.sort(key=lambda p: -p['g'])
         scoring = [x for x in m if x['k'] in ('td', 'fg', 'safety')]
+        # Scouting notes for each team, built only from the confirmed plays (what worked / where it struggled).
+        def scout(side):
+            opp = 'home' if side == 'away' else 'away'
+            pts, opts = (fa, fh) if side == 'away' else (fh, fa)
+            mine = [p for p in part['plays'] if p['s'] == side]
+            n = lambda f: sum(1 for p in mine if f(p))
+            tdp = n(lambda p: p['k'] == 'td' and 'pass' in (p.get('how') or '')); tdr = n(lambda p: p['k'] == 'td' and (p.get('how') or '') == 'run')
+            ret = n(lambda p: p['k'] == 'td' and 'return' in (p.get('how') or '')); fgs = n(lambda p: p['k'] == 'fg')
+            take = sum(1 for p in part['tos'] if p.get('ok') and p['got'] == side); lost = sum(1 for p in part['tos'] if p.get('ok') and p['got'] == opp and p.get('how') != 'downs')
+            ints = sum(1 for p in part['tos'] if p.get('ok') and p['got'] == opp and p.get('how') == 'interception')
+            pl_ = lambda c, w, ws: f"{c} {w if c == 1 else ws}"
+            good = [x for x in [pl_(tdp, 'TD pass', 'TD passes') if tdp else '', pl_(tdr, 'TD run', 'TD runs') if tdr else '', pl_(ret, 'return TD', 'return TDs') if ret else '',
+                                pl_(take, 'takeaway', 'takeaways') if take else '', f'held {nm(g[opp])} to {opts}' if opts <= 10 else ''] if x]
+            bad = [x for x in [f"threw {pl_(ints, 'interception', 'interceptions')}" if ints else '', pl_(lost - ints, 'lost fumble', 'lost fumbles') if lost - ints > 0 else '',
+                               f'gave up {opts} points' if opts >= 35 else '', 'settled for field goals' if fgs >= 2 and fgs >= tdp + tdr else '',
+                               f'held to {pts} points' if pts <= 10 else ''] if x]
+            cap = lambda a: (a[0][0].upper() + ', '.join(a)[1:])[:140] if a else ''
+            return {'good': cap(good[:3]), 'bad': cap(bad[:2])}
+        tn = {'away': scout('away'), 'home': scout('home')}
         clean = not part['probs'] and all(x['ok'] for x in scoring) and bool(scoring) and \
             all(p.get('ok') is not None for p in part['tos'])
         rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': part.get('model'), 'm': [{k: v for k, v in x.items() if k != 'ok'} for x in m][:MAX_MOMENTS + 6],
@@ -774,7 +800,7 @@ def run():
         except Exception as x:
             print('moments: recap not written yet:', str(x)[:200])
             rec['r'] = {'v': 4, 'pl': pl}
-        rec['r']['pl'] = pl
+        rec['r']['pl'] = pl; rec['r']['tn'] = tn
         done[gid] = rec
         parts.pop(gid, None); fails.pop(gid, None)
         save()
