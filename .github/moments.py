@@ -1,28 +1,31 @@
-# Finds the scoring plays, turnovers and standout players in each game's broadcast with Google Gemini (Flash-Lite), for
-# the game recaps, team pages, storylines and OEC 𝕏. Run by the "Game moments" workflow. Needs GEMINI_API_KEY.
+# Finds the scoring plays, turnovers and standout players in each game's broadcast with Google Gemini (Flash-Lite first),
+# for the game recaps, team pages, previews, storylines and OEC 𝕏. Run by the "Game moments" workflow. Needs GEMINI_API_KEY.
 #
 # What it watches: this season's finished USER vs USER games with a linked broadcast (CPU games and past seasons skipped).
+# The YouTube video must be Public (Google can't open unlisted or private videos).
 #
 # How (version 8, "scoreboard first"):
 # 1. Scan: the stream goes to Gemini in 10-minute clips, and the ONLY thing it does is read the score bug: every time a
-#    score changes, it writes down both scores by team abbreviation (e.g. PUR 7, WYO 0), plus possible turnovers and the end
-#    of the game. Reading numbers is far more reliable than describing plays.
+#    score changes, it writes down both scores by team abbreviation (e.g. PUR 7, WYO 0), plus possible turnovers, missed
+#    field goals and the end of the game. Reading numbers is far more reliable than describing plays.
 # 2. The plays come from the math: the score changes must climb to the real final score. +7 is a TD and its extra point,
 #    +3 a field goal, +1 an extra point that belongs to the TD before it, and so on. Misread scores are thrown out, and
 #    stretches where points went missing are watched again closely.
-# 3. Check every play: each score gets a 2-minute second look, told which team scored, to read who scored and how off the
-#    on-screen graphics. A possible turnover is only listed if a close second look confirms it.
+# 3. Check every play: each score gets a 2-minute second look, told which team scored, to copy the on-screen scoring
+#    graphic and read who scored, how, and the quarter and clock. One that can't be found gets one wider look; a pass
+#    that comes back with the same player throwing and catching gets one close look at the catch. A possible turnover or
+#    missed kick is only listed if a second look confirms it.
 # 4. Players come only from those confirmed plays (TDs, interceptions, fumble recoveries, field goals), always on the team
-#    that made the play.
-# 5. Nothing shows on the site until the commissioner publishes it (or, if he turns on automatic publishing, until the
-#    game passes every check: the scores add up to the final and every scoring play was confirmed).
-# Stays inside Google's free limits (Flash-Lite, at most 7.5 hours of video a day). Database: reads only (the league doc
-# and games changed since season.json was built); results go to moments.json and ai.json.
+#    that made the play, spelled like the commissioner's fixes and the players he already confirmed this season.
+# 5. Anything doubtful (scores that don't add up, a play without a player, two different kickers for one team, a quarter
+#    or clock out of order) is flagged for the commissioner. Nothing shows on the site until he publishes it (or, with
+#    automatic publishing on, until the game passes every check).
+# Stays inside Google's free limits (at most 7.5 hours of video a day). Database: reads only (the league doc and games
+# changed since season.json was built); results go to moments.json (the bot's notes) and ai.json (what the site shows).
 import json, os, re, sys, time, urllib.request, urllib.parse, urllib.error
 
 NOW = time.time()
 KEY = os.environ.get('GEMINI_API_KEY', '').strip()
-# Flash-Lite only: it has been the most reliable model for this, and its free daily allowance is far bigger.
 # Every model that might work, in our starting order of preference. Each run tries them best-first by how they've
 # actually done lately (kept in moments.json), so one that's down or refusing quietly drops back and a working one
 # moves up. Flash-Lite models first (big free allowance); regular Flash only as a last resort (about 20 requests a day).
@@ -30,8 +33,8 @@ CANDIDATES = list(dict.fromkeys(m for m in [os.environ.get('GEMINI_MODEL', '').s
                                             'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-flash-latest'] if m))
 LAST_RESORT = {'gemini-flash-latest'}
 # Request settings, best first. A model that rejects one ("invalid argument") gets the next; the one that worked is remembered.
-# (resolution, no-thinking, frame rate setting). Even the plainest keeps a frame every 2 seconds, so a 20-minute piece
-# stays under the free per-minute token limit.
+# (resolution, no-thinking, frame rate setting). At medium resolution a frame is about 258 tokens (+32 a second for audio),
+# so a 10-minute scan clip at one frame every 2 seconds is about 100k tokens: under the free 250k-a-minute limit.
 CONFIGS = [('MEDIA_RESOLUTION_MEDIUM', True, True), ('MEDIA_RESOLUTION_MEDIUM', False, True), ('MEDIA_RESOLUTION_LOW', True, True),
            ('MEDIA_RESOLUTION_LOW', False, True), (None, False, True), (None, False, False)]
 MS = {}   # per-model track record, loaded from / saved to moments.json
@@ -64,10 +67,9 @@ REQ_TIMEOUT = 420        # a piece can take Gemini a few minutes; past 7, anothe
 MAX_RESCANS = 8          # close second looks (6-minute windows) at stretches where a score went missing
 RESCAN_MAX = 6 * 60      # longest stretch watched again in one go
 START = time.time()
-MAX_MOMENTS = 16
-KINDS = {'td': '🏈', 'fg': '🥅', 'miss': '❌', 'safety': '🛡️', 'turnover': '🔄', 'big': '💥', 'stop': '🧱', 'twopt': '✌️', 'final': '🏁', 'other': '⭐'}
-PTS = {'td': 6, 'fg': 3, 'safety': 2}
-KEEP = {'td', 'fg', 'safety', 'twopt', 'turnover', 'final'}   # the only plays listed: scores, turnovers and the end of the game
+MAX_PLAYS = 24          # most plays kept for one game (scores, turnovers, missed kicks, the final)
+MAX_RETRY = 4           # extra close looks per game (a play that wasn't found, a catch that needs a second read)
+TEXT_PER_RUN = 3        # recap rewrites per run (text only, no video)
 
 
 def load(path, default):
@@ -152,14 +154,15 @@ def fval(v):
 
 
 def league_doc():
-    """Redo requests and name fixes live on the league doc (1 read)."""
+    """Redo and recap-rewrite requests, name fixes and the season live on the league doc (1 read)."""
     api, pid = fb()
     if not api: return {}
     try:
         d = http(f'https://firestore.googleapis.com/v1/projects/{pid}/databases/(default)/documents/meta/league?key={api}'
-                 '&mask.fieldPaths=momRedo&mask.fieldPaths=pnames&mask.fieldPaths=season', timeout=30)
+                 '&mask.fieldPaths=momRedo&mask.fieldPaths=momRecap&mask.fieldPaths=pnames&mask.fieldPaths=season', timeout=30)
         F = {k: fval(v) for k, v in (d.get('fields') or {}).items()}
-        return {'momRedo': {k: int(v or 0) for k, v in (F.get('momRedo') or {}).items()}, 'pnames': F.get('pnames') or {}, 'season': F.get('season')}
+        ts = lambda o: {k: int(v or 0) for k, v in (o or {}).items() if isinstance(v, (int, float))}
+        return {'momRedo': ts(F.get('momRedo')), 'momRecap': ts(F.get('momRecap')), 'pnames': F.get('pnames') or {}, 'season': F.get('season')}
     except Exception as e:
         print('moments: league doc skipped:', repr(e)[:150]); return {}
 
@@ -319,45 +322,74 @@ def score_check_prompt(ctx, ab_a, ab_h, start, end, extra, who, before, after):
 Look closely: somewhere in this clip {who}'s score should go from {before} to {after}. Report those scoreboard changes."""
 
 
-def verify_prompt(ctx, team, ab, kind, before, after, n, roster=''):
+WHEN = ('"q": <the quarter on the scoreboard right after the play: 1-4, 5 for overtime, or null>, '
+        '"clock": "<the game clock on the scoreboard right after the play, or null>"')
+
+
+def verify_prompt(ctx, team, ab, kind, before, after, n, roster='', notes=''):
     what = {'td': 'a touchdown', 'fg': 'a field goal', 'safety': 'a safety'}[kind]
     return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 In this clip, {team} ({ab}) scores {what}: the scoreboard goes from {before} to {after}.
-Find that play (the live play, not a replay) and read the on-screen graphics to say who did it.
+Find that play (the live play, not a replay). First copy the words of the on-screen graphic that describes the score
+(for example "A. Parham 61 yd pass from A. Manske"), then use it to say who did it.
 {NAME_RULES}
 {roster}
-Reply with JSON only:
-{{"found": true, "time": "<MM:SS into this clip when the play ended>", "how": "run|pass|kick return|punt return|interception return|fumble return|field goal|safety|other",
-"scorer": "<F. Last of the {team} player who scored (ball carrier, receiver or kicker), or null>", "passer": "<F. Last of the {team} passer if it was a pass, else null>",
-"yards": <yards on the play, or null>}}
-On a pass, the passer and the receiver are always two DIFFERENT players: the passer threw it, the scorer caught it.
+{notes}
+Reply with JSON only, in this order:
+{{"found": true, "graphic": "<the scoring graphic's words exactly as shown, or null if there wasn't one>",
+"time": "<MM:SS into this clip when the play ended>", "how": "run|pass|kick return|punt return|interception return|fumble return|field goal|safety|other",
+"scorer": "<F. Last of the {team} player who scored: the ball carrier, the player who CAUGHT the pass, the returner or the kicker; or null>",
+"passer": "<F. Last of the {team} player who THREW the pass if it was a pass, else null>", "yards": <yards on the play, or null>, {WHEN}}}
+On a pass, the passer and the scorer are always two DIFFERENT players: the passer threw it, the scorer caught it.
 If you can't find the play, reply {{"found": false}}."""
 
 
-def verify_to_prompt(ctx, team, ab, other, n, roster=''):
+def receiver_prompt(ctx, team, ab, passer, n, roster='', notes=''):
+    return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
+{ctx}
+In this clip {team} ({ab}) scores a touchdown on a pass thrown by {passer}. Who CAUGHT it?
+Read the on-screen graphic after the score (for example "K. Temple 25 yd pass from {passer}") or the receiver's name on screen.
+The receiver is never {passer} (he threw it).
+{NAME_RULES}
+{roster}
+{notes}
+Reply with JSON only: {{"graphic": "<the scoring graphic's words exactly as shown, or null>", "receiver": "<F. Last of the {team} player who caught it, or null>"}}"""
+
+
+def verify_to_prompt(ctx, team, ab, other, n, roster='', notes=''):
     return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 Question: does {team} ({ab}) take the ball away from {other} in this clip, by an interception, a fumble recovery or a turnover on downs?
 Only count the live play (not a replay), and only if you clearly see the ball change hands. Punts and kickoffs don't count.
 {NAME_RULES}
 {roster}
+{notes}
 Reply with JSON only:
 {{"happened": true, "time": "<MM:SS into this clip>", "how": "interception|fumble|downs", "by": "<F. Last of the {team} player who intercepted or recovered it, or null>",
-"lost_by": "<F. Last of the {other} player who threw it or fumbled, or null>"}}
+"lost_by": "<F. Last of the {other} player who threw it or fumbled, or null>", {WHEN}}}
 If it didn't clearly happen, reply {{"happened": false}}."""
 
 
-def verify_miss_prompt(ctx, team, ab, n, roster=''):
+def verify_miss_prompt(ctx, team, ab, n, roster='', notes=''):
     return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 Question: does {team} ({ab}) MISS a field goal attempt in this clip (wide, short, off the upright) or have one BLOCKED?
 Only count the live kick (not a replay), and only if you clearly see it fail. A made kick, an extra point or a punt doesn't count.
 {NAME_RULES}
 {roster}
+{notes}
 Reply with JSON only:
-{{"happened": true, "time": "<MM:SS into this clip>", "how": "missed|blocked", "kicker": "<F. Last of the {team} kicker, or null>", "yards": <length of the attempt, or null>}}
+{{"happened": true, "time": "<MM:SS into this clip>", "how": "missed|blocked", "kicker": "<F. Last of the {team} kicker, or null>", "yards": <length of the attempt, or null>, {WHEN}}}
 If it didn't clearly happen, reply {{"happened": false}}."""
+
+
+def end_prompt(ctx, n):
+    return f"""This is the last {round(n / 60)} minutes of a livestream of a College Football 27 video game. The clip starts at 00:00.
+{ctx}
+Question: does the GAME end in this clip (the final whistle with 0:00 left in the 4th quarter or overtime, or the final score screen)?
+The end of a quarter or half doesn't count.
+Reply with JSON only: {{"ended": true, "time": "<MM:SS into this clip>"}} or {{"ended": false}}"""
 
 
 # ---------------- turning scoreboard readings into plays ----------------
@@ -438,6 +470,52 @@ def plays_from(chain):
     return plays, gaps
 
 
+def tidy_clock(m):
+    """Quarters and clocks read off the scoreboard are sometimes wrong. In stream order they have to run forward (Q1 before
+    Q2; inside a quarter the clock counts down), separately for each restarted part of a game. The longest run that does is
+    kept (a reading from a play's close second look counts more); the others lose their quarter and clock rather than show
+    a wrong one. Returns how many were cleared."""
+    cleared = 0
+    cs = lambda x: secs(x.get('c')) if x.get('c') else None
+    for seg in sorted({x.get('rs', 0) for x in m}):
+        idx = [i for i, x in enumerate(m) if x.get('rs', 0) == seg and x.get('k') != 'final']
+        for i in idx:
+            if m[i].get('c') and not isinstance(m[i].get('q'), int): m[i]['c'] = None   # a clock without a quarter is no use
+        idx = [i for i in idx if isinstance(m[i].get('q'), int)]
+        if len(idx) < 2: continue
+        best, prv, lastc = [], [], []
+        for a, i in enumerate(idx):
+            x = m[i]; w = 1.5 if x.get('vq') else 1.0
+            bv, bj, bl = w, None, cs(x)
+            for b in range(a):
+                y = m[idx[b]]
+                if y['q'] > x['q'] or (y['q'] == x['q'] and cs(x) is not None and lastc[b] is not None and lastc[b] < cs(x)): continue
+                if best[b] + w > bv:
+                    bv, bj = best[b] + w, b
+                    bl = cs(x) if cs(x) is not None else (lastc[b] if y['q'] == x['q'] else None)
+            best.append(bv); prv.append(bj); lastc.append(bl)
+        a, keep = max(range(len(idx)), key=lambda k: best[k]), set()
+        while a is not None: keep.add(idx[a]); a = prv[a]
+        for i in idx:
+            if i not in keep: m[i]['q'] = m[i]['c'] = None; cleared += 1
+    return cleared
+
+
+def name_doubts(m, pl, tname):
+    """Names worth a look before publishing: two different kickers for one team in one game (one is usually a misread),
+    or the same player listed for both teams."""
+    out, K, S = [], {}, {}
+    for x in m:
+        if x.get('k') in ('fg', 'miss') and x.get('w') and x.get('s') in ('home', 'away'):
+            K.setdefault(x['s'], {}).setdefault(pkey(x['w'][0]), x['w'][0])
+    for side in ('away', 'home'):
+        if len(K.get(side) or {}) > 1: out.append(f"{tname(side)}: two different kickers named ({', '.join(K[side].values())})")
+    for p in pl:
+        if isinstance(p, dict) and p.get('n') and p.get('s') in ('home', 'away'): S.setdefault(pkey(p['n']), {})[p['s']] = p['n']
+    out += [f"{v['away']} is listed for both teams" for v in S.values() if len(v) > 1]
+    return out
+
+
 # ---------------- the run ----------------
 def run():
     if not KEY:
@@ -457,12 +535,9 @@ def run():
     q = state.get('quota') or {}
     if q.get('day') != pday: q = {'day': pday, 'sec': 0}
     state['quota'] = q
-    redo, PN = LD.get('momRedo', {}), LD.get('pnames', {})
+    redo, rcq, PN = LD.get('momRedo', {}), LD.get('momRecap', {}), LD.get('pnames', {})
     MS.clear(); MS.update(state.get('models') or {})
-    for r in MS.values():   # older results count for less, so the order follows how models are doing lately
-        r['ok'] = round(r.get('ok', 0) * 0.9, 2); r['bad'] = round(r.get('bad', 0) * 0.9, 2)
     state['models'] = MS
-    print('moments: model order:', ', '.join(ranked()))
     state.pop('size', None)
     if state.get('ver') != VER:
         state['ver'] = VER; fails.clear(); state['partials'] = {}
@@ -499,21 +574,43 @@ def run():
             if fixed and pkey(orig) == k: return fl(fixed)
         return fl(n)
 
+    def fix_text(tids, t):
+        """The commissioner's name fixes, swapped into written text (full 'F. Last' names only)."""
+        t = str(t or '')
+        for tid in tids:
+            for orig, fixed in (PN.get(tid) or {}).items():
+                if not fixed or len(str(orig).split()) < 2: continue
+                t = re.sub(r'\b' + re.escape(str(orig)) + r'\b', fl(fixed), t, flags=re.I)
+                lo, lf = str(orig).split()[-1], fl(fixed).split()[-1]   # the last name alone follows the fix too
+                if len(lo) >= 4 and lo.lower() != lf.lower(): t = re.sub(r'\b' + re.escape(lo) + r'\b', lf, t, flags=re.I)
+        return t
+
     nm = lambda tid: teams.get(tid, {}).get('name') or tid.replace('-', ' ').title()
 
+    def published(g, rec):
+        """The commissioner published this write-up (a publish from before the bot last redid the game doesn't count)."""
+        pa = num(g.get('aiPubAt')) if g.get('aiPubAt') is not None else None
+        return g.get('aiOk') is True and (pa is None or pa >= int(rec.get('at') or 0) * 1000 - 300000)
+
+    RCACHE = {}
+
     def roster(tid, skip=None):
-        """Players confirmed for a team this season: from games the commissioner published or edited (trusted), with how
-        often each showed up. {name: (pos, count)}"""
+        """Players confirmed for a team this season, with how often each showed up: {name: (pos, count)}. Trusted sources
+        only: the commissioner's name fixes, the players he entered or corrected on any game, and games he published."""
+        if (tid, skip) in RCACHE: return RCACHE[(tid, skip)]
         out = {}
+        for fixed in (PN.get(tid) or {}).values():
+            if fixed: n = fl(fixed); out[n] = (out.get(n, ('?', 0))[0], out.get(n, ('?', 0))[1] + 1)
         for og in games.values():
             if og['id'] == skip or og.get('season') != cur or tid not in (og.get('home'), og.get('away')): continue
             side_of = 'home' if og['home'] == tid else 'away'
-            edit = (og.get('aiEdit') or {}).get('pl')
+            edit = og['aiEdit'].get('pl') if isinstance(og.get('aiEdit'), dict) else None
             rec = done.get(og['id']) or {}
-            pls = edit if isinstance(edit, list) else ((rec.get('r') or {}).get('pl') or []) if og.get('aiOk') is True else []
+            pls = edit if isinstance(edit, list) else ((rec.get('r') or {}).get('pl') or []) if rec and published(og, rec) else []
             for p in pls:
                 if isinstance(p, dict) and p.get('s') == side_of and p.get('n'):
                     n = fix_name(tid, p['n']); pos, c = out.get(n, (p.get('pos') or '?', 0)); out[n] = (pos if pos != '?' else p.get('pos') or '?', c + 1)
+        RCACHE[(tid, skip)] = out
         return out
 
     def roster_line(g, side):
@@ -521,6 +618,10 @@ def run():
         if not R: return ''
         names = sorted(R.items(), key=lambda kv: -kv[1][1])[:30]
         return f"{nm(g[side])} players already confirmed this season (use these exact spellings if it's one of them): " + ', '.join(f"{n} ({ps})" if ps and ps != '?' else n for n, (ps, c) in names)
+
+    def notes_line(g):
+        gn = re.sub(r'\s+', ' ', str(g.get('gameNotes') or '')).strip()[:400]
+        return f'Notes from the league about this game (they may help with names; only use a name from them if it fits this play): {gn}' if gn else ''
 
     def snap(tid, n, gid):
         """A name that's close to a confirmed player on that team (a misread) becomes that player."""
@@ -536,6 +637,10 @@ def run():
             if ini and ki and ini != ki: r -= 0.25
             if r > score: best, score = k, r
         return best if score >= 0.8 else n
+
+    def rname(tid, raw, gid):
+        """A name Gemini read, cleaned up: 'F. Last', the commissioner's fixes, then the closest confirmed player."""
+        return snap(tid, fix_name(tid, fl(raw)), gid) if raw and str(raw).strip().lower() not in ('null', 'none', 'unknown', 'n/a') else None
 
     def abbrs(g):
         a = str(teams.get(g['away'], {}).get('abbr') or '').strip().upper() or 'AWAY'
@@ -607,7 +712,8 @@ def run():
         vl = vlist(g)
         if not vl: continue
         have = done.get(gid)
-        want_redo = redo.get(gid, 0) > (have or {}).get('at', 0) * 1000
+        want_redo = redo.get(gid, 0) > (have or {}).get('at', 0) * 1000 or \
+            bool(have and have.get('fs') and have['fs'] != [int(g['awayScore']), int(g['homeScore'])])   # the score was corrected
         if have and have.get('ver') == VER and have.get('ok') and have.get('vids') == vl and not want_redo: continue
         f = fails.get(gid) or {}
         if f and not want_redo:
@@ -615,8 +721,52 @@ def run():
             if NOW - f.get('last', 0) < wait or f.get('n', 0) >= 4 or f.get('nr', 0) >= 16: continue
         rank = 0 if want_redo or gid in (state.get('partials') or {}) else 1
         todo.append((rank, -(g.get('playedAt') or 0), -(g.get('week') or 0), gid, vl))
+    def retouch():
+        """Work that needs no video: bring older write-ups up to date (quarter/clock order, plays to check, name doubts),
+        write a recap that failed, and rewrite a recap the commissioner asked for after fixing plays or players."""
+        n = 0
+        for gid, rec in done.items():
+            if rec.get('ver') != VER or not rec.get('ok') or gid not in games: continue
+            g, why = games[gid], None
+            if not rec.get('fx'):
+                m = rec.get('m') or []
+                for x in m:
+                    if x.get('k') in ('td', 'fg') and 'u' not in x and (not x.get('w') or (x['k'] == 'td' and 'TD pass' in str(x.get('x')) and ' to ' not in str(x.get('x')))): x['u'] = 1
+                moved = tidy_clock(m)
+                ck = rec.setdefault('chk', {})
+                ck['names'] = name_doubts(m, (rec.get('r') or {}).get('pl') or [], lambda s: nm(g[s]))
+                ck['unconfirmed'] = sum(1 for x in m if x.get('u'))
+                rec['clean'] = bool(rec.get('clean')) and not ck['names'] and not ck['unconfirmed']
+                rec['fx'] = 1
+                if g.get('homeScore') is not None: rec.setdefault('fs', [int(g['awayScore']), int(g['homeScore'])])
+                print(f"moments: {gid}: brought up to date ({moved} out-of-order quarter/clock reading(s) cleared{'; ' + '; '.join(ck['names']) if ck['names'] else ''})")
+                if moved and (rec.get('r') or {}).get('h'): why = 'quarters fixed'
+            if not (rec.get('r') or {}).get('h') and rec.get('rwn', 0) < 6: why = why or 'the recap was never written'
+            if rcq.get(gid, 0) > (rec.get('rw') or 0) * 1000: why = 'the commissioner asked for a new one from his fixes'
+            if not why or n >= TEXT_PER_RUN: continue
+            e = g['aiEdit'] if isinstance(g.get('aiEdit'), dict) else {}
+            m = e['m'] if isinstance(e.get('m'), list) else rec.get('m') or []
+            pl = e['pl'] if isinstance(e.get('pl'), list) else (rec.get('r') or {}).get('pl') or []
+            n += 1
+            try:
+                r = write_recap(g, make_ctx(g), m, pl, nm, *abbrs(g), any(x.get('rs') for x in m if isinstance(x, dict)), early(g), lambda t: fix_text([g['home'], g['away']], t))
+            except Exception as x:
+                rec['rwn'] = rec.get('rwn', 0) + 1
+                if rec['rwn'] >= 3 and rcq.get(gid, 0) > (rec.get('rw') or 0) * 1000: rec['rw'] = int(NOW)   # stop retrying that request
+                print(f'moments: {gid}: recap not rewritten ({str(x)[:150]})'); continue
+            rec['r'] = {**(rec.get('r') or {}), **{k: r[k] for k in ('h', 'p', 'o', 'pt', 'pp')}}
+            rec['rw'] = int(NOW); rec.pop('rwn', None)
+            print(f'moments: {gid}: new recap ({why})')
+
+    before = json.dumps(state, sort_keys=True)
+    retouch()
     if not todo:
-        print('moments: up to date'); save(); return
+        # nothing to watch: only save when something changed, so an idle run doesn't commit anything
+        if json.dumps(state, sort_keys=True) != before or not os.path.exists('ai.json'): save()
+        print('moments: up to date'); return
+    for r in MS.values():   # older results count for less, so the order follows how models are doing lately
+        r['ok'] = round(r.get('ok', 0) * 0.9, 2); r['bad'] = round(r.get('bad', 0) * 0.9, 2)
+    print('moments: model order:', ', '.join(ranked()))
     todo.sort()
 
     def do_game(gid, vl):
@@ -626,13 +776,14 @@ def run():
         lens = durations(vl)
         total = sum(lens.get(v) or 3 * 3600 for v in vl)
         parts = state.setdefault('partials', {})
+        fa, fh = int(g['awayScore']), int(g['homeScore'])
         part = parts.get(gid) or {}
-        if part.get('vids') != vl: part = {'vids': vl, 'scan': {}, 'pos': {}, 'extra': [], 'rescans': 0, 'stage': 'scan'}
+        if part.get('vids') != vl or redo.get(gid, 0) > part.get('t0', NOW) * 1000 or part.get('fs', [fa, fh]) != [fa, fh]:
+            part = {'vids': vl, 'scan': {}, 'pos': {}, 'extra': [], 'rescans': 0, 'stage': 'scan', 't0': int(NOW), 'fs': [fa, fh]}   # new, redone or re-scored
         parts[gid] = part
         if q['sec'] >= DAILY_HOURS * 3600:
             print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); waiting until midnight Pacific'); save(); return 'stop'
         ctx = make_ctx(g); ab_a, ab_h = abbrs(g)
-        fa, fh = int(g['awayScore']), int(g['homeScore'])
         mode = 'notes' if RESTART.search(str(g.get('gameNotes') or '')) else 'parts' if len(vl) > 1 else None
         ask_video = ask_factory(part)
         print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}, final {ab_a} {fa}-{ab_h} {fh}), {len(vl)} video(s), {total / 60:.0f} min, stage: {part['stage']}")
@@ -738,51 +889,92 @@ def run():
                 part['stage'] = 'confirm'; save()
                 print(f"  {len(plays)} scoring play(s) from the scoreboard, {len(part['tos'])} possible turnover(s), {len(part['mks'])} possible missed kick(s){'; ' + '; '.join(part['probs']) if part['probs'] else ''}")
 
-            # ---- 3. confirm each play with a close second look (who did it; did a turnover really happen) ----
+            # ---- 3. confirm each play with a close second look (who did it, when; did a turnover or miss really happen) ----
             if part['stage'] == 'confirm':
+                part.setdefault('retries', 0)
+                url = lambda v: f'https://www.youtube.com/watch?v={v}'
+                notes = notes_line(g)
+
+                def when(p, out):   # quarter and clock read on the close look beat the scan's
+                    qq = num(out.get('q'))
+                    if qq and 1 <= qq <= 9: p['q'], p['c'], p['vq'] = qq, clock(out.get('clock')), 1
+
                 for p in part['plays'] + part['tos'] + part.setdefault('mks', []):
                     if 'ok' in p: continue
                     if out_of_budget():
                         print('moments: stopping for now; confirming plays continues next run'); save(); return 'stop'
                     L = lens.get(p['v']) or 3 * 3600
                     side_ = p['got'] if p['k'] == 'turnover' else p['kick'] if p['k'] == 'miss' else p['s']
-                    team, ab = nm(g[side_]), (ab_a if side_ == 'away' else ab_h)
+                    team, ab, other_side = nm(g[side_]), (ab_a if side_ == 'away' else ab_h), 'home' if side_ == 'away' else 'away'
+                    used, roster_ = 0, roster_line(g, side_)
                     if p['k'] == 'miss':
+                        # the scoreboard shows the same team kicking a field goal right then: that kick was good, nothing to check
+                        if any(x['k'] == 'fg' and x['s'] == p['kick'] and x['vi'] == p['vi'] and -20 <= x['t'] - p['t'] <= 90 for x in part['plays']):
+                            p['ok'] = False; print(f"  possible missed kick ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: the scoreboard shows it was good"); save(); continue
                         a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
-                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_miss_prompt(ctx, team, ab, b - a, roster_line(g, side_)), 1)
+                        out = ask_video(url(p['v']), a, b, verify_miss_prompt(ctx, team, ab, b - a, roster_, notes), 1); used += b - a
                         p['ok'] = bool(out.get('happened'))
                         if p['ok']:
                             t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
                             p['how'] = 'blocked' if 'block' in str(out.get('how') or '').lower() else 'missed'
-                            p['kicker'] = snap(g[p['kick']], fix_name(g[p['kick']], fl(out.get('kicker'))), gid) if out.get('kicker') else None
-                            p['y'] = num(out.get('yards'))
+                            p['kicker'] = rname(g[p['kick']], out.get('kicker'), gid); p['y'] = num(out.get('yards')); when(p, out)
                     elif p['k'] == 'turnover':
+                        # a pick-six or scoop-and-score already confirmed as a touchdown covers it (no extra look)
+                        td = next((x for x in part['plays'] if x['k'] == 'td' and x.get('ok') and x['s'] == p['got'] and x['vi'] == p['vi']
+                                   and -30 <= x['t'] - p['t'] <= 150 and re.search(r'interception|fumble', x.get('how') or '')), None)
+                        if td:
+                            p.update(ok=True, dup=True, how='interception' if 'interception' in td['how'] else 'fumble', by=td.get('scorer'), t=td['t'])
+                            print(f"  turnover ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: part of a return touchdown already confirmed"); save(); continue
                         a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
-                        other = nm(g['home' if p['got'] == 'away' else 'away'])
-                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_to_prompt(ctx, team, ab, other, b - a, roster_line(g, side_)), 1)
+                        out = ask_video(url(p['v']), a, b, verify_to_prompt(ctx, team, ab, nm(g[other_side]), b - a, roster_, notes), 1); used += b - a
                         p['ok'] = bool(out.get('happened')) and str(out.get('how') or '').lower() in ('interception', 'fumble', 'downs')
                         if p['ok']:
                             p['how'] = str(out['how']).lower(); t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
-                            p['by'] = snap(g[p['got']], fix_name(g[p['got']], fl(out.get('by'))), gid) if out.get('by') else None
-                            p['lost_by'] = snap(g['home' if p['got'] == 'away' else 'away'], fix_name(g['home' if p['got'] == 'away' else 'away'], fl(out.get('lost_by'))), gid) if out.get('lost_by') else None
+                            p['by'] = rname(g[p['got']], out.get('by'), gid); p['lost_by'] = rname(g[other_side], out.get('lost_by'), gid); when(p, out)
                     else:
+                        before, after = f"{ab} {p['before']}", f"{ab} {p['after']}"
                         a, b = max(0, p['t'] - 120), min(L, p['t'] + 15)
-                        before = f"{ab} {p['before']}" ; after = f"{ab} {p['after']}"
-                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_prompt(ctx, team, ab, p['k'], before, after, b - a, roster_line(g, side_)), 1)
+                        out = ask_video(url(p['v']), a, b, verify_prompt(ctx, team, ab, p['k'], before, after, b - a, roster_, notes), 1); used += b - a
+                        if not out.get('found') and part['retries'] < MAX_RETRY:
+                            # the scan's time can be off: one wider look
+                            part['retries'] += 1; a, b = max(0, p['t'] - 210), min(L, p['t'] + 45)
+                            print(f"    not found; one wider look ({a // 60}:{a % 60:02d}-{b // 60}:{b % 60:02d})")
+                            out = ask_video(url(p['v']), a, b, verify_prompt(ctx, team, ab, p['k'], before, after, b - a, roster_, notes), 1); used += b - a
                         p['ok'] = bool(out.get('found'))
                         if p['ok']:
                             t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
-                            p['how'] = str(out.get('how') or '')[:20].lower()
-                            p['scorer'] = snap(g[p['s']], fix_name(g[p['s']], fl(out.get('scorer'))), gid) if out.get('scorer') else None
-                            p['passer'] = snap(g[p['s']], fix_name(g[p['s']], fl(out.get('passer'))), gid) if out.get('passer') and 'pass' in p['how'] else None
+                            p['how'] = str(out.get('how') or '')[:20].lower(); when(p, out)
+                            p['scorer'] = rname(g[p['s']], out.get('scorer'), gid)
+                            p['passer'] = rname(g[p['s']], out.get('passer'), gid) if 'pass' in p['how'] else None
                             p['y'] = num(out.get('yards'))
                             if p['passer'] and p.get('scorer') and pkey(p['passer']) == pkey(p['scorer']):
-                                # A player can't throw a touchdown to himself: keep the passer, leave the catch unnamed, and flag it.
-                                print(f"    passer and receiver came back as the same player ({p['passer']}); keeping the TD pass, receiver left blank")
-                                p['scorer'], p['iffy'] = None, True
-                    q['sec'] += b - a
+                                # Nobody throws a touchdown to himself: one close look (2 frames a second) at the catch.
+                                rcv = None
+                                if part['retries'] < MAX_RETRY:
+                                    part['retries'] += 1; a2, b2 = max(0, p['t'] - 45), min(L, p['t'] + 15)
+                                    o2 = ask_video(url(p['v']), a2, b2, receiver_prompt(ctx, team, ab, p['passer'], b2 - a2, roster_, notes), 2); used += b2 - a2
+                                    rcv = rname(g[p['s']], o2.get('receiver'), gid)
+                                if rcv and pkey(rcv) != pkey(p['passer']):
+                                    print(f"    passer and receiver came back as the same player; a closer look says {rcv} caught it"); p['scorer'] = rcv
+                                else:
+                                    print(f"    passer and receiver came back as the same player ({p['passer']}); receiver left blank for the commissioner")
+                                    p['scorer'], p['iffy'] = None, True
+                    q['sec'] += used
                     print(f"  confirm {p['k']} ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: {'yes' if p['ok'] else 'not confirmed'}{(' — ' + str(p.get('scorer') or p.get('by') or p.get('kicker') or '')) if p['ok'] else ''}")
                     save(); time.sleep(3)
+                # The final whistle wasn't seen in the scan: one look at the end of the stream.
+                if not part.get('end') and not early(g) and not part.get('endchk') and lens.get(vl[-1]):
+                    if out_of_budget():
+                        print('moments: stopping for now; continuing next run'); save(); return 'stop'
+                    v, L = vl[-1], lens[vl[-1]]
+                    last_t = max([x['t'] for c in part['scan'].values() for x in c['st'] if x['v'] == v] + [0])
+                    a, b = max(last_t, L - 900), L
+                    if b - a >= 60:
+                        out = ask_video(url(v), a, b, end_prompt(ctx, b - a), FPS); q['sec'] += b - a
+                        t = at(out.get('time'), a, b, L) if out.get('ended') else None
+                        if t is not None: part['end'] = {'v': v, 'vi': len(vl) - 1, 't': t}
+                        print(f"  end of the game: {'found at ' + str(t // 60) + ':' + format(t % 60, '02d') if t is not None else 'not found'}")
+                    part['endchk'] = 1
                 part['stage'] = 'write'; save()
         except NotReady as x:
             f = fails.get(gid) or {}
@@ -796,7 +988,20 @@ def run():
             print('moments: failed:', str(x)[:300]); save(); return 'stop'
 
         # ---- 4. write it up: plays, players and the recap, only from what was confirmed ----
+        rec = write_up(g, part, vl)
+        done[gid] = rec
+        parts.pop(gid, None); fails.pop(gid, None)
+        save()
+        c = rec['chk']
+        print(f"moments: saved {len(rec['m'])} play(s) for {gid}; " + ('passed every check' if rec['clean'] else 'needs a look before publishing: ' +
+              '; '.join(c['probs'] + c['names'] + ([f"{c['unconfirmed']} scoring play(s) without a confirmed player"] if c['unconfirmed'] else []) or ['see the game page'])))
+        return 'done'
+
+    def write_up(g, part, vl):
+        fa, fh = int(g['awayScore']), int(g['homeScore'])
+        ctx = make_ctx(g); ab_a, ab_h = abbrs(g)
         m, P = [], {}
+
         def credit(side, name, what, unit, pos, pts):
             if not name: return
             x = P.setdefault((side, name), {'n': name, 's': side, 'u': unit, 'pos': pos, 'did': {}, 'pts': 0})
@@ -821,38 +1026,50 @@ def run():
                 x = f"{p['scorer']} {y}field goal" if p.get('ok') and p.get('scorer') else f'{team} field goal'
                 if p.get('ok'): credit(p['s'], p.get('scorer'), 'FG', 'ST', 'K', 0.5)
             else: x = f'{team} safety'
+            sure = bool(p.get('ok') and (p.get('scorer') or p['k'] == 'safety') and not p.get('iffy'))
             m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': p['k'], 's': p['s'], 'q': p.get('q'), 'c': p.get('c'), 'sc': p['sc'], 'x': x[:110],
-                      'w': [n for n in (p.get('scorer'), p.get('passer')) if n], **({'rs': p['rs']} if p.get('rs') else {}), 'vi': p['vi'], 'ok': bool(p.get('ok') and p.get('scorer') and not p.get('iffy'))})
+                      'w': [n for n in (p.get('scorer'), p.get('passer')) if n], 'rs': p.get('rs') or 0, 'y': p.get('y') if p.get('ok') else None,
+                      'u': 0 if sure else 1, 'vq': p.get('vq'), 'vi': p['vi']})
         for p in part['tos']:
-            if not p.get('ok'): continue
+            if not p.get('ok') or p.get('dup'): continue   # a return TD already lists it
             team = nm(g[p['got']])
             x = {'interception': f"{p.get('by') or team} interception" + (f" off {p['lost_by']}" if p.get('lost_by') else ''),
                  'fumble': f"{p.get('by') or team} fumble recovery" + (f" ({p['lost_by']} fumble)" if p.get('lost_by') else ''),
                  'downs': f'{team} stop on downs'}[p['how']]
             if p['how'] != 'downs': credit(p['got'], p.get('by'), 'INT' if p['how'] == 'interception' else 'fumble recovery', 'D', '?', 2 if p['how'] == 'interception' else 1.5)
-            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'turnover', 's': p['got'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110], 'w': [n for n in (p.get('by'),) if n], 'vi': p['vi'], 'ok': True})
+            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'turnover', 's': p['got'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110],
+                      'w': [n for n in (p.get('by'),) if n], 'vq': p.get('vq'), 'vi': p['vi']})
         for p in part.get('mks', []):
             if not p.get('ok'): continue
             team = nm(g[p['kick']]); y = f"{p['y']}-yd " if p.get('y') else ''
             x = f"{p.get('kicker') or team} {y}field goal {'blocked' if p['how'] == 'blocked' else 'no good'}"
-            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'miss', 's': p['kick'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110], 'w': [n for n in (p.get('kicker'),) if n], 'vi': p['vi'], 'ok': True})
+            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'miss', 's': p['kick'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110],
+                      'w': [n for n in (p.get('kicker'),) if n], 'y': p.get('y'), 'vq': p.get('vq'), 'vi': p['vi']})
         m.sort(key=lambda x: (x['vi'], x['t']))
-        # score at turnovers and missed kicks: the last score before them
-        cur_sc = '0-0'
+        # restart number for turnovers and misses, and the score at the time: from the last score before them
+        cur_sc, cur_rs = '0-0', 0
         for x in m:
-            if x.get('sc'): cur_sc = x['sc']
-            elif x['k'] in ('turnover', 'miss'): x['sc'] = cur_sc
+            if x.get('sc'): cur_sc, cur_rs = x['sc'], x.get('rs') or 0
+            elif x['k'] in ('turnover', 'miss'): x['sc'], x['rs'] = cur_sc, cur_rs
+        tidy_clock(m)
         if part.get('end') and (part['end']['vi'], part['end']['t']) >= max(((x['vi'], x['t']) for x in m), default=(0, 0)):
             w, ws, ls = (g['home'], fh, fa) if fh > fa else (g['away'], fa, fh)
-            m.append({'v': part['end']['v'], 't': max(0, part['end']['t'] - 5), 'k': 'final', 's': None, 'q': None, 'c': None, 'sc': f'{fa}-{fh}', 'x': f'Final: {nm(w)} {ws}-{ls}', 'w': [], 'vi': part['end']['vi'], 'ok': True})
-        for x in m: x.pop('vi', None)
+            m.append({'v': part['end']['v'], 't': max(0, part['end']['t'] - 5), 'k': 'final', 's': None, 'q': None, 'c': None, 'sc': f'{fa}-{fh}', 'x': f'Final: {nm(w)} {ws}-{ls}', 'w': []})
+        if len(m) > MAX_PLAYS:   # a wild game: keep every score and the final, drop the latest turnovers/misses
+            extra = [x for x in m if x['k'] in ('turnover', 'miss')][-(len(m) - MAX_PLAYS):]
+            m = [x for x in m if not any(x is e for e in extra)]
+        for x in m:   # only what the site needs
+            for k in ('vi', 'vq'): x.pop(k, None)
+            for k in ('rs', 'y', 'u'):
+                if not x.get(k): x.pop(k, None)
         pl = []
+        PL = {'TD pass': 'TD passes', 'TD catch': 'TD catches', 'TD run': 'TD runs', 'return TD': 'return TDs', 'FG': 'FGs', 'INT': 'INTs', 'fumble recovery': 'fumble recoveries'}
         for (side, n), x in P.items():
-            PL = {'TD pass': 'TD passes', 'TD catch': 'TD catches', 'TD run': 'TD runs', 'return TD': 'return TDs', 'FG': 'FGs', 'INT': 'INTs', 'fumble recovery': 'fumble recoveries'}
             did = ', '.join(f"{c} {PL.get(w, w) if c > 1 else w}" for w, c in x['did'].items())
             pl.append({'n': n, 's': side, 'u': x['u'], 'pos': x['pos'], 'l': did, 'g': min(10, round(5 + x['pts']))})
         pl.sort(key=lambda p: -p['g'])
         scoring = [x for x in m if x['k'] in ('td', 'fg', 'safety')]
+
         # Scouting notes for each team, built only from the confirmed plays (what worked / where it struggled).
         def scout(side):
             opp = 'home' if side == 'away' else 'away'
@@ -873,39 +1090,39 @@ def run():
             cap = lambda a: (a[0][0].upper() + ', '.join(a)[1:])[:140] if a else ''
             return {'good': cap(good[:3]), 'bad': cap(bad[:3])}
         tn = {'away': scout('away'), 'home': scout('home')}
-        clean = not part['probs'] and all(x['ok'] for x in scoring) and bool(scoring) and \
-            all(p.get('ok') is not None for p in part['tos'] + part.get('mks', []))
-        rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': part.get('model'), 'm': [{k: v for k, v in x.items() if k != 'ok'} for x in m][:MAX_MOMENTS + 6],
-               'ok': 1, 'clean': clean, 'chk': {'probs': part['probs'], 'rescans': part['rescans'], 'unconfirmed': sum(1 for x in scoring if not x['ok'])}}
+        doubts = name_doubts(m, pl, lambda s: nm(g[s]))
+        unconf = sum(1 for x in scoring if x.get('u'))
+        clean = not part['probs'] and not doubts and bool(scoring) and not unconf and all(p.get('ok') is not None for p in part['tos'] + part.get('mks', []))
+        rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'fs': [fa, fh], 'fx': 1, 'model': part.get('model'), 'm': m, 'ok': 1, 'clean': clean,
+               'chk': {'probs': part['probs'], 'names': doubts, 'rescans': part['rescans'], 'retries': part.get('retries', 0), 'unconfirmed': unconf}}
         try:
-            rec['r'] = write_recap(g, ctx, rec['m'], pl, nm, ab_a, ab_h, any(x.get('rs') for x in m), early(g))
+            rec['r'] = write_recap(g, ctx, m, pl, nm, ab_a, ab_h, any(x.get('rs') for x in m), early(g), lambda t: fix_text([g['home'], g['away']], t))
+            rec['rw'] = int(NOW)
         except Exception as x:
-            print('moments: recap not written yet:', str(x)[:200])
-            rec['r'] = {'v': 4, 'pl': pl}
+            print('moments: recap not written yet (tries again next run):', str(x)[:200])
+            rec['r'] = {'v': 4}
         rec['r']['pl'] = pl; rec['r']['tn'] = tn
-        done[gid] = rec
-        parts.pop(gid, None); fails.pop(gid, None)
-        save()
-        print(f"moments: saved {len(m)} play(s) for {gid}; {'passed every check' if clean else 'needs a look before publishing: ' + '; '.join(rec['chk']['probs'] + ([str(rec['chk']['unconfirmed']) + ' scoring play(s) not confirmed'] if rec['chk']['unconfirmed'] else []))}")
-        return 'done'
+        return rec
 
-    for _, _, _, gid, vl in todo:
-        if do_game(gid, vl) != 'skip': break
-    else:
-        save()
+    for _, _, _, gid, vl in todo:   # next game in line once one is done (or its video isn't ready), until time runs out
+        if do_game(gid, vl) == 'stop' or out_of_budget(): break
+    save()
 
 
-def write_recap(g, ctx, m, pl, nm, ab_a, ab_h, restarted, early):
-    """A short recap written only from the confirmed facts (no other plays, players or stats)."""
+def write_recap(g, ctx, m, pl, nm, ab_a, ab_h, restarted, early, fix=lambda t: t):
+    """A short recap written only from the confirmed facts (no other plays, players or stats). fix: the commissioner's name fixes."""
     side_name = lambda s: nm(g[s]) if s in ('home', 'away') else ''
-    facts = '\n'.join(f"- {('Q' + str(x['q']) + ' ') if x.get('q') else ''}{x['x']} ({side_name(x['s'])}){', score ' + ab_a + ' ' + x['sc'].split('-')[0] + ', ' + ab_h + ' ' + x['sc'].split('-')[1] if x.get('sc') else ''}" for x in m)
-    stars = '\n'.join(f"- {p['n']} ({side_name(p['s'])}): {p['l']}" for p in pl)
+    qtxt = lambda q: ('OT ' if q > 4 else f'Q{q} ') if isinstance(q, int) and q > 0 else ''
+    sc = lambda x: (', score ' + ab_a + ' ' + x['sc'].split('-')[0] + ', ' + ab_h + ' ' + x['sc'].split('-')[1]) if re.match(r'^\d+-\d+$', str(x.get('sc') or '')) else ''
+    facts = '\n'.join(f"- {qtxt(x.get('q'))}{fix(x['x'])}{' (' + side_name(x.get('s')) + ')' if side_name(x.get('s')) else ''}{sc(x)}" for x in m if isinstance(x, dict) and x.get('x'))
+    stars = '\n'.join(f"- {fix(p['n'])} ({side_name(p.get('s'))}): {p.get('l') or ''}" for p in pl if isinstance(p, dict) and p.get('n'))
     gn = str(g.get('gameNotes') or '').strip()[:500]
     prompt = f"""You write game recaps for an online College Football 27 video game dynasty league's website.
 {ctx}
 {' The game was restarted after a disconnect, and the final adds both parts together.' if restarted else ''}{' The game was called early; the final is what the league recorded.' if early else ''}
 {('Notes from the league about this game (trust these): ' + gn) if gn else ''}
-The game's scoring plays and turnovers, in order (these are the ONLY facts you have):
+The game's scoring plays, turnovers and missed kicks, in order (these are the ONLY facts you have; a play with no quarter
+just has no quarter on record, so don't guess one):
 {facts or '(none found)'}
 Players who made those plays:
 {stars or '(none named)'}
