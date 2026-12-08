@@ -444,7 +444,7 @@ function repRow(r) {
 function reportersCard(lg) {
   const f = (lg.tweets || {}).freq || 'normal', list = (lg.reporters && lg.reporters.length ? lg.reporters : DEFAULT_REPORTERS);
   return `<h3 style="margin-top:16px">Reporter tweets 𝕏</h3>
-    <p class="muted small" style="margin-top:0">Made-up reporters post short takes in the feed channel at random times, built on real league stats. Never between 1 and 9 AM.</p>
+    <p class="muted small" style="margin-top:0">Made-up reporters post short takes in the feed channel at random times, built on real league stats. Never between 1 and 8 AM.</p>
     <div class="row">${[['off', 'Off'], ['quiet', '1–2 a day'], ['normal', '3–5 a day'], ['busy', '6–8 a day']].map(([k, t]) => `<button class="sm${f === k ? ' gold' : ' ghost'}" data-act="saveTweets" data-f="${k}">${t}</button>`).join('')}</div>
     <details style="margin-top:12px" data-keepopen="reps" ${ST.open?.reps ? 'open' : ''}><summary><b>Reporters (${list.length})</b> <span class="muted small">names, handles, personalities</span></summary>
       <p class="muted small" style="margin:8px 0">The <b>beat</b> decides what each one tweets about. The personality is how they write. The profile picture is drawn from the letters and color. Reporters with <b>⚡ Reacts to big results</b> post right after a big final; if none has it, the Blog bro or Breaking news reporter does.</p>

@@ -918,10 +918,17 @@ jobs:
               TW_FORMATS = ['a hot take', 'a one-liner', 'a fake poll with 2 or 3 options', 'a mock BREAKING report', 'a quick top-3 list', 'a question to the timeline',
                             'a quote from an unnamed source', 'a complete overreaction', 'a grade out of 10', 'a bold prediction', 'a fake correction or "update"',
                             'a sarcastic "congrats"', 'a short thread opener ("1/")', 'a comparison to something that has nothing to do with football']
+              def tw_replier(R, pid):
+                  # Who replies: picked here (not by the AI, which kept choosing the same account), rotating through everyone.
+                  recent = st.get('replyHist', [])[-8:]
+                  pool = [k for k in R if k != pid]
+                  if not pool: return None
+                  return random.choices(pool, weights=[1 / (1 + recent.count(k)) ** 2 for k in pool])[0]
               def tweet_ai(R, pid, fact, coaches, live=False):
                   key = os.environ.get('GEMINI_API_KEY', '').strip()
                   if not key: return None
                   r = R[pid]
+                  rp_by = tw_replier(R, pid) if random.random() < 0.3 else None
                   others = ', '.join(f"{k} = {v['name']} (@{v['handle']}) [tone: {tone(v)}]{' [SWEARS]' if v.get('swears') else ''}: {v.get('voice') or ''}" for k, v in R.items() if k != pid)
                   task = (f"You're reacting live to a game that just went final. Use only these facts, and invent no other scores or numbers: {fact}" if live else
                           f"Use only this fact, and invent no other scores, records or numbers: {fact}" if fact else
@@ -939,8 +946,10 @@ jobs:
                             + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
                             + "A reply follows the replying account's own tone, and only accounts marked [SWEARS] may swear in one. "
                             "Don't mention AI. No quotation marks around the post.\n"
-                            f"About one time in four, add a short reply from one other reporter ({others}).\n"
-                            'Return JSON only: {"text": "...", "reply": null} or {"text": "...", "reply": {"who": "<key>", "text": "..."}}')
+                            + (f"Also write a short reply to the post from {R[rp_by]['name']} (@{R[rp_by].get('handle')}; tone: {tone(R[rp_by])}{'; SWEARS' if R[rp_by].get('swears') else ''}): "
+                               f"{R[rp_by].get('voice') or ''} The reply reacts to the post in that account's own voice.\n"
+                               'Return JSON only: {"text": "...", "reply": {"who": "' + rp_by + '", "text": "..."}}' if rp_by else
+                               'No reply this time. Return JSON only: {"text": "...", "reply": null}'))
                   body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
                           # Trash talk between friends: only block clearly harmful text, so crude jokes aren't refused.
                           'safetySettings': [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in ('HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH')]}
@@ -951,7 +960,10 @@ jobs:
                           with urllib.request.urlopen(rq, timeout=40) as res_: res = json.loads(res_.read())
                           txt = ''.join(p.get('text', '') for p in res['candidates'][0]['content']['parts'])
                           j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
-                          if isinstance(j, dict) and str(j.get('text') or '').strip(): return j
+                          if isinstance(j, dict) and str(j.get('text') or '').strip():
+                              rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
+                              j['reply'] = {'who': rp_by, 'text': str(rp.get('text') or '')} if rp_by and rp else None
+                              return j
                       except Exception as e: print('tweet writer:', model, repr(e)[:160])
                   return None
 
@@ -1006,6 +1018,7 @@ jobs:
                   rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
                   if rp and rp.get('who') in R and rp.get('who') != pid and str(rp.get('text') or '').strip() and m and m.get('id'):
                       time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id']); tw_remember(rp['who'], rp['text'])
+                      st['replyHist'] = (st.get('replyHist', []) + [rp['who']])[-12:]
               def tw_coaches():
                   return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and t.get('conf') == LG.get('conference')}))[:900]
               def big_result(g, gotw_id=''):
@@ -1291,13 +1304,13 @@ jobs:
                       S['lastPost'] = now
                   return ok
               def tweet_due(now):
-                  # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 9 AM Central.
+                  # When the next tweet goes out: a random gap for the chosen frequency, never between 1 and 8 AM Central.
                   (lo, hi), _ = TWEET_FREQ.get((LG.get('tweets') or {}).get('freq') or 'normal', TWEET_FREQ['normal'])
                   t = now + random.uniform(lo, hi) * 3600
                   from datetime import datetime, timedelta
                   from zoneinfo import ZoneInfo
                   ct = datetime.fromtimestamp(t, ZoneInfo('America/Chicago'))
-                  if 1 <= ct.hour < 9: t = ct.replace(hour=9, minute=0, second=0).timestamp() + random.uniform(0, 3) * 3600
+                  if 1 <= ct.hour < 8: t = ct.replace(hour=8, minute=0, second=0).timestamp() + random.uniform(0, 3) * 3600
                   return t
               # The first run with the feed set up says hello, so the channel can be tested without notifying phones.
               if DTOK and DFEED and not st.get('feedOk'):
