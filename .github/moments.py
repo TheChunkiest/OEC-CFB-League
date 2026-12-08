@@ -312,6 +312,30 @@ def dedupe(ms):
     return keep
 
 
+def combine(ms):
+    """Restarted games: when a coach disconnects, the league sometimes restarts the game and adds the scores of both
+    parts for the final. The scoreboard then starts over at 0-0. Each play keeps what the scoreboard showed ('raw'),
+    and 'sc' becomes the running game score (earlier parts added in), so plays line up with the recorded final.
+    Plays after a restart are marked 'rs' (1 = first restart)."""
+    base, last, seg, vi = [0, 0], (0, 0), 0, None
+    for m in sorted(ms, key=lambda m: (m.get('v_i', 0), m['t'])):
+        new_part = vi is not None and m.get('v_i', 0) != vi
+        vi = m.get('v_i', 0)
+        sc = m.get('raw') or m.get('sc')
+        if sc:
+            a, h = (int(x) for x in sc.split('-'))
+            # A clear drop (not one misread digit): the scoreboard started over. Early in a new part, or back near 0-0.
+            if (a < last[0] or h < last[1]) and a + h <= last[0] + last[1] - 3 and (new_part or a + h <= 8):
+                base = [base[0] + last[0], base[1] + last[1]]; seg += 1
+            if (a >= last[0] and h >= last[1]) or a + h <= 8:   # a lower reading that isn't a restart is a misread: ignore it
+                last = (a, h)
+            m['raw'] = sc
+            m['sc'] = f'{base[0] + a}-{base[1] + h}'
+        m['_b'] = tuple(base)
+        if seg: m['rs'] = seg
+    return ms
+
+
 def score_check(ms, final_a, final_h):
     """Do the scoring plays add up to the final? Returns (problems, gaps): a gap is a stretch where one team's score
     jumped with no play found to explain it, to be watched again."""
@@ -323,16 +347,20 @@ def score_check(ms, final_a, final_h):
         for side, before, after in (('away', prev[0], a), ('home', prev[1], h)):
             jump = after - before
             own = PTS.get(m['k'], 0) + 2 if m.get('s') == side else 0   # a TD plus its extra point(s)
-            if jump >= 3 and jump > own and m['v'] == prev_v:
-                gaps.append({'side': side, 'v': m['v'], 'a': prev_t, 'b': m['t'] + 10, 'before': before, 'after': after - (PTS.get(m['k'], 0) + 1 if m.get('s') == side else 0)})
+            if jump >= 3 and jump > own:   # in a new part of the broadcast, the missing play is at the start of that part
+                bs = m.get('_b', (0, 0))[0 if side == 'away' else 1]   # earlier parts of a restarted game: not on this scoreboard
+                gaps.append({'side': side, 'v': m['v'], 'a': prev_t if m['v'] == prev_v else 0, 'b': m['t'] + 10, 'fwd': m['v'] != prev_v,
+                             'before': max(0, before - bs), 'after': after - bs - (PTS.get(m['k'], 0) + 1 if m.get('s') == side else 0)})
         if a >= prev[0] and h >= prev[1]: prev, prev_t, prev_v = (a, h), m['t'], m['v']
     probs = []
     got = {'away': prev[0], 'home': prev[1]}
+    lb = sc[-1].get('_b', (0, 0)) if sc else (0, 0)
     for side, fin in (('away', final_a), ('home', final_h)):
         if fin - got[side] >= 3:
             probs.append(f'{side} final {fin}, last seen {got[side]}')
             last = max((m['t'] for m in ms), default=0)
-            if sc: gaps.append({'side': side, 'v': sc[-1]['v'], 'a': prev_t, 'b': last + 600, 'before': got[side], 'after': fin})
+            bs = lb[0 if side == 'away' else 1]
+            if sc: gaps.append({'side': side, 'v': sc[-1]['v'], 'a': prev_t, 'b': last + 600, 'before': got[side] - bs, 'after': fin - bs, 'end': True})
     return probs, [g for g in gaps if g['b'] > g['a']]
 
 
@@ -482,17 +510,30 @@ def run():
             if names: out.append(f"{nm(tid)} ({side}): " + ', '.join(f'{n} ({ps})' for n, ps in list(names.items())[:30]))
         return '\n'.join(out)
 
+    EARLY = re.compile(r"\b(called|call(ed)? (it|the game)|lag(ged|s)?|disconnect(ed|s)?|dc'?d|ended early|cut short|quit|rage ?quit|mercy|didn'?t finish|unfinished)\b", re.I)
+    early = lambda g: bool(EARLY.search(str(g.get('gameNotes') or ''))) and not RESTART.search(str(g.get('gameNotes') or ''))
+    RESTART = re.compile(r"\b(restart(ed)?|started (it )?over|replay(ed)?|added (up|together)|combined|both halves|both parts)\b", re.I)
+
     def extra_for(g):
         x = []
+        if RESTART.search(str(g.get('gameNotes') or '')): x.append('Per the league, this game was restarted after a disconnect: the scoreboard starts over at 0-0 in the restarted part, and the final score adds both parts together. Report the scoreboard exactly as shown.')
+        if early(g): x.append('This game ended early (see the notes below): the final score above is what the league recorded when it was called. Do not report plays after the stream stops or invent an ending.')
         gn = str(g.get('gameNotes') or '').strip()
         if gn: x.append(f'Notes from the league about this game (trust these): {gn[:500]}')
         k = known(g)
         if k: x.append('Players already confirmed on these teams (use these exact spellings for the same player):\n' + k)
         return '\n'.join(x)
 
+    def part_note(vl, v):
+        if len(vl) < 2: return ''
+        return (f'This game was streamed in {len(vl)} parts because of a disconnect; this is part {vl.index(v) + 1}. The game may have been resumed '
+                '(the score carries over) or restarted from 0-0 (the league then adds the scores of both parts for the final). '
+                'Report the scoreboard exactly as it shows on screen.')
+
     def recap_for(gid, rec):
         g = games[gid]
-        return write_recap(make_ctx(g), rec.get('m') or [], rec.get('n') or [], rec.get('p') or [], rec.get('st') or [], known(g), str(g.get('gameNotes') or '').strip()[:500])
+        rs = ' The game was restarted after a disconnect, and the final score adds both parts together (scores below are the combined game score).' if any(m.get('rs') for m in rec.get('m') or []) else ''
+        return write_recap(make_ctx(g) + rs, rec.get('m') or [], rec.get('n') or [], rec.get('p') or [], rec.get('st') or [], known(g), str(g.get('gameNotes') or '').strip()[:500])
 
     # Recaps that failed to write earlier (text only, cheap): up to 3 a run.
     wrote = 0
@@ -569,7 +610,7 @@ def run():
                     e = min(L, pos + size + 30)
                     t0 = time.time()
                     try:
-                        out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, extra), FPS, SET['res'])
+                        out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS, SET['res'])
                     except (TimeoutError, OSError, urllib.error.URLError) as x:
                         if size > MIN_CHUNK:
                             size = max(MIN_CHUNK, size // 2); state['size'] = size; good = 0
@@ -592,18 +633,21 @@ def run():
                     time.sleep(8)   # stay well under the free per-minute token limit
             # ---- score check: watch again where a score went missing ----
             chunks = sorted(part['chunks'].values(), key=lambda c: c['i'])
-            found = dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])])
+            found = combine(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]))
             probs, gaps = score_check(found, int(g['awayScore']), int(g['homeScore']))
             for gp in gaps:
+                if gp.get('end') and early(g):
+                    print(f"  score check: {nm(g[gp['side']])} ended at {gp['after']} but was last seen at {gp['before']}; the game was called early (notes), so no second look"); continue
                 # Step through the gap in 6-minute windows, newest first (the missing play is usually closer to when the
                 # new score was first seen), until a scoring play by that team turns up.
                 a0, b0 = max(0, int(gp['a'])), min(int(gp['b']), lens.get(gp['v']) or int(gp['b']))
                 side_name, hit = nm(g[gp['side']]), False
                 print(f"  score check: {side_name} went {gp['before']}→{gp['after']} with no play found ({a0 // 60}-{b0 // 60} min); watching again")
-                b = b0
-                while b > a0 and not hit and part['rescans'] < MAX_RESCANS and time.time() - START < RUN_BUDGET and q['sec'] < DAILY_HOURS * 3600:
+                b = b0 if not gp.get('fwd') else min(b0, a0 + RESCAN_MAX)   # a new part: the missing play is near its start
+                tries = 0
+                while b > a0 and not hit and part['rescans'] < MAX_RESCANS and (not gp.get('end') or tries < 2) and time.time() - START < RUN_BUDGET and q['sec'] < DAILY_HOURS * 3600:
                     a = max(a0, b - RESCAN_MAX)
-                    part['rescans'] += 1
+                    part['rescans'] += 1; tries += 1
                     try:
                         out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, rescan_prompt(ctx, a, b, extra, side_name, gp['before'], gp['after'], gp['after'] - gp['before']), 1, 'MEDIA_RESOLUTION_MEDIUM')
                         add = [m for m in clean(out.get('moments'), gp['v'], a, b, lens.get(gp['v']) or 3 * 3600) if m.get('s') == gp['side'] and m['k'] in ('td', 'fg', 'safety', 'twopt')]
@@ -611,9 +655,12 @@ def run():
                         print(f'    {a // 60}-{b // 60} min: {"found " + add[0]["x"] if add else "nothing"}')
                     except Exception as x:
                         print('    second look failed:', str(x)[:150]); break
-                    b = a + 20
+                    if gp.get('fwd'):
+                        if b >= b0: break
+                        b = min(b0, b + RESCAN_MAX - 20)
+                    else: b = a + 20
                     save()
-            found = dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])])
+            found = combine(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]))
             probs, _ = score_check(found, int(g['awayScore']), int(g['homeScore']))
         except NotReady as x:
             f = fails.get(gid) or {}
@@ -631,6 +678,7 @@ def run():
         for m in found:   # names from the commissioner's fixes
             side_tid = g.get(m.get('s')) if m.get('s') in ('home', 'away') else None
             if side_tid: m['w'] = [fix_name(side_tid, n) for n in m.get('w') or []]
+        for m in found: m.pop('_b', None)
         parts.pop(gid, None); fails.pop(gid, None)
         done[gid] = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': used_model, 'm': pick(found), 'n': notes, 'p': seen[:60], 'st': stats[:30],
                      'ok': 1, 'chk': {'probs': probs, 'rescans': part.get('rescans', 0)}}
