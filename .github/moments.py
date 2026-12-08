@@ -260,7 +260,7 @@ def text_call(prompt):
 
 
 NAME_RULES = ("NAMES: write players as first initial + last name, exactly like the game's on-screen graphics: \"J. Williams\". "
-              "Only use a name you can actually read on screen. If you can't read it, use null; never guess. This is a video game "
+              "Only use a name you can clearly read on screen. If the graphic isn't clear, use null; a blank is much better than a wrong name. This is a video game "
               "dynasty several seasons in: the rosters are made-up players, NOT the real-life players at these schools.")
 LEGAL = {1, 2, 3, 6, 7, 8}       # what one scoring play (with its try) can add to a team's score
 
@@ -319,13 +319,14 @@ def score_check_prompt(ctx, ab_a, ab_h, start, end, extra, who, before, after):
 Look closely: somewhere in this clip {who}'s score should go from {before} to {after}. Report those scoreboard changes."""
 
 
-def verify_prompt(ctx, team, ab, kind, before, after, n):
+def verify_prompt(ctx, team, ab, kind, before, after, n, roster=''):
     what = {'td': 'a touchdown', 'fg': 'a field goal', 'safety': 'a safety'}[kind]
     return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 In this clip, {team} ({ab}) scores {what}: the scoreboard goes from {before} to {after}.
 Find that play (the live play, not a replay) and read the on-screen graphics to say who did it.
 {NAME_RULES}
+{roster}
 Reply with JSON only:
 {{"found": true, "time": "<MM:SS into this clip when the play ended>", "how": "run|pass|kick return|punt return|interception return|fumble return|field goal|safety|other",
 "scorer": "<F. Last of the {team} player who scored (ball carrier, receiver or kicker), or null>", "passer": "<F. Last of the {team} passer if it was a pass, else null>",
@@ -334,24 +335,26 @@ On a pass, the passer and the receiver are always two DIFFERENT players: the pas
 If you can't find the play, reply {{"found": false}}."""
 
 
-def verify_to_prompt(ctx, team, ab, other, n):
+def verify_to_prompt(ctx, team, ab, other, n, roster=''):
     return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 Question: does {team} ({ab}) take the ball away from {other} in this clip, by an interception, a fumble recovery or a turnover on downs?
 Only count the live play (not a replay), and only if you clearly see the ball change hands. Punts and kickoffs don't count.
 {NAME_RULES}
+{roster}
 Reply with JSON only:
 {{"happened": true, "time": "<MM:SS into this clip>", "how": "interception|fumble|downs", "by": "<F. Last of the {team} player who intercepted or recovered it, or null>",
 "lost_by": "<F. Last of the {other} player who threw it or fumbled, or null>"}}
 If it didn't clearly happen, reply {{"happened": false}}."""
 
 
-def verify_miss_prompt(ctx, team, ab, n):
+def verify_miss_prompt(ctx, team, ab, n, roster=''):
     return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
 {ctx}
 Question: does {team} ({ab}) MISS a field goal attempt in this clip (wide, short, off the upright) or have one BLOCKED?
 Only count the live kick (not a replay), and only if you clearly see it fail. A made kick, an extra point or a punt doesn't count.
 {NAME_RULES}
+{roster}
 Reply with JSON only:
 {{"happened": true, "time": "<MM:SS into this clip>", "how": "missed|blocked", "kicker": "<F. Last of the {team} kicker, or null>", "yards": <length of the attempt, or null>}}
 If it didn't clearly happen, reply {{"happened": false}}."""
@@ -497,6 +500,42 @@ def run():
         return fl(n)
 
     nm = lambda tid: teams.get(tid, {}).get('name') or tid.replace('-', ' ').title()
+
+    def roster(tid, skip=None):
+        """Players confirmed for a team this season: from games the commissioner published or edited (trusted), with how
+        often each showed up. {name: (pos, count)}"""
+        out = {}
+        for og in games.values():
+            if og['id'] == skip or og.get('season') != cur or tid not in (og.get('home'), og.get('away')): continue
+            side_of = 'home' if og['home'] == tid else 'away'
+            edit = (og.get('aiEdit') or {}).get('pl')
+            rec = done.get(og['id']) or {}
+            pls = edit if isinstance(edit, list) else ((rec.get('r') or {}).get('pl') or []) if og.get('aiOk') is True else []
+            for p in pls:
+                if isinstance(p, dict) and p.get('s') == side_of and p.get('n'):
+                    n = fix_name(tid, p['n']); pos, c = out.get(n, (p.get('pos') or '?', 0)); out[n] = (pos if pos != '?' else p.get('pos') or '?', c + 1)
+        return out
+
+    def roster_line(g, side):
+        R = roster(g[side], g['id'])
+        if not R: return ''
+        names = sorted(R.items(), key=lambda kv: -kv[1][1])[:30]
+        return f"{nm(g[side])} players already confirmed this season (use these exact spellings if it's one of them): " + ', '.join(f"{n} ({ps})" if ps and ps != '?' else n for n, (ps, c) in names)
+
+    def snap(tid, n, gid):
+        """A name that's close to a confirmed player on that team (a misread) becomes that player."""
+        if not n: return n
+        import difflib
+        R = roster(tid, gid)
+        if not R or n in R: return n
+        w = n.split(' '); last, ini = w[-1].lower(), (w[0][0].lower() if len(w) > 1 else None)
+        best, score = None, 0
+        for k in R:
+            kw = k.split(' '); kl, ki = kw[-1].lower(), (kw[0][0].lower() if len(kw) > 1 else None)
+            r = difflib.SequenceMatcher(None, last, kl).ratio()
+            if ini and ki and ini != ki: r -= 0.25
+            if r > score: best, score = k, r
+        return best if score >= 0.8 else n
 
     def abbrs(g):
         a = str(teams.get(g['away'], {}).get('abbr') or '').strip().upper() or 'AWAY'
@@ -710,32 +749,32 @@ def run():
                     team, ab = nm(g[side_]), (ab_a if side_ == 'away' else ab_h)
                     if p['k'] == 'miss':
                         a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
-                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_miss_prompt(ctx, team, ab, b - a), 1)
+                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_miss_prompt(ctx, team, ab, b - a, roster_line(g, side_)), 1)
                         p['ok'] = bool(out.get('happened'))
                         if p['ok']:
                             t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
                             p['how'] = 'blocked' if 'block' in str(out.get('how') or '').lower() else 'missed'
-                            p['kicker'] = fix_name(g[p['kick']], fl(out.get('kicker'))) if out.get('kicker') else None
+                            p['kicker'] = snap(g[p['kick']], fix_name(g[p['kick']], fl(out.get('kicker'))), gid) if out.get('kicker') else None
                             p['y'] = num(out.get('yards'))
                     elif p['k'] == 'turnover':
                         a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
                         other = nm(g['home' if p['got'] == 'away' else 'away'])
-                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_to_prompt(ctx, team, ab, other, b - a), 1)
+                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_to_prompt(ctx, team, ab, other, b - a, roster_line(g, side_)), 1)
                         p['ok'] = bool(out.get('happened')) and str(out.get('how') or '').lower() in ('interception', 'fumble', 'downs')
                         if p['ok']:
                             p['how'] = str(out['how']).lower(); t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
-                            p['by'] = fix_name(g[p['got']], fl(out.get('by'))) if out.get('by') else None
-                            p['lost_by'] = fix_name(g['home' if p['got'] == 'away' else 'away'], fl(out.get('lost_by'))) if out.get('lost_by') else None
+                            p['by'] = snap(g[p['got']], fix_name(g[p['got']], fl(out.get('by'))), gid) if out.get('by') else None
+                            p['lost_by'] = snap(g['home' if p['got'] == 'away' else 'away'], fix_name(g['home' if p['got'] == 'away' else 'away'], fl(out.get('lost_by'))), gid) if out.get('lost_by') else None
                     else:
                         a, b = max(0, p['t'] - 120), min(L, p['t'] + 15)
                         before = f"{ab} {p['before']}" ; after = f"{ab} {p['after']}"
-                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_prompt(ctx, team, ab, p['k'], before, after, b - a), 1)
+                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_prompt(ctx, team, ab, p['k'], before, after, b - a, roster_line(g, side_)), 1)
                         p['ok'] = bool(out.get('found'))
                         if p['ok']:
                             t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
                             p['how'] = str(out.get('how') or '')[:20].lower()
-                            p['scorer'] = fix_name(g[p['s']], fl(out.get('scorer'))) if out.get('scorer') else None
-                            p['passer'] = fix_name(g[p['s']], fl(out.get('passer'))) if out.get('passer') and 'pass' in p['how'] else None
+                            p['scorer'] = snap(g[p['s']], fix_name(g[p['s']], fl(out.get('scorer'))), gid) if out.get('scorer') else None
+                            p['passer'] = snap(g[p['s']], fix_name(g[p['s']], fl(out.get('passer'))), gid) if out.get('passer') and 'pass' in p['how'] else None
                             p['y'] = num(out.get('yards'))
                             if p['passer'] and p.get('scorer') and pkey(p['passer']) == pkey(p['scorer']):
                                 # A player can't throw a touchdown to himself: keep the passer, leave the catch unnamed, and flag it.
