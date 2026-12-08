@@ -299,13 +299,23 @@ jobs:
                       it = o['items']
                       if not it: continue
                       if len(it) == 1: push(o['dev'], *it[0]); continue
-                      fin = [x for x in it if x[3].startswith('f')]
-                      line = lambda x: (x[1].replace('Final: ', '').split(' · ')[0] if x[3].startswith('f') else x[0])
-                      title = f'🏁 {len(it)} final scores' if len(fin) == len(it) else f'🏈 OEC Hub · {len(it)} updates'
-                      lines = [line(x) for x in it[:4]] + ([f'+{len(it) - 4} more'] if len(it) > 4 else [])
-                      urls = {x[2] for x in it}
-                      push(o['dev'], title, '\n'.join(lines), urls.pop() if len(urls) == 1 else link + ('#schedule' if len(fin) == len(it) else '#home'), 'dg' + str(int(now) // 1000))
+                      # One notification: the most important item leads (its title is the headline, a tap opens its page),
+                      # the rest are one short line each. Titles carry the key fact, so each line reads on its own.
+                      isf = lambda x: x[3].startswith('f') and not x[3].startswith('fx')
+                      line = lambda x: '🏁 ' + x[1].replace('Final: ', '').split(' · ')[0] if isf(x) else x[0]
+                      fin = [x for x in it if isf(x)]
+                      if len(fin) == len(it):
+                          title, lines, url = f'🏁 {len(it)} final scores', [x[1].replace('Final: ', '').split(' · ')[0] for x in it], link + '#schedule'
+                      else:
+                          rank = lambda x: next((i for i, p_ in enumerate(DIGEST_ORDER) if x[3].startswith(p_)), len(DIGEST_ORDER))
+                          it = sorted(it, key=rank)
+                          lead, rest = it[0], it[1:]
+                          title, lines, url = f"{lead[0]} (+{len(rest)} more)", [line(x) for x in rest], lead[2]
+                      lines = lines if len(lines) <= 5 else lines[:4] + [f'+{len(lines) - 4} more']
+                      push(o['dev'], title, '\n'.join(lines), url, 'dg' + str(int(now) // 1000))
                   outbox.clear()
+              # What leads a combined notification: league news first, then things waiting on you, then results.
+              DIGEST_ORDER = ['advance', 'awards', 'news', 'rep', 'k', 'ch', 'i', 'cw', 'f', 'bets', 'acc', 'rec', 'live']
               def push(dev, title, body, url, tag=None):
                   nonlocal sent
                   msg = {'message': {'token': dev['token'], 'data': {'title': title, 'body': body, 'link': url, 'tag': tag or ''},
@@ -1507,11 +1517,11 @@ jobs:
                             g = game(c.get('gameId')) or {}
                             m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}" if g else 'your game'
                             amt = f"{int(c.get('amount') or 0):,}"; gl = f"{link}#game/{c.get('gameId')}"
-                            if stt == 'pending': to('invites', f"⚔️ {c.get('fromName')} challenged you", f'{amt} Crackers on {m}. Accept or decline on the game page.', gl, uids={c.get('to')}, tag='ch' + cid, default=True)
+                            if stt == 'pending': to('invites', f"⚔️ {c.get('fromName')} challenged you: {amt} Crackers", f'On {m}. Accept or decline on the game page.', gl, uids={c.get('to')}, tag='ch' + cid, default=True)
                             elif stt == 'accepted':
-                                to('invites', '⚔️ Challenge accepted', f"{c.get('toName')} is in: {amt} Crackers on {m}.", gl, uids={c.get('from')}, tag='ch' + cid, default=True)
+                                to('invites', f"⚔️ {c.get('toName')} accepted your challenge", f"{amt} Crackers on {m}. Winner takes it.", gl, uids={c.get('from')}, tag='ch' + cid, default=True)
                                 feed('⚔️ Challenge accepted', f"{c.get('fromName')} vs {c.get('toName')}: {amt} Crackers on {m}. Winner takes it.", gl)
-                            elif stt == 'declined': to('invites', 'Challenge declined', f"{c.get('toName')} passed on {m}.", gl, uids={c.get('from')}, tag='ch' + cid, default=True)
+                            elif stt == 'declined': to('invites', f"⚔️ {c.get('toName')} declined your challenge", f"No Crackers on {m}. They're back in your balance.", gl, uids={c.get('from')}, tag='ch' + cid, default=True)
                         st['chal'] = int(now)
                         st['chalSeen'] = dict(list(seen.items())[-200:])
                     except Exception as e: print('challenges skipped:', repr(e)[:200])
@@ -1522,21 +1532,21 @@ jobs:
                     for i in new:
                         if i.get('status') != 'pending': continue
                         g = game(i['gameId']); m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}" if g else 'your game'
-                        to('invites', f"📅 Coach {i.get('fromName') or ''} sent kickoff times", f'Pick a time for {m}.', f"{link}#game/{i['gameId']}", uids={i.get('to')}, tag='i' + i['gameId'])
+                        to('invites', f"📅 Pick a kickoff time: {m}", f"Coach {i.get('fromName') or ''} sent some options. Tap one on the game page.", f"{link}#game/{i['gameId']}", uids={i.get('to')}, tag='i' + i['gameId'])
                     accepted_now = {i['gameId'] for i in resp if i.get('status') == 'accepted'}
                     for i in resp:
                         g = game(i['gameId']); m = f"{ab(g.get('away'))} @ {ab(g.get('home'))}" if g else 'your game'
                         if i.get('status') == 'accepted' and i.get('byCommish'):
-                            to('invites', '✅ Kickoff time set', f'The commissioner set the kickoff for {m}.', f"{link}#game/{i['gameId']}", uids={uid_of(g.get('home')), uid_of(g.get('away'))} - {None} if g else set(), tag='i' + i['gameId'])
+                            to('invites', f'✅ Kickoff set: {m}', 'The commissioner set the time. Tap to see it.', f"{link}#game/{i['gameId']}", uids={uid_of(g.get('home')), uid_of(g.get('away'))} - {None} if g else set(), tag='i' + i['gameId'])
                         elif i.get('status') == 'accepted':
-                            to('invites', '✅ Kickoff time set', f"Coach {i.get('toName') or ''} picked a time for {m}.", f"{link}#game/{i['gameId']}", uids={i.get('from')}, tag='i' + i['gameId'])
+                            to('invites', f'✅ Kickoff set: {m}', f"Coach {i.get('toName') or ''} picked a time. Tap to see it.", f"{link}#game/{i['gameId']}", uids={i.get('from')}, tag='i' + i['gameId'])
                         elif i.get('status') == 'cancelled' and i.get('time') and i['gameId'] not in accepted_now:
                             # An agreed time was cleared (Reschedule): tell both coaches.
-                            to('invites', '🔄 Kickoff time cleared', f'The time for {m} was cleared. Set a new one on the game page.', f"{link}#game/{i['gameId']}", uids={i.get('from'), i.get('to')}, tag='i' + i['gameId'])
+                            to('invites', f'🔄 Kickoff cleared: {m}', 'Set a new time on the game page.', f"{link}#game/{i['gameId']}", uids={i.get('from'), i.get('to')}, tag='i' + i['gameId'])
                         elif i.get('status') == 'declined' and i['gameId'] in accepted_now:
                             pass   # auto-declined because another invite for the same game was just accepted
                         elif i.get('status') == 'declined' and (i['gameId'], i.get('to')) not in countered:
-                            to('invites', 'Kickoff times declined', f"Coach {i.get('toName') or ''} couldn't make those times for {m}. Send new ones.", f"{link}#game/{i['gameId']}", uids={i.get('from')}, tag='i' + i['gameId'])
+                            to('invites', f'📅 New times needed: {m}', f"Coach {i.get('toName') or ''} couldn't make those. Send new ones on the game page.", f"{link}#game/{i['gameId']}", uids={i.get('from')}, tag='i' + i['gameId'])
                     if new: st['inv'] = max(int(i.get('ts') or 0) for i in new)
                     if resp: st['resp'] = max(int(i.get('respondedAt') or 0) for i in resp)
                     # Bets that went final since last time (only those docs are read). One nudge per coach per
@@ -1549,7 +1559,7 @@ jobs:
                     for w in fin: per[w.get('uid')] = per.get(w.get('uid'), 0) + 1
                     for uid, n in per.items():
                         if not uid: continue
-                        to('bets', '🏁 Your bet went final' if n == 1 else f'🏁 {n} of your bets went final',
+                        to('bets', '🎟️ Your bet went final' if n == 1 else f'🎟️ {n} of your bets went final',
                            'Tap to see how it did.' if n == 1 else 'Tap to see how they did.',
                            f'{link}#mybets', uids={uid}, tag='bets', default=True)
                     if fin: st['settle'] = max(int(w.get('settledAt') or 0) for w in fin)
@@ -1567,10 +1577,10 @@ jobs:
                             on, op_, ol = int(old.get('n') or 0), int(old.get('p') or 0), int(old.get('l') or 0)
                             if seen is not None and n > on:
                                 if l > ol and v.get('a'):
-                                    to('accolades', f"🏺 Artifact unlocked: {v.get('a')}", f'Your Cracker Pass hit {p_:,} Crackers. Tap to see it.', f'{link}#pass', uids={uid}, tag='acc', default=True)
+                                    to('accolades', f"🏺 Artifact unlocked: {v.get('a')}", f'Your Cracker Pass is at {p_:,}. Tap to see it.', f'{link}#pass', uids={uid}, tag='acc', default=True)
                                 else:
                                     k = n - on
-                                    to('accolades', '🏅 New accolade' if k == 1 else f'🏅 {k} new accolades', f'+{max(0, p_ - op_):,} Crackers to your balance and Cracker Pass.', f'{link}#pass', uids={uid}, tag='acc', default=True)
+                                    to('accolades', ('🏅 New accolade' if k == 1 else f'🏅 {k} new accolades') + (f': +{p_ - op_:,} Crackers' if p_ > op_ else ''), 'Added to your balance and Cracker Pass. Tap to see what you earned.', f'{link}#pass', uids={uid}, tag='acc', default=True)
                             newseen['u'][uid] = {'n': max(n, on), 'p': max(p_, op_), 'l': max(l, ol)}
                         st['acc'] = newseen
                     # Record Book: the site keeps the league's all-time records on the league doc (recSnap).
@@ -1647,8 +1657,8 @@ jobs:
                                 win, lose = (c.get('from'), c.get('to')) if wt == c.get('fromTeam') else (c.get('to'), c.get('from'))
                                 wn, ln_ = (c.get('fromName'), c.get('toName')) if win == c.get('from') else (c.get('toName'), c.get('fromName'))
                                 amt = f"{int(c.get('amount') or 0):,}"
-                                to('invites', '⚔️ You won the challenge', f'+{amt} Crackers from {ln_}.', f"{link}#game/{g['id']}", uids={win}, tag='cw' + g['id'], default=True)
-                                to('invites', '⚔️ Challenge lost', f'{wn} takes the {amt} Crackers.', f"{link}#game/{g['id']}", uids={lose}, tag='cw' + g['id'], default=True)
+                                to('invites', f'⚔️ Challenge won: +{amt} Crackers', f'You beat {ln_}.', f"{link}#game/{g['id']}", uids={win}, tag='cw' + g['id'], default=True)
+                                to('invites', f'⚔️ Challenge lost: −{amt} Crackers', f'{wn} takes it.', f"{link}#game/{g['id']}", uids={lose}, tag='cw' + g['id'], default=True)
                                 # The feed's final-score post for this game mentions it too.
                                 fpost[:] = [(t_, b_ + f' ⚔️ {wn} wins the {amt}-Cracker challenge.', u_) if u_.endswith('#game/' + g['id']) else (t_, b_, u_) for t_, b_, u_ in fpost]
                         except Exception as e: print('challenge results skipped:', repr(e)[:150])
@@ -1753,7 +1763,7 @@ jobs:
                                     for f in [f for f in found if f]:
                                         g, h, a, by = f
                                         if commish is None: commish = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
-                                        to('reports', '💬 Score posted in Discord', (f"{ab(g.get(a))} force win over {ab(g.get('away' if a == 'home' else 'home'))}" if h is None else f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}") + (f' (from {by})' if by else '') + '. Tap to confirm it.',
+                                        to('reports', '💬 Score to confirm: ' + (f"{ab(g.get(a))} force win over {ab(g.get('away' if a == 'home' else 'home'))}" if h is None else f"{ab(g.get('away'))} {a}, {ab(g.get('home'))} {h}"), (f'Posted in Discord by {by}.' if by else 'Posted in Discord.') + ' Tap to confirm it.',
                                            link.replace('index.html', '') + 'admin.html#rep', uids=commish, tag='rep' + g['id'], default=True)
                     except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('discord results skipped:', repr(e)[:200])
@@ -1769,7 +1779,7 @@ jobs:
                         txt = (f"{ab(g.get(r['ff']))} force win over {ab(g.get('away' if r['ff'] == 'home' else 'home'))}" if r.get('ff') in ('home', 'away')
                                else f"{ab(g.get('away'))} {r.get('a')}, {ab(g.get('home'))} {r.get('h')}")
                         if commish_r is None: commish_r = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
-                        to('reports', '📝 Score reported on the hub', txt + (f' (from {by})' if by else '') + '. Tap to confirm it.',
+                        to('reports', '📝 Score to confirm: ' + txt, (f'Reported on the hub by {by}.' if by else 'Reported on the hub.') + ' Tap to confirm it.',
                            link.replace('index.html', '') + 'admin.html#rep', uids=commish_r, tag='rep' + g['id'], default=True)
                         st['siteRep'] = max(int(st['siteRep']), int(r.get('at') or 0))
                 except Exception as e: print('hub score reports skipped:', repr(e)[:200])
