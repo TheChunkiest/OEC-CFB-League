@@ -5,7 +5,7 @@
 # and past seasons are skipped). Newest games first, then the rest of this season.
 #
 # How (version 6):
-# - The stream goes to Gemini Flash-Lite in 10-minute pieces at medium resolution (so the on-screen name banners
+# - The stream goes to Gemini Flash-Lite in 20-minute pieces (never smaller) at medium resolution (so the on-screen name banners
 #   are readable), one frame every 2 seconds. Most of a stream is downtime (huddles, replays, menus, quarter
 #   breaks), so the prompt says to skip it and read only play results, the scoreboard and the stat graphics.
 # - Score check: the scoring plays it found must add up to the real final score. Where a team's score jumps
@@ -31,7 +31,10 @@ CANDIDATES = list(dict.fromkeys(m for m in [os.environ.get('GEMINI_MODEL', '').s
                                             'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-flash-latest'] if m))
 LAST_RESORT = {'gemini-flash-latest'}
 # Request settings, best first. A model that rejects one ("invalid argument") gets the next; the one that worked is remembered.
-CONFIGS = [('MEDIA_RESOLUTION_MEDIUM', True), ('MEDIA_RESOLUTION_MEDIUM', False), ('MEDIA_RESOLUTION_LOW', True), ('MEDIA_RESOLUTION_LOW', False), (None, False)]
+# (resolution, no-thinking, frame rate setting). Even the plainest keeps a frame every 2 seconds, so a 20-minute piece
+# stays under the free per-minute token limit.
+CONFIGS = [('MEDIA_RESOLUTION_MEDIUM', True, True), ('MEDIA_RESOLUTION_MEDIUM', False, True), ('MEDIA_RESOLUTION_LOW', True, True),
+           ('MEDIA_RESOLUTION_LOW', False, True), (None, False, True), (None, False, False)]
 MS = {}   # per-model track record, loaded from / saved to moments.json
 
 
@@ -55,11 +58,11 @@ def note(m, **k):
 BUSY = (429, 500, 502, 503, 504)
 VER = 6                  # records from older versions aren't shown on the site any more; every game gets redone
 DAILY_HOURS = float(os.environ.get('MOMENTS_DAILY_HOURS') or 7.5)   # Google's free YouTube allowance is 8 hours a day
-CHUNK = 10 * 60          # 10-minute pieces at medium resolution
-MIN_CHUNK = 5 * 60
+CHUNK = 20 * 60          # 20-minute pieces (about 3 per game). Fixed size: pieces are never cut smaller, so the game
+                         # is always watched in a few big looks, not lots of little check-ins.
 FPS = 0.5                # one frame every 2 seconds: result banners stay up longer than that
 RUN_BUDGET = 20 * 60     # stop starting new pieces after this long; the next run picks up where this one left off
-REQ_TIMEOUT = 300
+REQ_TIMEOUT = 600        # a 20-minute piece can take Gemini several minutes; give it up to 10
 MAX_RESCANS = 8          # close second looks (6-minute windows) at stretches where a score went missing
 RESCAN_MAX = 6 * 60      # longest stretch watched again in one go
 START = time.time()
@@ -217,9 +220,9 @@ def parse_json(txt):
 
 
 def video_call(model, url, start, end, prompt, fps, cfg):
-    res, nothink = CONFIGS[cfg]
+    res, nothink, use_fps = CONFIGS[cfg]
     vm = {'start_offset': f'{start}s', 'end_offset': f'{end}s'}
-    if res: vm['fps'] = fps
+    if use_fps: vm['fps'] = fps
     body = {'contents': [{'parts': [{'file_data': {'file_uri': url, 'mime_type': 'video/*'}, 'video_metadata': vm}, {'text': prompt}]}],
             'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.2}}
     if res: body['generationConfig']['mediaResolution'] = res
@@ -480,8 +483,9 @@ def run():
         r['ok'] = round(r.get('ok', 0) * 0.9, 2); r['bad'] = round(r.get('bad', 0) * 0.9, 2)
     state['models'] = MS
     print('moments: model order:', ', '.join(ranked()))
+    state.pop('size', None)   # older versions shrank their pieces; this one never does
     if state.get('ver') != VER:
-        state['ver'] = VER; fails.clear(); state['partials'] = {}; state.pop('size', None)
+        state['ver'] = VER; fails.clear(); state['partials'] = {}
     def save():
         json.dump(state, open('moments.json', 'w'), separators=(',', ':'))
         # ai.json: just what the site shows (recap, big plays, players), so phones download as little as possible.
@@ -602,7 +606,7 @@ def run():
             print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); {len(todo)} game(s) waiting until midnight Pacific'); save(); return 'stop'
         ctx, extra = make_ctx(g), extra_for(g)
         print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}), {len(vl)} video(s), {total / 60:.0f} min, {left / 60:.0f} min left")
-        used_model, size, good = part.get('model') or ranked()[0], state.get('size') or CHUNK, 0
+        used_model, size, good = part.get('model') or ranked()[0], CHUNK, 0
 
         def ask_video(url, s, e, prompt, fps):
             """One video request. Tries the models best-first; a model that refuses our settings steps down to simpler
@@ -631,6 +635,9 @@ def run():
                             print(f'  {model}: error {x.code}: {x.body[:150]}'); note(model, bad=1); break
                         except NotWatched as x:
                             err = x; print(f'  {x}: not using that answer'); note(model, bad=1); break
+                        except (TimeoutError, OSError, urllib.error.URLError) as x:   # slow, not wrong: let another model try this piece
+                            err = RuntimeError(f'timed out on a {(e - s) // 60}-min piece'); print(f'  {model}: no answer within {REQ_TIMEOUT // 60} min; next model')
+                            note(model, busy=time.time() + 900, bad=0.3); any_busy = True; break
                     else:
                         note(model, bad=1, cfg=0)   # refused every setting: start from the top next time
                 if not any_busy or time.time() - START > RUN_BUDGET - 120: break
@@ -648,13 +655,7 @@ def run():
                         save(); return 'stop'
                     e = min(L, pos + size + 30)
                     t0 = time.time()
-                    try:
-                        out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS)
-                    except (TimeoutError, OSError, urllib.error.URLError) as x:
-                        if size > MIN_CHUNK:
-                            size = max(MIN_CHUNK, size // 2); state['size'] = size; good = 0
-                            print(f'  timed out after {time.time() - t0:.0f}s; trying {size // 60}-min pieces'); continue
-                        raise RuntimeError(f'timed out on a {size // 60}-min piece')
+                    out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS)
                     ms = clean(out.get('moments'), v, pos, e, L)
                     pl = [p for p in (out.get('players') or []) if isinstance(p, dict) and fl(p.get('name'))][:20]
                     for p in pl: p['name'] = fl(p['name'])
@@ -667,7 +668,6 @@ def run():
                     pos = e if e >= L else e - 30
                     part['pos'][v] = pos if e < L else L
                     good += 1
-                    if good >= 4 and size < CHUNK: size = min(CHUNK, size * 2); state['size'] = size; good = 0
                     save()
                     time.sleep(8)   # stay well under the free per-minute token limit
             # ---- score check: watch again where a score went missing ----
