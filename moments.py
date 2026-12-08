@@ -53,6 +53,10 @@ class NotWatched(Exception):
     """The model answered without the video (so anything it said is made up)."""
 
 
+class NotReady(Exception):
+    """Google can't use this YouTube video (yet): a stream that just ended is often still processing for hours."""
+
+
 class ApiErr(Exception):
     def __init__(self, code, body):
         self.code, self.body = code, body
@@ -198,9 +202,12 @@ def video_call(model, url, start, end, prompt, fps, res):
     try:
         r = gemini(model, body, REQ_TIMEOUT)
     except ApiErr as x:
-        if x.code == 400 and SET['think']:   # the model refused "no thinking": drop that setting
+        b = x.body.lower()
+        if x.code in (400, 403, 404) and ('youtube' in b or 'video format' in b or 'cannot be processed' in b or 'private' in b):
+            raise NotReady(x.body)   # the video itself, not our settings: try this game again later
+        if x.code == 400 and SET['think'] and 'think' in b:   # the model refused "no thinking": drop that setting
             SET['think'] = False; print(f'  {model}: no-thinking setting refused; retrying'); return video_call(model, url, start, end, prompt, fps, res)
-        if x.code == 400 and not SET['plain']:
+        if x.code == 400 and not SET['plain'] and re.search(r'resolution|fps|video_metadata|videometadata|offset', b):
             SET['plain'] = True; print(f'  {model}: video settings refused ({x.body[:100]}); retrying with plain settings')
             return video_call(model, url, start, end, prompt, fps, res)
         raise
@@ -305,6 +312,30 @@ def dedupe(ms):
     return keep
 
 
+def combine(ms):
+    """Restarted games: when a coach disconnects, the league sometimes restarts the game and adds the scores of both
+    parts for the final. The scoreboard then starts over at 0-0. Each play keeps what the scoreboard showed ('raw'),
+    and 'sc' becomes the running game score (earlier parts added in), so plays line up with the recorded final.
+    Plays after a restart are marked 'rs' (1 = first restart)."""
+    base, last, seg, vi = [0, 0], (0, 0), 0, None
+    for m in sorted(ms, key=lambda m: (m.get('v_i', 0), m['t'])):
+        new_part = vi is not None and m.get('v_i', 0) != vi
+        vi = m.get('v_i', 0)
+        sc = m.get('raw') or m.get('sc')
+        if sc:
+            a, h = (int(x) for x in sc.split('-'))
+            # A clear drop (not one misread digit): the scoreboard started over. Early in a new part, or back near 0-0.
+            if (a < last[0] or h < last[1]) and a + h <= last[0] + last[1] - 3 and (new_part or a + h <= 8):
+                base = [base[0] + last[0], base[1] + last[1]]; seg += 1
+            if (a >= last[0] and h >= last[1]) or a + h <= 8:   # a lower reading that isn't a restart is a misread: ignore it
+                last = (a, h)
+            m['raw'] = sc
+            m['sc'] = f'{base[0] + a}-{base[1] + h}'
+        m['_b'] = tuple(base)
+        if seg: m['rs'] = seg
+    return ms
+
+
 def score_check(ms, final_a, final_h):
     """Do the scoring plays add up to the final? Returns (problems, gaps): a gap is a stretch where one team's score
     jumped with no play found to explain it, to be watched again."""
@@ -316,16 +347,20 @@ def score_check(ms, final_a, final_h):
         for side, before, after in (('away', prev[0], a), ('home', prev[1], h)):
             jump = after - before
             own = PTS.get(m['k'], 0) + 2 if m.get('s') == side else 0   # a TD plus its extra point(s)
-            if jump >= 3 and jump > own and m['v'] == prev_v:
-                gaps.append({'side': side, 'v': m['v'], 'a': prev_t, 'b': m['t'] + 10, 'before': before, 'after': after - (PTS.get(m['k'], 0) + 1 if m.get('s') == side else 0)})
+            if jump >= 3 and jump > own:   # in a new part of the broadcast, the missing play is at the start of that part
+                bs = m.get('_b', (0, 0))[0 if side == 'away' else 1]   # earlier parts of a restarted game: not on this scoreboard
+                gaps.append({'side': side, 'v': m['v'], 'a': prev_t if m['v'] == prev_v else 0, 'b': m['t'] + 10, 'fwd': m['v'] != prev_v,
+                             'before': max(0, before - bs), 'after': after - bs - (PTS.get(m['k'], 0) + 1 if m.get('s') == side else 0)})
         if a >= prev[0] and h >= prev[1]: prev, prev_t, prev_v = (a, h), m['t'], m['v']
     probs = []
     got = {'away': prev[0], 'home': prev[1]}
+    lb = sc[-1].get('_b', (0, 0)) if sc else (0, 0)
     for side, fin in (('away', final_a), ('home', final_h)):
         if fin - got[side] >= 3:
             probs.append(f'{side} final {fin}, last seen {got[side]}')
             last = max((m['t'] for m in ms), default=0)
-            if sc: gaps.append({'side': side, 'v': sc[-1]['v'], 'a': prev_t, 'b': last + 600, 'before': got[side], 'after': fin})
+            bs = lb[0 if side == 'away' else 1]
+            if sc: gaps.append({'side': side, 'v': sc[-1]['v'], 'a': prev_t, 'b': last + 600, 'before': got[side] - bs, 'after': fin - bs, 'end': True})
     return probs, [g for g in gaps if g['b'] > g['a']]
 
 
@@ -475,17 +510,30 @@ def run():
             if names: out.append(f"{nm(tid)} ({side}): " + ', '.join(f'{n} ({ps})' for n, ps in list(names.items())[:30]))
         return '\n'.join(out)
 
+    EARLY = re.compile(r"\b(called|call(ed)? (it|the game)|lag(ged|s)?|disconnect(ed|s)?|dc'?d|ended early|cut short|quit|rage ?quit|mercy|didn'?t finish|unfinished)\b", re.I)
+    early = lambda g: bool(EARLY.search(str(g.get('gameNotes') or ''))) and not RESTART.search(str(g.get('gameNotes') or ''))
+    RESTART = re.compile(r"\b(restart(ed)?|started (it )?over|replay(ed)?|added (up|together)|combined|both halves|both parts)\b", re.I)
+
     def extra_for(g):
         x = []
+        if RESTART.search(str(g.get('gameNotes') or '')): x.append('Per the league, this game was restarted after a disconnect: the scoreboard starts over at 0-0 in the restarted part, and the final score adds both parts together. Report the scoreboard exactly as shown.')
+        if early(g): x.append('This game ended early (see the notes below): the final score above is what the league recorded when it was called. Do not report plays after the stream stops or invent an ending.')
         gn = str(g.get('gameNotes') or '').strip()
         if gn: x.append(f'Notes from the league about this game (trust these): {gn[:500]}')
         k = known(g)
         if k: x.append('Players already confirmed on these teams (use these exact spellings for the same player):\n' + k)
         return '\n'.join(x)
 
+    def part_note(vl, v):
+        if len(vl) < 2: return ''
+        return (f'This game was streamed in {len(vl)} parts because of a disconnect; this is part {vl.index(v) + 1}. The game may have been resumed '
+                '(the score carries over) or restarted from 0-0 (the league then adds the scores of both parts for the final). '
+                'Report the scoreboard exactly as it shows on screen.')
+
     def recap_for(gid, rec):
         g = games[gid]
-        return write_recap(make_ctx(g), rec.get('m') or [], rec.get('n') or [], rec.get('p') or [], rec.get('st') or [], known(g), str(g.get('gameNotes') or '').strip()[:500])
+        rs = ' The game was restarted after a disconnect, and the final score adds both parts together (scores below are the combined game score).' if any(m.get('rs') for m in rec.get('m') or []) else ''
+        return write_recap(make_ctx(g) + rs, rec.get('m') or [], rec.get('n') or [], rec.get('p') or [], rec.get('st') or [], known(g), str(g.get('gameNotes') or '').strip()[:500])
 
     # Recaps that failed to write earlier (text only, cheap): up to 3 a run.
     wrote = 0
@@ -506,126 +554,147 @@ def run():
         if have and have.get('ver') == VER and have.get('ok') and have.get('vids') == vl and not want_redo: continue
         f = fails.get(gid) or {}
         if f and not want_redo:
-            wait = 30 * 60 if f.get('busy') else 6 * 3600 * min(4, f.get('n', 1))
-            if NOW - f.get('last', 0) < wait or f.get('n', 0) >= 4: continue
+            wait = 3 * 3600 if f.get('notready') else 30 * 60 if f.get('busy') else 6 * 3600 * min(4, f.get('n', 1))
+            if NOW - f.get('last', 0) < wait or f.get('n', 0) >= 4 or f.get('nr', 0) >= 16: continue   # a video still unusable after 2 days: give up (Redo tries again)
         rank = 0 if want_redo or gid in (state.get('partials') or {}) else 1
         todo.append((rank, -(g.get('playedAt') or 0), -(g.get('week') or 0), gid, vl))
     if not todo:
         print('moments: up to date'); save(); return
     todo.sort()
-    _, _, _, gid, vl = todo[0]
-    g = games[gid]
-    lens = durations(vl)
-    total = sum(lens.get(v) or 3 * 3600 for v in vl)
-    parts = state.setdefault('partials', {})
-    part = parts.get(gid) or {}
-    if part.get('vids') != vl: part = {'vids': vl, 'chunks': {}, 'pos': {}, 'rescans': 0}
-    parts[gid] = part
-    left = total - sum(min(lens.get(v) or 3 * 3600, int(part['pos'].get(v, 0))) for v in vl)
-    if q['sec'] >= DAILY_HOURS * 3600:
-        print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); {len(todo)} game(s) waiting until midnight Pacific'); save(); return
-    ctx, extra = make_ctx(g), extra_for(g)
-    print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}), {len(vl)} video(s), {total / 60:.0f} min, {left / 60:.0f} min left")
-    used_model, size, good = part.get('model') or MODELS[0], state.get('size') or CHUNK, 0
+    def do_game(gid, vl):
+        """Works on one game. Returns 'done', 'stop' (out of time or allowance, or it failed) or 'skip' (its video isn't ready)."""
+        g = games[gid]
+        lens = durations(vl)
+        total = sum(lens.get(v) or 3 * 3600 for v in vl)
+        parts = state.setdefault('partials', {})
+        part = parts.get(gid) or {}
+        if part.get('vids') != vl: part = {'vids': vl, 'chunks': {}, 'pos': {}, 'rescans': 0}
+        parts[gid] = part
+        left = total - sum(min(lens.get(v) or 3 * 3600, int(part['pos'].get(v, 0))) for v in vl)
+        if q['sec'] >= DAILY_HOURS * 3600:
+            print(f'moments: today\'s video allowance is used ({q["sec"] / 3600:.1f}h); {len(todo)} game(s) waiting until midnight Pacific'); save(); return 'stop'
+        ctx, extra = make_ctx(g), extra_for(g)
+        print(f"moments: {gid} — {nm(g['away'])} @ {nm(g['home'])} (week {g.get('week')}), {len(vl)} video(s), {total / 60:.0f} min, {left / 60:.0f} min left")
+        used_model, size, good = part.get('model') or MODELS[0], state.get('size') or CHUNK, 0
 
-    def ask_video(url, s, e, prompt, fps, res):
-        """One video request with model fallback. Returns the parsed reply, or raises with the reason."""
-        nonlocal used_model
-        err = None
-        for model in list(MODELS):
-            try:
-                out = video_call(model, url, s, e, prompt, fps, res); used_model = model
-                if MODELS[0] != model: MODELS.remove(model); MODELS.insert(0, model)
-                return out
-            except ApiErr as x:
-                err = x
-                if x.code == 404: MODELS.remove(model); print(f'  {model}: not available'); continue
-                if x.code == 429: print(f'  {model}: free limit reached for now ({x.body[:120]})'); continue
-                if x.code in BUSY: print(f'  {model}: busy ({x.code})'); time.sleep(5); continue
-                print(f'  {model}: error {x.code}: {x.body}'); continue
-            except NotWatched as x:
-                err = x; print(f'  {x}: not using that answer'); continue
-        raise err or RuntimeError('no model available')
+        def ask_video(url, s, e, prompt, fps, res):
+            """One video request with model fallback. Returns the parsed reply, or raises with the reason."""
+            nonlocal used_model
+            err = None
+            for model in list(MODELS):
+                try:
+                    out = video_call(model, url, s, e, prompt, fps, res); used_model = model
+                    if MODELS[0] != model: MODELS.remove(model); MODELS.insert(0, model)
+                    return out
+                except ApiErr as x:
+                    err = x
+                    if x.code == 404: MODELS.remove(model); print(f'  {model}: not available'); continue
+                    if x.code == 429: print(f'  {model}: free limit reached for now ({x.body[:120]})'); continue
+                    if x.code in BUSY: print(f'  {model}: busy ({x.code})'); time.sleep(5); continue
+                    print(f'  {model}: error {x.code}: {x.body}'); continue
+                except NotWatched as x:
+                    err = x; print(f'  {x}: not using that answer'); continue
+                except NotReady:
+                    raise   # every model would say the same about this video
+            raise err or RuntimeError('no model available')
 
-    try:
-        for i, v in enumerate(vl):
-            L = lens.get(v) or 3 * 3600
-            url = f'https://www.youtube.com/watch?v={v}'
-            pos = int(part['pos'].get(v, 0))
-            while pos < L - 20:
-                if time.time() - START > RUN_BUDGET or q['sec'] >= DAILY_HOURS * 3600:
-                    print(f'moments: stopping for now ({"time" if time.time() - START > RUN_BUDGET else "daily video allowance"}); {len(part["chunks"])} piece(s) saved')
-                    save(); return
-                e = min(L, pos + size + 30)
-                t0 = time.time()
-                try:
-                    out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, extra), FPS, SET['res'])
-                except (TimeoutError, OSError, urllib.error.URLError) as x:
-                    if size > MIN_CHUNK:
-                        size = max(MIN_CHUNK, size // 2); state['size'] = size; good = 0
-                        print(f'  timed out after {time.time() - t0:.0f}s; trying {size // 60}-min pieces'); continue
-                    raise RuntimeError(f'timed out on a {size // 60}-min piece')
-                ms = clean(out.get('moments'), v, pos, e, L)
-                pl = [p for p in (out.get('players') or []) if isinstance(p, dict) and fl(p.get('name'))][:20]
-                for p in pl: p['name'] = fl(p['name'])
-                st = [s for s in (out.get('stats') or []) if isinstance(s, dict) and fl(s.get('name')) and s.get('line')][:10]
-                for s in st: s['name'] = fl(s['name']); s['line'] = str(s['line'])[:80]
-                part['chunks'][f'{v}@{pos}'] = {'i': i, 'm': ms, 'n': str(out.get('notes') or '')[:600], 'p': pl, 'st': st}
-                part['model'] = used_model
-                q['sec'] += e - pos
-                print(f'  video {i + 1}, {pos // 60}-{e // 60} min: {len(ms)} play(s) in {time.time() - t0:.0f}s ({used_model}, {WATCHED["tokens"]:,} video tokens)')
-                pos = e if e >= L else e - 30
-                part['pos'][v] = pos if e < L else L
-                good += 1
-                if good >= 4 and size < CHUNK: size = min(CHUNK, size * 2); state['size'] = size; good = 0
-                save()
-                time.sleep(8)   # stay well under the free per-minute token limit
-        # ---- score check: watch again where a score went missing ----
-        chunks = sorted(part['chunks'].values(), key=lambda c: c['i'])
-        found = dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])])
-        probs, gaps = score_check(found, int(g['awayScore']), int(g['homeScore']))
-        for gp in gaps:
-            # Step through the gap in 6-minute windows, newest first (the missing play is usually closer to when the
-            # new score was first seen), until a scoring play by that team turns up.
-            a0, b0 = max(0, int(gp['a'])), min(int(gp['b']), lens.get(gp['v']) or int(gp['b']))
-            side_name, hit = nm(g[gp['side']]), False
-            print(f"  score check: {side_name} went {gp['before']}→{gp['after']} with no play found ({a0 // 60}-{b0 // 60} min); watching again")
-            b = b0
-            while b > a0 and not hit and part['rescans'] < MAX_RESCANS and time.time() - START < RUN_BUDGET and q['sec'] < DAILY_HOURS * 3600:
-                a = max(a0, b - RESCAN_MAX)
-                part['rescans'] += 1
-                try:
-                    out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, rescan_prompt(ctx, a, b, extra, side_name, gp['before'], gp['after'], gp['after'] - gp['before']), 1, 'MEDIA_RESOLUTION_MEDIUM')
-                    add = [m for m in clean(out.get('moments'), gp['v'], a, b, lens.get(gp['v']) or 3 * 3600) if m.get('s') == gp['side'] and m['k'] in ('td', 'fg', 'safety', 'twopt')]
-                    part.setdefault('extra', []).extend(add); q['sec'] += b - a; hit = bool(add)
-                    print(f'    {a // 60}-{b // 60} min: {"found " + add[0]["x"] if add else "nothing"}')
-                except Exception as x:
-                    print('    second look failed:', str(x)[:150]); break
-                b = a + 20
-                save()
-        found = dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])])
-        probs, _ = score_check(found, int(g['awayScore']), int(g['homeScore']))
-    except Exception as x:
-        f = fails.get(gid) or {}
-        busy = str(x)[:3] in {str(c) for c in BUSY} or 'timed out' in str(x)
-        fails[gid] = {'n': f.get('n', 0) + (0.5 if busy else 1), 'last': int(NOW), 'err': str(x)[:300], 'busy': busy}
-        print('moments: failed:', str(x)[:300]); save(); return
-    notes = [c['n'] for c in chunks if c.get('n')]
-    seen = [p for c in chunks for p in (c.get('p') or [])]
-    stats = [s for c in chunks for s in (c.get('st') or [])]
-    for m in found:   # names from the commissioner's fixes
-        side_tid = g.get(m.get('s')) if m.get('s') in ('home', 'away') else None
-        if side_tid: m['w'] = [fix_name(side_tid, n) for n in m.get('w') or []]
-    parts.pop(gid, None); fails.pop(gid, None)
-    done[gid] = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': used_model, 'm': pick(found), 'n': notes, 'p': seen[:60], 'st': stats[:30],
-                 'ok': 1, 'chk': {'probs': probs, 'rescans': part.get('rescans', 0)}}
-    try:
-        done[gid]['r'] = recap_for(gid, done[gid])
-        for p in done[gid]['r']['pl']: p['n'] = fix_name(g[p['s']], p['n'])
-    except Exception as x:
-        print('moments: recap not written yet:', str(x)[:200])
-    save()
-    print(f'moments: saved {len(done[gid]["m"])} play(s) for {gid}' + (f' (score check: {"; ".join(probs)})' if probs else ' (score check passed)') + f'; {len(todo) - 1} game(s) left')
+        try:
+            for i, v in enumerate(vl):
+                L = lens.get(v) or 3 * 3600
+                url = f'https://www.youtube.com/watch?v={v}'
+                pos = int(part['pos'].get(v, 0))
+                while pos < L - 20:
+                    if time.time() - START > RUN_BUDGET or q['sec'] >= DAILY_HOURS * 3600:
+                        print(f'moments: stopping for now ({"time" if time.time() - START > RUN_BUDGET else "daily video allowance"}); {len(part["chunks"])} piece(s) saved')
+                        save(); return 'stop'
+                    e = min(L, pos + size + 30)
+                    t0 = time.time()
+                    try:
+                        out = ask_video(url, pos, e, chunk_prompt(ctx, pos, e, '\n'.join(x for x in (part_note(vl, v), extra) if x)), FPS, SET['res'])
+                    except (TimeoutError, OSError, urllib.error.URLError) as x:
+                        if size > MIN_CHUNK:
+                            size = max(MIN_CHUNK, size // 2); state['size'] = size; good = 0
+                            print(f'  timed out after {time.time() - t0:.0f}s; trying {size // 60}-min pieces'); continue
+                        raise RuntimeError(f'timed out on a {size // 60}-min piece')
+                    ms = clean(out.get('moments'), v, pos, e, L)
+                    pl = [p for p in (out.get('players') or []) if isinstance(p, dict) and fl(p.get('name'))][:20]
+                    for p in pl: p['name'] = fl(p['name'])
+                    st = [s for s in (out.get('stats') or []) if isinstance(s, dict) and fl(s.get('name')) and s.get('line')][:10]
+                    for s in st: s['name'] = fl(s['name']); s['line'] = str(s['line'])[:80]
+                    part['chunks'][f'{v}@{pos}'] = {'i': i, 'm': ms, 'n': str(out.get('notes') or '')[:600], 'p': pl, 'st': st}
+                    part['model'] = used_model
+                    q['sec'] += e - pos
+                    print(f'  video {i + 1}, {pos // 60}-{e // 60} min: {len(ms)} play(s) in {time.time() - t0:.0f}s ({used_model}, {WATCHED["tokens"]:,} video tokens)')
+                    pos = e if e >= L else e - 30
+                    part['pos'][v] = pos if e < L else L
+                    good += 1
+                    if good >= 4 and size < CHUNK: size = min(CHUNK, size * 2); state['size'] = size; good = 0
+                    save()
+                    time.sleep(8)   # stay well under the free per-minute token limit
+            # ---- score check: watch again where a score went missing ----
+            chunks = sorted(part['chunks'].values(), key=lambda c: c['i'])
+            found = combine(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]))
+            probs, gaps = score_check(found, int(g['awayScore']), int(g['homeScore']))
+            for gp in gaps:
+                if gp.get('end') and early(g):
+                    print(f"  score check: {nm(g[gp['side']])} ended at {gp['after']} but was last seen at {gp['before']}; the game was called early (notes), so no second look"); continue
+                # Step through the gap in 6-minute windows, newest first (the missing play is usually closer to when the
+                # new score was first seen), until a scoring play by that team turns up.
+                a0, b0 = max(0, int(gp['a'])), min(int(gp['b']), lens.get(gp['v']) or int(gp['b']))
+                side_name, hit = nm(g[gp['side']]), False
+                print(f"  score check: {side_name} went {gp['before']}→{gp['after']} with no play found ({a0 // 60}-{b0 // 60} min); watching again")
+                b = b0 if not gp.get('fwd') else min(b0, a0 + RESCAN_MAX)   # a new part: the missing play is near its start
+                tries = 0
+                while b > a0 and not hit and part['rescans'] < MAX_RESCANS and (not gp.get('end') or tries < 2) and time.time() - START < RUN_BUDGET and q['sec'] < DAILY_HOURS * 3600:
+                    a = max(a0, b - RESCAN_MAX)
+                    part['rescans'] += 1; tries += 1
+                    try:
+                        out = ask_video(f"https://www.youtube.com/watch?v={gp['v']}", a, b, rescan_prompt(ctx, a, b, extra, side_name, gp['before'], gp['after'], gp['after'] - gp['before']), 1, 'MEDIA_RESOLUTION_MEDIUM')
+                        add = [m for m in clean(out.get('moments'), gp['v'], a, b, lens.get(gp['v']) or 3 * 3600) if m.get('s') == gp['side'] and m['k'] in ('td', 'fg', 'safety', 'twopt')]
+                        part.setdefault('extra', []).extend(add); q['sec'] += b - a; hit = bool(add)
+                        print(f'    {a // 60}-{b // 60} min: {"found " + add[0]["x"] if add else "nothing"}')
+                    except Exception as x:
+                        print('    second look failed:', str(x)[:150]); break
+                    if gp.get('fwd'):
+                        if b >= b0: break
+                        b = min(b0, b + RESCAN_MAX - 20)
+                    else: b = a + 20
+                    save()
+            found = combine(dedupe([dict(m, v_i=c['i']) for c in chunks for m in c['m']] + [dict(m, v_i=vl.index(m['v'])) for m in part.get('extra', [])]))
+            probs, _ = score_check(found, int(g['awayScore']), int(g['homeScore']))
+        except NotReady as x:
+            f = fails.get(gid) or {}
+            fails[gid] = {'n': f.get('n', 0), 'nr': f.get('nr', 0) + 1, 'last': int(NOW), 'err': f'YouTube video not ready: {str(x)[:200]}', 'notready': True}
+            print(f'moments: {nm(g["away"])} @ {nm(g["home"])}: Google can\'t use its video yet ({str(x)[:120]}). A stream that just ended can take hours to process; trying again in 3 hours. Moving on to the next game.')
+            save(); return 'skip'
+        except Exception as x:
+            f = fails.get(gid) or {}
+            busy = str(x)[:3] in {str(c) for c in BUSY} or 'timed out' in str(x)
+            fails[gid] = {'n': f.get('n', 0) + (0.5 if busy else 1), 'last': int(NOW), 'err': str(x)[:300], 'busy': busy}
+            print('moments: failed:', str(x)[:300]); save(); return 'stop'
+        notes = [c['n'] for c in chunks if c.get('n')]
+        seen = [p for c in chunks for p in (c.get('p') or [])]
+        stats = [s for c in chunks for s in (c.get('st') or [])]
+        for m in found:   # names from the commissioner's fixes
+            side_tid = g.get(m.get('s')) if m.get('s') in ('home', 'away') else None
+            if side_tid: m['w'] = [fix_name(side_tid, n) for n in m.get('w') or []]
+        for m in found: m.pop('_b', None)
+        parts.pop(gid, None); fails.pop(gid, None)
+        done[gid] = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': used_model, 'm': pick(found), 'n': notes, 'p': seen[:60], 'st': stats[:30],
+                     'ok': 1, 'chk': {'probs': probs, 'rescans': part.get('rescans', 0)}}
+        try:
+            done[gid]['r'] = recap_for(gid, done[gid])
+            for p in done[gid]['r']['pl']: p['n'] = fix_name(g[p['s']], p['n'])
+        except Exception as x:
+            print('moments: recap not written yet:', str(x)[:200])
+        save()
+        print(f'moments: saved {len(done[gid]["m"])} play(s) for {gid}' + (f' (score check: {"; ".join(probs)})' if probs else ' (score check passed)') + f'; {len(todo) - 1} game(s) left')
+        return 'done'
+
+    for _, _, _, gid, vl in todo:
+        if do_game(gid, vl) != 'skip': break
+    else:
+        save()
 
 
 if __name__ == '__main__':
