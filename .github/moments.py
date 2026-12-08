@@ -65,7 +65,7 @@ MAX_RESCANS = 8          # close second looks (6-minute windows) at stretches wh
 RESCAN_MAX = 6 * 60      # longest stretch watched again in one go
 START = time.time()
 MAX_MOMENTS = 16
-KINDS = {'td': '🏈', 'fg': '🥅', 'safety': '🛡️', 'turnover': '🔄', 'big': '💥', 'stop': '🧱', 'twopt': '✌️', 'final': '🏁', 'other': '⭐'}
+KINDS = {'td': '🏈', 'fg': '🥅', 'miss': '❌', 'safety': '🛡️', 'turnover': '🔄', 'big': '💥', 'stop': '🧱', 'twopt': '✌️', 'final': '🏁', 'other': '⭐'}
 PTS = {'td': 6, 'fg': 3, 'safety': 2}
 KEEP = {'td', 'fg', 'safety', 'twopt', 'turnover', 'final'}   # the only plays listed: scores, turnovers and the end of the game
 
@@ -303,13 +303,15 @@ Your ONLY job is to READ THE SCOREBOARD: the score bug on screen that shows {ab_
    A touchdown usually changes the score twice (+6, then +1 for the extra point or +2 for a two-point try): report each change.
 2. Possible turnovers: when the ball changes hands on an interception, a fumble the other team recovers, or a turnover on downs,
    report when and which team GOT the ball.
-3. The end of the game (the final whistle or final score screen) if it's in this clip. Not the end of a quarter or half.
+3. Missed or blocked field goals: report when and which team KICKED it.
+4. The end of the game (the final whistle or final score screen) if it's in this clip. Not the end of a quarter or half.
 Ignore replays, highlight packages, menus and other games. If you can't read the score clearly, skip that moment; never guess.
 Reply with JSON only:
 {{"scores": [{{"time": "MM:SS", "q": <quarter on the scoreboard 1-4, 5 for OT, or null>, "clock": "<game clock or null>", "{ab_a}": <number>, "{ab_h}": <number>}}],
 "turnovers": [{{"time": "MM:SS", "q": <quarter or null>, "clock": "<game clock or null>", "got_ball": "{ab_a}|{ab_h}", "how": "interception|fumble|downs"}}],
+"missed_kicks": [{{"time": "MM:SS", "q": <quarter or null>, "clock": "<game clock or null>", "kicked_by": "{ab_a}|{ab_h}", "how": "missed|blocked"}}],
 "end": {{"time": "MM:SS"}} or null}}
-If the score never changes in this clip, reply {{"scores": [], "turnovers": [], "end": null}} (plus the end of the game if you see it)."""
+If the score never changes in this clip, reply {{"scores": [], "turnovers": [], "missed_kicks": [], "end": null}} (plus anything else above you see)."""
 
 
 def score_check_prompt(ctx, ab_a, ab_h, start, end, extra, who, before, after):
@@ -341,6 +343,17 @@ Only count the live play (not a replay), and only if you clearly see the ball ch
 Reply with JSON only:
 {{"happened": true, "time": "<MM:SS into this clip>", "how": "interception|fumble|downs", "by": "<F. Last of the {team} player who intercepted or recovered it, or null>",
 "lost_by": "<F. Last of the {other} player who threw it or fumbled, or null>"}}
+If it didn't clearly happen, reply {{"happened": false}}."""
+
+
+def verify_miss_prompt(ctx, team, ab, n):
+    return f"""This is a {n}-second clip of a livestream of a College Football 27 video game. The clip starts at 00:00.
+{ctx}
+Question: does {team} ({ab}) MISS a field goal attempt in this clip (wide, short, off the upright) or have one BLOCKED?
+Only count the live kick (not a replay), and only if you clearly see it fail. A made kick, an extra point or a punt doesn't count.
+{NAME_RULES}
+Reply with JSON only:
+{{"happened": true, "time": "<MM:SS into this clip>", "how": "missed|blocked", "kicker": "<F. Last of the {team} kicker, or null>", "yards": <length of the attempt, or null>}}
 If it didn't clearly happen, reply {{"happened": false}}."""
 
 
@@ -414,6 +427,11 @@ def plays_from(chain):
         if both: gaps.append({'side': 'both', 'v': s['v'], 'vi': s['vi'], 'a': prev['t'] if prev['vi'] == s['vi'] else 0, 'b': s['t'] + 15,
                               'before': f"{prev['A']}-{prev['H']}", 'after': f"{s['A']}-{s['H']}", 'fwd': prev['vi'] != s['vi']})
         prev = s
+    # A touchdown whose extra point / two-point try never showed up on the scoreboard (and the game went on): it failed.
+    end_t = {}
+    for s in chain: end_t[s['vi']] = max(end_t.get(s['vi'], 0), s['t'])
+    for p in plays:
+        if p['k'] == 'td' and not p.get('try') and end_t.get(p['vi'], 0) > p['t'] + 120: p['try'] = 'fail'
     return plays, gaps
 
 
@@ -582,6 +600,12 @@ def run():
 
         def read_scan(out, v, vi, s, e, L):
             st, to, en = [], [], []
+            for x in (out.get('missed_kicks') or []):
+                if not isinstance(x, dict): continue
+                t = at(x.get('time'), s, e, L); kb = str(x.get('kicked_by') or '').strip().upper()
+                side = 'away' if kb == ab_a else 'home' if kb == ab_h else None
+                if t is None or not side: continue
+                to.append({'v': v, 'vi': vi, 't': t, 'kick': side, 'how': 'blocked' if 'block' in str(x.get('how') or '').lower() else 'missed', 'q': x.get('q') if isinstance(x.get('q'), int) else None, 'c': clock(x.get('clock'))})
             for x in (out.get('scores') or []):
                 if not isinstance(x, dict): continue
                 t = at(x.get('time'), s, e, L); a, h = num(x.get(ab_a)), num(x.get(ab_h))
@@ -660,9 +684,12 @@ def run():
                 plays, gaps = plays_from(chain)
                 last = chain[-1] if chain else {'A': 0, 'H': 0}
                 # turnovers: one candidate per team per minute
-                tos = []
+                tos, mks = [], []
                 for c in sorted([x for c in part['scan'].values() for x in c['to']], key=lambda x: (x['vi'], x['t'])):
-                    if not any(o['got'] == c['got'] and o['vi'] == c['vi'] and abs(o['t'] - c['t']) < 60 for o in tos): tos.append(c)
+                    if c.get('kick'):
+                        if not any(o['kick'] == c['kick'] and o['vi'] == c['vi'] and abs(o['t'] - c['t']) < 60 for o in mks): mks.append(c)
+                    elif not any(o['got'] == c['got'] and o['vi'] == c['vi'] and abs(o['t'] - c['t']) < 60 for o in tos): tos.append(c)
+                part['mks'] = [dict(c, k='miss') for c in mks][:8]
                 ends = sorted([x for c in part['scan'].values() for x in c['en']], key=lambda x: (x['vi'], x['t']))
                 part['plays'] = plays
                 part['tos'] = [dict(c, k='turnover') for c in tos][:12]
@@ -670,17 +697,27 @@ def run():
                 part['probs'] = ([f"scores reached {last['A']}-{last['H']}, final {fa}-{fh}"] if (last['A'], last['H']) != (fa, fh) and not early(g) else []) + \
                                 ([f'{len(gaps)} step(s) that aren\'t one scoring play'] if gaps else [])
                 part['stage'] = 'confirm'; save()
-                print(f"  {len(plays)} scoring play(s) from the scoreboard, {len(part['tos'])} possible turnover(s){'; ' + '; '.join(part['probs']) if part['probs'] else ''}")
+                print(f"  {len(plays)} scoring play(s) from the scoreboard, {len(part['tos'])} possible turnover(s), {len(part['mks'])} possible missed kick(s){'; ' + '; '.join(part['probs']) if part['probs'] else ''}")
 
             # ---- 3. confirm each play with a close second look (who did it; did a turnover really happen) ----
             if part['stage'] == 'confirm':
-                for p in part['plays'] + part['tos']:
+                for p in part['plays'] + part['tos'] + part.setdefault('mks', []):
                     if 'ok' in p: continue
                     if out_of_budget():
                         print('moments: stopping for now; confirming plays continues next run'); save(); return 'stop'
                     L = lens.get(p['v']) or 3 * 3600
-                    team, ab = nm(g[p['s'] if p['k'] != 'turnover' else p['got']]), (ab_a if (p['s'] if p['k'] != 'turnover' else p['got']) == 'away' else ab_h)
-                    if p['k'] == 'turnover':
+                    side_ = p['got'] if p['k'] == 'turnover' else p['kick'] if p['k'] == 'miss' else p['s']
+                    team, ab = nm(g[side_]), (ab_a if side_ == 'away' else ab_h)
+                    if p['k'] == 'miss':
+                        a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
+                        out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_miss_prompt(ctx, team, ab, b - a), 1)
+                        p['ok'] = bool(out.get('happened'))
+                        if p['ok']:
+                            t = at(out.get('time'), a, b, L); p['t'] = t if t is not None else p['t']
+                            p['how'] = 'blocked' if 'block' in str(out.get('how') or '').lower() else 'missed'
+                            p['kicker'] = fix_name(g[p['kick']], fl(out.get('kicker'))) if out.get('kicker') else None
+                            p['y'] = num(out.get('yards'))
+                    elif p['k'] == 'turnover':
                         a, b = max(0, p['t'] - 60), min(L, p['t'] + 30)
                         other = nm(g['home' if p['got'] == 'away' else 'away'])
                         out = ask_video(f"https://www.youtube.com/watch?v={p['v']}", a, b, verify_to_prompt(ctx, team, ab, other, b - a), 1)
@@ -705,7 +742,7 @@ def run():
                                 print(f"    passer and receiver came back as the same player ({p['passer']}); keeping the TD pass, receiver left blank")
                                 p['scorer'], p['iffy'] = None, True
                     q['sec'] += b - a
-                    print(f"  confirm {p['k']} ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: {'yes' if p['ok'] else 'not confirmed'}{(' — ' + str(p.get('scorer') or p.get('by') or '')) if p['ok'] else ''}")
+                    print(f"  confirm {p['k']} ({team}) at {p['t'] // 60}:{p['t'] % 60:02d}: {'yes' if p['ok'] else 'not confirmed'}{(' — ' + str(p.get('scorer') or p.get('by') or p.get('kicker') or '')) if p['ok'] else ''}")
                     save(); time.sleep(3)
                 part['stage'] = 'write'; save()
         except NotReady as x:
@@ -740,7 +777,7 @@ def run():
                 elif p.get('ok') and p.get('scorer'):
                     x = f"{p['scorer']} {y}TD run"; credit(p['s'], p['scorer'], 'TD run', 'O', '?', 1.5)
                 else: x = f'{team} touchdown'
-                x += ' (two-point try good)' if p.get('try') == '2pt' else ''
+                x += ' (two-point try good)' if p.get('try') == '2pt' else ' (try no good)' if p.get('try') == 'fail' else ''
             elif p['k'] == 'fg':
                 x = f"{p['scorer']} {y}field goal" if p.get('ok') and p.get('scorer') else f'{team} field goal'
                 if p.get('ok'): credit(p['s'], p.get('scorer'), 'FG', 'ST', 'K', 0.5)
@@ -755,12 +792,17 @@ def run():
                  'downs': f'{team} stop on downs'}[p['how']]
             if p['how'] != 'downs': credit(p['got'], p.get('by'), 'INT' if p['how'] == 'interception' else 'fumble recovery', 'D', '?', 2 if p['how'] == 'interception' else 1.5)
             m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'turnover', 's': p['got'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110], 'w': [n for n in (p.get('by'),) if n], 'vi': p['vi'], 'ok': True})
+        for p in part.get('mks', []):
+            if not p.get('ok'): continue
+            team = nm(g[p['kick']]); y = f"{p['y']}-yd " if p.get('y') else ''
+            x = f"{p.get('kicker') or team} {y}field goal {'blocked' if p['how'] == 'blocked' else 'no good'}"
+            m.append({'v': p['v'], 't': max(0, p['t'] - 5), 'k': 'miss', 's': p['kick'], 'q': p.get('q'), 'c': p.get('c'), 'sc': None, 'x': x[:110], 'w': [n for n in (p.get('kicker'),) if n], 'vi': p['vi'], 'ok': True})
         m.sort(key=lambda x: (x['vi'], x['t']))
-        # score at turnovers: the last score before them
+        # score at turnovers and missed kicks: the last score before them
         cur_sc = '0-0'
         for x in m:
             if x.get('sc'): cur_sc = x['sc']
-            elif x['k'] == 'turnover': x['sc'] = cur_sc
+            elif x['k'] in ('turnover', 'miss'): x['sc'] = cur_sc
         if part.get('end') and (part['end']['vi'], part['end']['t']) >= max(((x['vi'], x['t']) for x in m), default=(0, 0)):
             w, ws, ls = (g['home'], fh, fa) if fh > fa else (g['away'], fa, fh)
             m.append({'v': part['end']['v'], 't': max(0, part['end']['t'] - 5), 'k': 'final', 's': None, 'q': None, 'c': None, 'sc': f'{fa}-{fh}', 'x': f'Final: {nm(w)} {ws}-{ls}', 'w': [], 'vi': part['end']['vi'], 'ok': True})
@@ -782,17 +824,18 @@ def run():
             ret = n(lambda p: p['k'] == 'td' and 'return' in (p.get('how') or '')); fgs = n(lambda p: p['k'] == 'fg')
             take = sum(1 for p in part['tos'] if p.get('ok') and p['got'] == side); lost = sum(1 for p in part['tos'] if p.get('ok') and p['got'] == opp and p.get('how') != 'downs')
             ints = sum(1 for p in part['tos'] if p.get('ok') and p['got'] == opp and p.get('how') == 'interception')
+            misses = sum(1 for p in part.get('mks', []) if p.get('ok') and p['kick'] == side)
             pl_ = lambda c, w, ws: f"{c} {w if c == 1 else ws}"
             good = [x for x in [pl_(tdp, 'TD pass', 'TD passes') if tdp else '', pl_(tdr, 'TD run', 'TD runs') if tdr else '', pl_(ret, 'return TD', 'return TDs') if ret else '',
                                 pl_(take, 'takeaway', 'takeaways') if take else '', f'held {nm(g[opp])} to {opts}' if opts <= 10 else ''] if x]
             bad = [x for x in [f"threw {pl_(ints, 'interception', 'interceptions')}" if ints else '', pl_(lost - ints, 'lost fumble', 'lost fumbles') if lost - ints > 0 else '',
                                f'gave up {opts} points' if opts >= 35 else '', 'settled for field goals' if fgs >= 2 and fgs >= tdp + tdr else '',
-                               f'held to {pts} points' if pts <= 10 else ''] if x]
+                               pl_(misses, 'missed field goal', 'missed field goals') if misses else '', f'held to {pts} points' if pts <= 10 else ''] if x]
             cap = lambda a: (a[0][0].upper() + ', '.join(a)[1:])[:140] if a else ''
-            return {'good': cap(good[:3]), 'bad': cap(bad[:2])}
+            return {'good': cap(good[:3]), 'bad': cap(bad[:3])}
         tn = {'away': scout('away'), 'home': scout('home')}
         clean = not part['probs'] and all(x['ok'] for x in scoring) and bool(scoring) and \
-            all(p.get('ok') is not None for p in part['tos'])
+            all(p.get('ok') is not None for p in part['tos'] + part.get('mks', []))
         rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': part.get('model'), 'm': [{k: v for k, v in x.items() if k != 'ok'} for x in m][:MAX_MOMENTS + 6],
                'ok': 1, 'clean': clean, 'chk': {'probs': part['probs'], 'rescans': part['rescans'], 'unconfirmed': sum(1 for x in scoring if not x['ok'])}}
         try:
