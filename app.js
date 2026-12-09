@@ -5,8 +5,8 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiPlays, aiEditOf, PLAY_ICON, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, accolades, ACCOLADES, accVal
-} from './core.js?v=136';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, accolades, ACCOLADES, accVal
+} from './core.js?v=137';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -33,7 +33,7 @@ const NAV = HUBS.map(h => [h[0], h[1]]);
 // closes is remembered for the visit (pages redraw often).
 const wideScreen = () => { try { return matchMedia('(min-width: 900px)').matches; } catch (e) { return false; } };
 const foldOpen = (k, def = wideScreen()) => UI.fold && k in UI.fold ? UI.fold[k] : def;
-const fold = (k, title, right, body, def) => `<details class="fold" data-fold="${esc(k)}"${foldOpen(k, def) ? ' open' : ''}><summary><h2>${title}</h2><span class="fold-sum">${right}</span><span class="fold-go" aria-hidden="true">›</span></summary>${body}</details>`;
+const fold = (k, title, right, body, def) => `<details class="fold" data-fold="${esc(k)}"${foldOpen(k, def) ? ' open' : ''}><summary><h2>${title}</h2><span class="fold-meta"><span class="fold-sum">${right}</span><span class="fold-go" aria-hidden="true">▾</span></span></summary>${body}</details>`;
 document.addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details[data-fold]')) (UI.fold ||= {})[d.dataset.fold] = d.open; }, true);
 const UI = { stSort: { key: 'place', dir: 1 }, prSort: { key: 'rank', dir: 1 }, prUsers: false, oddsSort: { key: 'titlePct', dir: -1 }, lbSort: { key: 'place', dir: 1 }, wkSort: { key: 'ts', dir: -1 }, metric: 'titlePct', acct: 'login', slip: null, msg: '', betWeek: null, mode: 'single', legs: [] };
 
@@ -80,7 +80,7 @@ const videoOf = g => videosOf(g)[0]?.id || null;
 let momsLoading = false;
 function loadMoments() {
   if (AI.moms || momsLoading) return; momsLoading = true;
-  loadAI().then(() => { if (/^#(game\/|team\/|home|stats|$)/.test(location.hash || '#home')) route(); });
+  loadAI().then(() => { if (/^#(game\/|team\/|home|stats|vote|$)/.test(location.hash || '#home')) route(); });
 }
 // Under a final's recap: the standout players for each side, the big plays (each one jumps to that moment of the
 // broadcast) and the commissioner's controls (edit, redo, hide).
@@ -791,11 +791,11 @@ const PAGES = {
     const L = D.league, s = S(), me = auth.profile, nw = L.week + 1;
     let html = '';
     if (!me) html += `<div class="notice"><a href="#account">Log in</a> with your coach account to vote.</div>`;
-    else if (!me.teamId) html += `<div class="notice">Game of the Week votes are for league coaches. As a spectator you can still bet the winner, boost and all.</div>`;
+    else if (!me.teamId) html += `<div class="notice">Game and Player of the Week votes are for league coaches. As a spectator you can still bet the winner, boost and all.</div>`;
     const canVote = me && me.teamId;
     // Game of the Week
     const next = D.games.filter(g => g.season === s && g.week === nw && (g.type || 'reg') === 'reg');   // title/bowl games aren't voted on
-    const mine = me && D.gotw.find(v => v.season === s && v.week === nw && v.uid === me.id);
+    const mine = me && D.gotw.find(v => !v.kind && v.season === s && v.week === nw && v.uid === me.id);
     const tally = gotwTally(s, nw);
     html += `<h2>Game of the Week · ${esc(wkName(nw, s))}</h2>`;
     if (L.phase === PHASES.REG && !next.length && L.week >= L.finalWeek) html += `<div class="card empty">That's the last regular-season week, so Game of the Week voting is done for the season.${D.games.some(g => g.season === s && g.type === 'ccg') ? ' Next week is all about the League Title game.' : ''}</div>`;
@@ -805,6 +805,7 @@ const PAGES = {
       ${next.map(g => `<label class="vote-opt ${mine && mine.gameId === g.id ? 'on' : ''}"><input type="radio" name="gotw" value="${esc(g.id)}" ${mine && mine.gameId === g.id ? 'checked' : ''} ${canVote ? '' : 'disabled'}>
         <span style="flex:1">${chip(g.away)} @ ${chip(g.home)} ${gameTags(g)}</span><span class="muted small">${tally.counts[g.id] || 0} vote${tally.counts[g.id] === 1 ? '' : 's'}</span></label>`).join('')}
       ${canVote ? `<button data-act="gotw" style="margin-top:8px">${mine ? 'Change vote' : 'Submit vote'}</button>` : ''}</div>`;
+    html += potwSection(s, me, canVote);
     const pk = picksSection(s, me, canVote);
     if (picksOpen()) html = html + pk; 
     // Season awards
@@ -1024,7 +1025,7 @@ function futuresSection() {
     </table></div>${deadLine(dead.filter(r => r.out), 'Eliminated')}${deadLine(dead.filter(r => !r.out), 'Off the board')}${open ? '' : set ? `<p class="muted small">🔒 Closed: the title game is set${(() => { const c = D.games.find(g => g.season === L.season && g.type === 'ccg'); return c ? ' (' + esc(team(c.away).abbr || team(c.away).name) + ' vs ' + esc(team(c.home).abbr || team(c.home).name) + ')' : ''; })()}, so bet its moneyline instead. Open bets still pay when it's final.</p>` : futuresOpen() ? '<p class="muted small">Futures odds open once the commissioner posts this week\'s lines.</p>' : '<p class="muted small">Betting is locked right now.</p>'}</div>`;
   const fav = live.slice().sort((x, y) => (y.p || 0) - (x.p || 0))[0];
   const picked = UI.mode === 'parlay' && UI.legs.some(x => x.market === 'future');
-  return fold('futures', `Season ${n} League Champion`, fav ? `${esc(team(fav.id).abbr || team(fav.id).name)} ${fmtOdds(fav.odds)} fav · ${live.length} teams` : '', h, wideScreen() || picked);
+  return fold('futures', `<span class="fold-s">Season ${n} </span>League Champion`, fav ? `${esc(team(fav.id).abbr || team(fav.id).name)} ${fmtOdds(fav.odds)} fav` : `${live.length} teams`, h, wideScreen() || picked);
 }
 function winsSection() {
   const L = D.league, rows = winsBoard();
@@ -1040,7 +1041,7 @@ function winsSection() {
       <td class="num">${btn(r, 'over')}</td><td class="num">${btn(r, 'under')}</td></tr>`).join('')}
     </table></div>${dead.length ? `<div class="offboard"><span>Off the board</span>${dead.map(r => chip(r.id, { abbr: true, rank: false })).join('')}</div>` : ''}${open ? '' : futuresOpen() ? '<p class="muted small">Win totals open once the commissioner posts this week\'s lines.</p>' : '<p class="muted small">Betting is locked right now.</p>'}</div>`;
   const picked = UI.mode === 'parlay' && UI.legs.some(x => x.market === 'wins');
-  return fold('wins', `Season ${seasonNum()} Win Totals`, `${live.length} teams`, h, wideScreen() || picked);
+  return fold('wins', `<span class="fold-s">Season ${seasonNum()} </span>Win Totals`, `${live.length} teams`, h, wideScreen() || picked);
 }
 function regRec(tid) {
   let w = 0, l = 0;
@@ -2387,8 +2388,29 @@ function openBallots() {
   if (picksOpen() && myPicksReady() && !D.picks.some(p => p.season === s && p.uid === me.id)) out.push({ k: 'picks', href: '#vote/picks', label: 'Preseason picks' });
   if (L.awards?.open && !D.ballots.some(b => b.season === s && b.uid === me.id)) out.push({ k: 'awards', href: '#vote/awards', label: 'Season awards' });
   const nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg') : [];
-  if (nextG.length > 1 && !D.gotw.some(v => v.season === s && v.week === nw && v.uid === me.id)) out.push({ k: 'gotw', href: '#vote', label: `${wkName(nw)} Game of the Week`, n: nextG.length });
+  if (nextG.length > 1 && !D.gotw.some(v => !v.kind && v.season === s && v.week === nw && v.uid === me.id)) out.push({ k: 'gotw', href: '#vote', label: `${wkName(nw)} Game of the Week`, n: nextG.length });
+  const pw = potwWeek();
+  if (pw != null && !myPotw(s, pw) && potwCandidates(s, pw).length) out.push({ k: 'potw', href: '#vote/potw', label: `${wkName(pw)} Player of the Week` });
   return out;
+}
+const myPotw = (s, w) => { const me = auth.profile; return me ? D.gotw.find(v => v.kind === 'potw' && v.season === s && v.week === w && v.uid === me.id) : null; };
+const UNIT_NAME = { O: 'Offense', D: 'Defense', ST: 'Special teams' };
+// Player of the Week: voted during week L for the top 4 performers of week L-1, from the published game write-ups.
+function potwSection(s, me, canVote) {
+  const pw = potwWeek(); if (pw == null) return '';
+  const done = D.games.some(g => g.season === s && g.week === pw && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit);
+  const last = potwLast(), lastHtml = last ? `<a class="potw-last" href="${last.gameId ? '#game/' + esc(last.gameId) : '#vote'}"><span aria-hidden="true">🏅</span><span><b>${esc(wkName(last.week, last.season))} winner: ${esc(last.name)}</b><small>${esc(last.teamName || (last.team ? team(last.team).name : ''))}${last.line ? ' · ' + esc(last.line) : ''}${last.votes ? ` · ${last.votes} vote${last.votes === 1 ? '' : 's'}` : ''}</small></span></a>` : '';
+  if (!done) return lastHtml ? `<h2 id="potw">Player of the Week</h2><div class="card">${lastHtml}</div>` : '';
+  const cands = potwCandidates(s, pw), tally = potwTally(s, pw), mine = myPotw(s, pw), wn = esc(wkName(pw, s));
+  let h = `<h2 id="potw">Player of the Week · ${wn}</h2>`;
+  if (!cands.length) return h + `<div class="card empty">The candidates come from ${wn}'s game write-ups, so they show here once the commissioner publishes them.${lastHtml ? `<div style="margin-top:10px">${lastHtml}</div>` : ''}</div>`;
+  return h + `<div class="card"><p class="muted small" style="margin-top:0">The top ${cands.length === 1 ? 'performer' : cands.length + ' performers'} from ${wn}'s game write-ups. Voting closes when we advance.</p>
+    ${cands.map(c => { const on = mine && mine.pick === c.key, n = tally.counts[c.key] || 0, o = team(c.opp);
+      return `<label class="vote-opt potw-opt${on ? ' on' : ''}"><input type="radio" name="potw" value="${esc(c.key)}" data-name="${esc(c.name)}" data-team="${esc(c.tid)}" ${on ? 'checked' : ''} ${canVote ? '' : 'disabled'}>
+        <span class="potw-b"><span class="potw-n"><b>${esc(c.name)}</b>${c.pos || UNIT_NAME[c.unit] ? ` <i>${esc(c.pos || UNIT_NAME[c.unit])}</i>` : ''}</span><span class="potw-l">${esc(c.line)}</span>
+        <span class="potw-g">${chip(c.tid)} <a href="#game/${esc(c.gameId)}">${c.won ? 'W' : 'L'} ${esc(c.score)} vs ${esc(o.abbr || o.name)}</a></span></span>
+        <span class="muted small potw-v">${n} vote${n === 1 ? '' : 's'}</span></label>`; }).join('')}
+    ${canVote ? `<button data-act="potw" style="margin-top:8px">${mine ? 'Change vote' : 'Submit vote'}</button>` : ''}${lastHtml ? `<div class="potw-foot">${lastHtml}</div>` : ''}</div>`;
 }
 function todoCard(me, T) {
   const L = D.league, s = S(), items = [], I = {
@@ -2414,8 +2436,10 @@ function todoCard(me, T) {
   if (L.awards?.open) { const v = D.ballots.some(b => b.season === s && b.uid === me.id);
     add('#vote/awards', I.trophy, '#f5b82e', v ? 'Awards ballot is in' : 'Vote for the season awards', v ? 'You can change it until voting closes after bowl season' : 'Voting closes after bowl season', v); }
   const nw = L.week + 1, nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg') : [];
-  if (nextG.length > 1) { const v = D.gotw.some(x => x.season === s && x.week === nw && x.uid === me.id);
+  if (nextG.length > 1) { const v = D.gotw.some(x => !x.kind && x.season === s && x.week === nw && x.uid === me.id);
     add('#vote', I.vote, '#43c97e', v ? `Game of the Week vote is in` : `Vote for ${wkName(nw)}'s Game of the Week`, v ? `You can change it until we advance to ${wkName(nw)}` : `${nextG.length} games to choose from`, v); }
+  { const pw = potwWeek(), n = pw != null ? potwCandidates(s, pw).length : 0;
+    if (n) { const v = !!myPotw(s, pw); add('#vote/potw', I.star, '#f5b82e', v ? 'Player of the Week vote is in' : `Vote for ${wkName(pw)}'s Player of the Week`, v ? 'You can change it until we advance' : `${n} players to choose from`, v); } }
   if (L.bettingOpen) {
     const board = D.games.filter(x => x.season === s && x.week === L.week && !played(x) && lineOf(x) && !x.locked && x.home !== T.id && x.away !== T.id), op = board.find(isOpener);
     const n = D.wagers.filter(w => !w.deleted && w.uid === me.id && w.season === s && w.week === L.week).length;
@@ -3293,7 +3317,7 @@ function route() {
     if (back) st.pop(); else st.push(location.hash);
     if (st.length > 40) st.splice(0, st.length - 40);
     const first = route.last == null; route.last = location.hash;
-    const f = page === 'odds' && arg && document.getElementById('odds-' + arg) || page === 'vote' && arg === 'awards' && document.getElementById('awards-ballot') || page === 'vote' && arg === 'picks' && document.getElementById('picks');
+    const f = page === 'odds' && arg && document.getElementById('odds-' + arg) || page === 'vote' && arg === 'awards' && document.getElementById('awards-ballot') || page === 'vote' && arg === 'picks' && document.getElementById('picks') || page === 'vote' && arg === 'potw' && document.getElementById('potw');
     if (f) requestAnimationFrame(() => f.scrollIntoView({ block: page === 'vote' ? 'start' : 'center' }));
     else if (back && mem[location.hash] != null) { const y = mem[location.hash]; window.scrollTo(0, y); requestAnimationFrame(() => window.scrollTo(0, y)); }
     else if (!first) window.scrollTo(0, 0);
@@ -3570,6 +3594,10 @@ document.addEventListener('click', async e => {
     const v = $('input[name=gotw]:checked'); if (!v) return alert('Pick a game first.');
     const s = S(), w = D.league.week + 1, uid = auth.profile.id;
     try { await put('gotw', `${s}_${w}_${uid}`, { season: s, week: w, uid, gameId: v.value }, false); await reload(); } catch (err) { alert('Vote failed: ' + err.message); }
+  } else if (t.dataset.act === 'potw') {
+    const v = $('input[name=potw]:checked'); if (!v) return alert('Pick a player first.');
+    const s = S(), w = potwWeek(), uid = auth.profile.id; if (w == null) return alert('Player of the Week voting is closed.');
+    try { await put('gotw', `p_${s}_${w}_${uid}`, { kind: 'potw', season: s, week: w, uid, pick: v.value, name: v.dataset.name, team: v.dataset.team }, false); await reload(); } catch (err) { alert('Vote failed: ' + err.message); }
   } else if (t.dataset.act === 'prepicks') {
     if (!picksOpen()) return alert('Preseason picks are closed: the season has started.');
     const picks = {}; PICK_DEFS.forEach(d => { const v = $(`[data-pk="${d.key}"]`)?.value; if (v) picks[d.key] = v; });

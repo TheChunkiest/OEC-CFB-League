@@ -1198,7 +1198,7 @@ export const passStart = () => +(D.league.passStart || D.league.season);
 const NO_ACC = { total: 0, n: 0, list: [] };
 export function accolades(uid, season = D.league.season) {
   if (+season < passStart()) return NO_ACC;
-  const key = [D.games.length, D.wagers.length, D.history.length, D.picks.length, D.gotw.length, D.users.length, JSON.stringify(D.league.accVals || {}), D.league.week, D.league.polls ? Object.keys(D.league.polls).length : 0,
+  const key = [D.games.length, D.wagers.length, D.history.length, D.picks.length, D.gotw.filter(v => !v.kind).length, D.users.length, JSON.stringify(D.league.accVals || {}), D.league.week, D.league.polls ? Object.keys(D.league.polls).length : 0,
     D.games.reduce((t, g) => t + (g.playedAt || 0), 0), D.wagers.reduce((t, w) => t + (w.settledAt || 0), 0)].join('|');
   if (accCache.key !== key) accCache = { key, out: {} };
   const ck = uid + '|' + season; if (accCache.out[ck]) return accCache.out[ck];
@@ -1585,15 +1585,58 @@ export function wagerLabel(w) {
 export function gotwTally(season, week, { includeOpen = false } = {}) {
   const counts = {};
   if (!includeOpen && season === D.league.season && week > D.league.week) {
-    D.gotw.filter(v => v.season === season && v.week === week).forEach(v => counts[v.gameId] = (counts[v.gameId] || 0) + 1);
+    D.gotw.filter(v => !v.kind && v.season === season && v.week === week).forEach(v => counts[v.gameId] = (counts[v.gameId] || 0) + 1);
     return { game: null, counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
   }
-  D.gotw.filter(v => v.season === season && v.week === week).forEach(v => counts[v.gameId] = (counts[v.gameId] || 0) + 1);
+  D.gotw.filter(v => !v.kind && v.season === season && v.week === week).forEach(v => counts[v.gameId] = (counts[v.gameId] || 0) + 1);
   // Only regular-season games can be Game of the Week (the title game is already the featured game that week).
   const games = D.games.filter(g => g.season === season && g.week === week && counts[g.id] && (g.type || 'reg') === 'reg');
   if (!games.length) return { game: null, counts, total: 0 };
   games.sort((a, b) => counts[b.id] - counts[a.id] || Math.abs(lineOf(a)?.spread ?? 99) - Math.abs(lineOf(b)?.spread ?? 99));
   return { game: games[0], counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
+}
+
+/* ---------------- Player of the Week ---------------- */
+// Voted during week N for the best players of week N-1 (the week just played), in the same "gotw" collection with
+// kind 'potw' (doc id p_season_week_uid), so it costs no extra reads. The four candidates come from the published
+// broadcast write-ups (and the commissioner's edits): the highest game grades that week, one entry per player.
+const TD_RE = /(\d+)\s+(?:TD|return TD)/gi;
+export function potwCandidates(season, week, n = 4) {
+  const by = {};
+  D.games.filter(g => g.season === season && g.week === week && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit && !aiPending(g)).forEach(g => {
+    (aiRecap(g)?.pl || []).forEach(p => {
+      const tid = g[p.s]; if (!tid || !p.n || !p.l) return;
+      const name = fixName(tid, p.n), key = tid + '|' + pkey(name);
+      const tds = [...String(p.l).matchAll(TD_RE)].reduce((a, m) => a + +m[1], 0);
+      const opp = p.s === 'home' ? g.away : g.home, won = (p.s === 'home') === (+g.homeScore > +g.awayScore);
+      const c = { key, name, tid, pos: p.pos && p.pos !== '?' ? p.pos : '', unit: p.u || 'O', line: p.l, grade: +p.g || 0, tds, gameId: g.id, opp, won,
+        score: `${Math.max(+g.homeScore, +g.awayScore)}-${Math.min(+g.homeScore, +g.awayScore)}` };
+      if (!by[key] || c.grade > by[key].grade) by[key] = c;
+    });
+  });
+  return Object.values(by).sort((a, b) => b.grade - a.grade || b.tds - a.tds || a.name.localeCompare(b.name)).slice(0, n);
+}
+export function potwTally(season, week) {
+  const votes = D.gotw.filter(v => v.kind === 'potw' && v.season === season && v.week === week), counts = {}, named = {};
+  votes.forEach(v => { counts[v.pick] = (counts[v.pick] || 0) + 1; named[v.pick] = { name: v.name, tid: v.team }; });
+  const cands = potwCandidates(season, week), grade = k => cands.find(c => c.key === k)?.grade || 0;
+  const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || grade(b) - grade(a));
+  const top = keys[0] ? { key: keys[0], ...named[keys[0]], ...(cands.find(c => c.key === keys[0]) || {}), votes: counts[keys[0]] } : null;
+  return { counts, total: votes.length, top, named };
+}
+
+// The decided winner, frozen onto the league doc when voting closes (at the advance after the vote week).
+export function potwResult(season, week) {
+  const t = potwTally(season, week).top; if (!t || !t.name) return null;
+  return { season, week, key: t.key, name: t.name, team: t.tid || '', teamName: t.tid ? team(t.tid).name : '', pos: t.pos || '', line: t.line || '', gameId: t.gameId || '', votes: t.votes || 0 };
+}
+// Player of the Week voting: during week L (regular season or League Title week) for week L-1's regular-season games.
+export const potwWeek = () => { const L = D.league; return (L.phase === PHASES.REG || L.phase === PHASES.CCG) && L.week >= 1 ? L.week - 1 : null; };
+// The latest decided winner: the frozen one, or (before the league doc has it) the closed tally from two weeks back.
+export function potwLast() {
+  const L = D.league, s = L.season, P = L.potw;
+  if (P && P.season === s && P.name) return P;
+  const w = potwWeek(); return w != null && w >= 1 ? potwResult(s, w - 1) : null;
 }
 
 /* ---------------- Coaches ---------------- */

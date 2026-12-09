@@ -262,12 +262,21 @@ service cloud.firestore {
     // Game of the Week votes: cast during week N for a game in week N+1. Doc id = season_week_uid.
     match /gotw/{id} {
       allow read: if true;
+      // Two kinds of vote share this collection. Game of the Week (no "kind"): id = season_week_uid, for next week's games.
+      // Player of the Week (kind "potw"): id = p_season_week_uid, for last week's players (pick = "teamId|player key").
       allow create, update: if isCoach()
-        && id == string(request.resource.data.season) + '_' + string(request.resource.data.week) + '_' + request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.season == league().season
-        && request.resource.data.week == league().week + 1
-        && gameOf(request.resource.data.gameId).week == request.resource.data.week;
+        && ((!('kind' in request.resource.data)
+            && id == string(request.resource.data.season) + '_' + string(request.resource.data.week) + '_' + request.auth.uid
+            && request.resource.data.week == league().week + 1
+            && gameOf(request.resource.data.gameId).week == request.resource.data.week)
+          || (request.resource.data.kind == 'potw'
+            && id == 'p_' + string(request.resource.data.season) + '_' + string(request.resource.data.week) + '_' + request.auth.uid
+            && request.resource.data.week == league().week - 1
+            && request.resource.data.pick is string && request.resource.data.pick.size() <= 100
+            && request.resource.data.name is string && request.resource.data.name.size() <= 60
+            && request.resource.data.team is string && request.resource.data.team.size() <= 80));
       allow delete: if isCommish();
     }
 
