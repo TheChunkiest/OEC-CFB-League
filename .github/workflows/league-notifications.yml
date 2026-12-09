@@ -1438,6 +1438,12 @@ jobs:
                         if pp.get('open') and pp.get('season') == lg.get('season') and pp.get('season') != st.get('pkOpen'):
                             body = (body[:100] + '…' if len(body) > 100 else body) + ' 🔮 Preseason picks are open: make yours before the first game.'
                             st['pkOpen'] = pp['season']
+                        # Player of the Week voting closed with this advance: name the winner in the same notification.
+                        pw = lg.get('potw') or {}
+                        pwk = f"{pw.get('season')}-{pw.get('week')}"
+                        if pw.get('name') and pw.get('season') == lg.get('season') and pwk != st.get('potwSent'):
+                            body = (body[:100] + '…' if len(body) > 100 else body) + f" 🏅 Player of the Week: {str(pw['name'])[:40]}" + (f", {str(pw['teamName'])[:40]}" if pw.get('teamName') else '') + '.'
+                        if pw.get('name'): st['potwSent'] = pwk
                         to('advance', t, body, link + '#home', tag='advance')
                         # The week that just ended, as one image in the Discord feed (results + standings).
                         if st.get('adv'): st['cardKey'] = st['adv']   # remembered for a manual re-post
