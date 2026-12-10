@@ -812,7 +812,7 @@ jobs:
                                       f"{ab(g['away'])} {pa_:.1f}, {ab(g['home'])} {ph:.1f}; the price implies {round(imp(odds) * 100)}%, the averages say {round(ch * 100)}%."})
                   return sorted(out, key=lambda x: -x['edge'])
               def ai_games(G=None):
-                  # The Game moments bot's results (ai.json in the repo: recap, big plays, standouts per game), with the
+                  # The Game moments bot's results (ai.json in the repo: recap and player ratings per game), with the
                   # commissioner's edits from the game docs on top. Free: no database reads.
                   try: A = json.load(open('ai.json')).get('games') or {}
                   except Exception: return {}
@@ -843,17 +843,17 @@ jobs:
                       # only what the commissioner published (or, with automatic publishing on, what passed every check)
                       if not g or not (pub(g, rec) or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False)): continue
                       e = (g or {}).get('aiEdit') if isinstance((g or {}).get('aiEdit'), dict) else {}
+                      if e.get('v') != 9: e = {}   # edits from before the ratings-only write-ups don't apply
                       if 'recap' in ((LG.get('momHide') or {}).get(gid) or []): r = {}   # the commissioner hid the write-up on the site
-                      for k in ('h', 'p', 'pt', 'pp', 'pl'):
+                      for k in ('h', 'p', 'o', 'pl'):
                           if e.get(k) is not None: r[k] = e[k]
                       tids = [g.get('home'), g.get('away')]
                       if PN:
-                          for k in ('h', 'o', 'pt', 'pp'):
+                          for k in ('h', 'o'):
                               if r.get(k): r[k] = fixt(tids, r[k])
                           if isinstance(r.get('p'), list): r['p'] = [fixt(tids, x) for x in r['p']]
-                          r['pl'] = [dict(p, n=fixn(g.get(p.get('s')), p.get('n'))) for p in r.get('pl') or [] if isinstance(p, dict)]
-                      m = e['m'] if isinstance(e.get('m'), list) else rec.get('m') or []
-                      out[gid] = {'r': r, 'm': [dict(x, x=fixt(tids, x.get('x'))) if PN and isinstance(x, dict) else x for x in m]}
+                          r['pl'] = [dict(p, n=fixn(g.get(p.get('s')), p.get('n')), d=fixt(tids, p.get('d'))) for p in r.get('pl') or [] if isinstance(p, dict)]
+                      out[gid] = {'r': r}
                   return out
               def tweet_facts():
                   # Short true statements from the league's own data, each with a key so the same one isn't repeated soon.
@@ -935,7 +935,7 @@ jobs:
                       if abs(sp) >= 14: add(f'bigline-{g["id"]}', 'upcoming', f"{who(fav)} is a {abs(sp):g}-point favorite over {who(dog)} this week.")
                       elif abs(sp) <= 3: add(f'tossup-{g["id"]}', 'upcoming', f"{who(g['away'])} at {who(g['home'])} this week is nearly a pick'em (line {abs(sp):g}).")
                   for v in value_plays(S, WK, G, T)[:4]: add(v['key'], 'pick', 'A play the betting desk likes this week: ' + v['text'])
-                  # From the broadcasts (Game moments bot): plays of the game and standout players from the last few days.
+                  # From the broadcasts (Game moments bot): the top-rated players from the last few days (no stats: just what they did).
                   AIG = ai_games(G)
                   for g in sorted(fin, key=lambda g: -(g.get('playedAt') or 0))[:8]:
                       x = AIG.get(g['id'])
@@ -943,12 +943,10 @@ jobs:
                       r, hs, as_ = x['r'], int(g['homeScore']), int(g['awayScore'])
                       w, l = (g['home'], g['away']) if hs > as_ else (g['away'], g['home'])
                       score = f"{max(hs, as_)}-{min(hs, as_)}"
-                      if r.get('pp'): add(f"potg-{g['id']}", 'play', f"Play of the game in {who(w)}'s {score} win over {who(l)}: {r.get('pt') or ''}. {r['pp']}")
-                      for p in sorted([p for p in r.get('pl') or [] if isinstance(p, dict) and p.get('n') and p.get('l')], key=lambda p: -(p.get('g') or 7))[:2]:
+                      for p in sorted([p for p in r.get('pl') or [] if isinstance(p, dict) and p.get('n') and (p.get('g') or 0) >= 8], key=lambda p: -(p.get('g') or 0))[:2]:
                           tid = g.get(p.get('s')) or ''
-                          add(f"star-{g['id']}-{p['n']}", 'play', f"{p['n']} ({nm(tid)}{', ' + p['pos'] if p.get('pos') and p['pos'] != '?' else ''}) had {p['l']} in {nm(tid)}'s {score} {'win over' if tid == w else 'loss to'} {nm(l if tid == w else w)}.")
-                      for m in [m for m in x['m'] if m.get('k') in ('td', 'turnover', 'big') and (m.get('y') or 0) >= 40][:1]:
-                          add(f"bigplay-{g['id']}-{m.get('t')}", 'play', f"Big play in {nm(g['away'])} at {nm(g['home'])}: {m['x']}.")
+                          did = str(p.get('d') or '').strip().rstrip('.')
+                          add(f"star-{g['id']}-{p['n']}", 'play', f"{p['n']} ({nm(tid)}{', ' + p['pos'] if p.get('pos') and p['pos'] != '?' else ''}) was one of the standouts in {nm(tid)}'s {score} {'win over' if tid == w else 'loss to'} {nm(l if tid == w else w)}" + (f": {did[:1].lower() + did[1:]}." if did else '.'))
                   gw = LG.get('gotw') or {}
                   gg = next((g for g in ups if g.get('id') == gw.get('gameId')), None)
                   if gg: add(f'gotw-{gg["id"]}', 'upcoming', f"Game of the Week: {who(gg['away'])} at {who(gg['home'])}.")
@@ -1262,8 +1260,8 @@ jobs:
                       lastg = max((g for g in fin if (g['home'] == tid or g['away'] == tid) and g['id'] in AIG), key=lambda g: int(g.get('week') or 0), default=None)
                       if lastg:
                           side = 'home' if lastg['home'] == tid else 'away'
-                          ps = [p for p in AIG[lastg['id']]['r'].get('pl') or [] if isinstance(p, dict) and p.get('s') == side and p.get('l')][:2]
-                          if ps: stars.append(f"{nm(tid)} (week {lastg.get('week')}): " + ', '.join(f"{p['n']} ({p['l']})" for p in ps))
+                          ps = sorted([p for p in AIG[lastg['id']]['r'].get('pl') or [] if isinstance(p, dict) and p.get('s') == side and (p.get('g') or 0) >= 7], key=lambda p: -(p.get('g') or 0))[:2]
+                          if ps: stars.append(f"{nm(tid)} (week {lastg.get('week')}): " + ', '.join(f"{p['n']} ({p.get('d') or 'rated ' + str(p.get('g')) + '/10'})" for p in ps))
                   return ('Real results involving the cast since the last update: ' + ('; '.join(bits) if bits else 'none') + '. Records this season: ' + ('; '.join(recs) or 'no games yet')
                           + ('. Coming up: ' + '; '.join(nxt) if nxt else '') + ('. Standout players from their latest broadcast games (real, usable): ' + '; '.join(stars) if stars else '') + '.')
               def story_publish(R, s, posts, final=False):
