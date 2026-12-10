@@ -452,13 +452,23 @@ def run():
         RCACHE[(tid, skip)] = out
         return out
 
+    def out_line(g, side):
+        """Players his coach marked out injured for this game's week (out until a later week, or for the season)."""
+        wk = int(g.get('week') or 0); out = []
+        for v in troster(g[side]).values():
+            if v.get('x') or v.get('inj') not in ('out', 'season') or v.get('injS') != cur: continue
+            if int(v.get('injWk') or 0) > wk or (v.get('inj') == 'out' and v.get('back') and int(v['back']) <= wk): continue
+            out.append(fl(v['n']))
+        return f"{nm(g[side])} players out injured for this game (they didn't play, so don't credit them): {', '.join(out)}" if out else ''
+
     def roster_line(g, side):
         R = roster(g[side], g['id'])
-        if not R: return ''
+        o = out_line(g, side)
+        if not R: return o
         names = sorted(R.items(), key=lambda kv: -kv[1][1])[:30]
         num = {fl(v['n']): v.get('num') for v in troster(g[side]).values() if not v.get('x') and isinstance(v.get('num'), int)}
         tag = lambda n, ps: ', '.join(x for x in ((ps if ps and ps != '?' else ''), (f"#{num[n]}" if n in num else '')) if x)
-        return f"{nm(g[side])} players already confirmed this season (use these exact spellings if it's one of them; jersey numbers help match a player to his name): " + ', '.join(f"{n} ({tag(n, ps)})" if tag(n, ps) else n for n, (ps, c) in names)
+        return f"{nm(g[side])} players already confirmed this season (use these exact spellings if it's one of them; jersey numbers help match a player to his name): " + ', '.join(f"{n} ({tag(n, ps)})" if tag(n, ps) else n for n, (ps, c) in names) + ('\n' + o if o else '')
 
     def notes_line(g):
         gn = re.sub(r'\s+', ' ', str(g.get('gameNotes') or '')).strip()[:400]
