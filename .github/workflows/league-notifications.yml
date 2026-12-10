@@ -820,8 +820,12 @@ jobs:
                   def pub(g, rec):   # a publish from before the bot last redid the game doesn't count
                       pa = g.get('aiPubAt')
                       return g.get('aiOk') is True and (not isinstance(pa, (int, float)) or pa >= int(rec.get('at') or 0) * 1000 - 300000)
-                  try: TR = {t['id']: t.get('roster') for t in docs('teams') if isinstance(t.get('roster'), dict)}
-                  except Exception: TR = {}
+                  try: TD = {t['id']: t for t in docs('teams')}
+                  except Exception: TD = {}
+                  TR = {k: t.get('roster') for k, t in TD.items() if isinstance(t.get('roster'), dict)}
+                  def coaches_ok(g, rec):   # every league coach in the game reviewed his players' names (the site then shows it)
+                      sides = [x for x in (g.get('home'), g.get('away')) if str((TD.get(x) or {}).get('coach') or '').strip().upper() not in ('', 'CPU')]
+                      return bool(sides) and all(isinstance(((TD.get(x) or {}).get('rosterRev') or {}).get(g['id']), (int, float)) and TD[x]['rosterRev'][g['id']] >= int(rec.get('at') or 0) * 1000 for x in sides)
                   def fixn(tid, n):   # the commissioner's name fixes, then the coach's roster (same rules as the site)
                       R = {k: v['n'] for k, v in (TR.get(tid) or {}).items() if isinstance(v, dict) and v.get('n') and not v.get('x') and not k.startswith('+')}
                       F, lo = {**R, **(PN.get(tid) or {})}, str(n or '').strip().lower()
@@ -844,7 +848,7 @@ jobs:
                   for gid, rec in A.items():
                       r = dict(rec.get('r') or {}); g = next((x for x in G or [] if x.get('id') == gid), None)
                       # only what the commissioner published (or, with automatic publishing on, what passed every check)
-                      if not g or not (pub(g, rec) or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False)): continue
+                      if not g or not (pub(g, rec) or (LG.get('momAuto') and rec.get('clean') and g.get('aiOk') is not False) or (g.get('aiOk') is not False and coaches_ok(g, rec))): continue
                       e = (g or {}).get('aiEdit') if isinstance((g or {}).get('aiEdit'), dict) else {}
                       if e.get('v') != 9: e = {}   # edits from before the ratings-only write-ups don't apply
                       if 'recap' in ((LG.get('momHide') or {}).get(gid) or []): r = {}   # the commissioner hid the write-up on the site
