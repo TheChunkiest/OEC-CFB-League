@@ -2,10 +2,10 @@ import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
   team, teamColor, teamColor2, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
   orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, potwResult, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
-, loadAI, aiPublished, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
+, loadAI, aiPublished, aiByCommish, coachesReviewed, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=143';
+} from './core.js?v=145';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -374,7 +374,7 @@ function momentsCard() {
   const rescored = () => false;   // version 9 writes no scores, so a corrected score no longer means a redo
   const isDone = g => done[g.id] && done[g.id].ver === VER && same(done[g.id].vids, vidsOfGame(g)) && !(redo[g.id] > done[g.id].at * 1000);
   const ok = games.filter(isDone).sort((a, b) => (a.week || 0) - (b.week || 0) || (done[a.id].at || 0) - (done[b.id].at || 0));
-  const live = g => aiPublished(g, done[g.id]);
+  const live = g => aiByCommish(g, done[g.id]);   // checked by the commissioner (live on the coaches' say-so still counts as to review)
   const review = ok.filter(g => !live(g)), cleanRev = review.filter(g => done[g.id].clean);
   const gaveUp = f => (f.n || 0) >= 4 || (f.nr || 0) >= 16;
   const bad = games.filter(g => !isDone(g) && fails[g.id] && (gaveUp(fails[g.id]) || fails[g.id].notready || !fails[g.id].busy));
@@ -513,9 +513,9 @@ function inboxItems() {
   }
   const uvu = g => isUserTeam(team(g.home)) && isUserTeam(team(g.away));
   const fin = G.filter(g => played(g) && !g.forfeit && uvu(g));
-  if (AIJ) fin.filter(g => AIJ.games?.[g.id] && !aiPublished(g, AIJ.games[g.id])).forEach(g => { const r = AIJ.games[g.id], c = r.chk || {};
-    const n = (r.r?.pl || []).length, why = r.clean ? `${n} players rated · passed every check` : [...(c.names || []), ...(c.few || []).map(t => `${t}: fewer than two players rated`)].join(' · ') || 'Check it first';
-    out.push({ k: `ai-${g.id}-${r.at || 0}`, ic: '🤖', t: `Player ratings: ${lbl(g)} ${g.awayScore}-${g.homeScore}`, sub: esc(why), act: `${r.clean ? `<button class="sm gold" data-act="momPub" data-gid="${esc(g.id)}">Publish</button>` : ''}<a class="btn sm ghost" href="index.html#ratings/${g.week}" target="_blank">Review ›</a>` }); });
+  if (AIJ) fin.filter(g => AIJ.games?.[g.id] && !aiByCommish(g, AIJ.games[g.id]) && g.aiOk !== false).forEach(g => { const r = AIJ.games[g.id], c = r.chk || {};
+    const n = (r.r?.pl || []).length, cr = coachesReviewed(g, r), why = cr ? `Live: the coaches checked the names · ${n} players rated` : r.clean ? `${n} players rated · passed every check` : [...(c.names || []), ...(c.few || []).map(t => `${t}: fewer than two players rated`)].join(' · ') || 'Check it first';
+    out.push({ k: `ai-${g.id}-${r.at || 0}${cr ? '-c' : ''}`, ic: cr ? '⏳' : '🤖', t: `Player ratings: ${lbl(g)} ${g.awayScore}-${g.homeScore}`, sub: esc(why), act: `${r.clean || cr ? `<button class="sm gold" data-act="momPub" data-gid="${esc(g.id)}">${cr ? 'Mark checked' : 'Publish'}</button>` : ''}<a class="btn sm ghost" href="index.html#ratings/${g.week}" target="_blank">Review ›</a>` }); });
   if (VIDS) {
     const nv = fin.filter(g => !vidsOfGame(g).length);
     if (nv.length) out.push({ k: 'nv-' + ikey(nv.map(g => g.id)), ic: '▶', t: `${nv.length} final${nv.length === 1 ? ' has' : 's have'} no broadcast linked`, sub: nv.slice(0, 4).map(lbl).join(' · ') + (nv.length > 4 ? '…' : '') + ' · the AI ratings need one (or rate them by hand)', act: '<button class="sm ghost" data-tab="games">Link ›</button>' });
@@ -1409,7 +1409,7 @@ const ACT = {
   async repReset() { if (!confirm('Replace your reporters with the starting six?')) return; await put('meta', 'league', { reporters: null }); flash('Back to the starting six.'); },
   async momPub(t) { await put('games', t.dataset.gid, { aiOk: true, aiPubAt: Date.now() }); render(); },
   async momPubAll() {
-    const done = MOMS?.games || {}, ids = D.games.filter(g => g.season === L().season && done[g.id]?.clean && done[g.id].ver === 9 && !aiPublished(g, done[g.id]) && g.aiOk !== false).map(g => g.id);
+    const done = MOMS?.games || {}, ids = D.games.filter(g => g.season === L().season && done[g.id]?.clean && done[g.id].ver === 9 && !aiByCommish(g, done[g.id]) && g.aiOk !== false).map(g => g.id);
     if (!ids.length || !confirm(`Publish ${ids.length} write-up${ids.length === 1 ? '' : 's'} that passed every check?`)) return render();
     await batch(ids.map(id => ({ op: 'set', col: 'games', id, data: { aiOk: true, aiPubAt: Date.now() } }))); flash(`Published ${ids.length}.`);
   },

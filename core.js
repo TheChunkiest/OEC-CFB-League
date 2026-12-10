@@ -1823,8 +1823,18 @@ export const aiEditOf = g => (g && g.aiEdit && typeof g.aiEdit === 'object' && !
 // publishing on, until it passed every check (clean: at least two players rated per team and no name on both teams).
 // The commissioner always sees it, so he can check it first.
 // A publish only counts for the write-up he saw: once the bot redoes a game (new rec.at), it waits for him again.
-export const aiPublished = (g, rec) => !!g && !!rec && (g.aiOk === true && (g.aiPubAt == null || +g.aiPubAt >= (+rec.at || 0) * 1000 - 300000)
+// It also goes up once every league coach in the game has reviewed his players' names (see reviewSide), marked as not
+// yet checked by the commissioner, unless he unpublished it (aiOk false).
+export const aiByCommish = (g, rec) => !!g && !!rec && (g.aiOk === true && (g.aiPubAt == null || +g.aiPubAt >= (+rec.at || 0) * 1000 - 300000)
   || (!!D.league.momAuto && !!rec.clean && g.aiOk !== false));
+export function coachesReviewed(g, rec) {
+  if (!g || !rec) return false;
+  const sides = [g.home, g.away].filter(tid => isUserTeam(team(tid)));
+  return sides.length > 0 && sides.every(tid => { const T = D.teams.find(t => t.id === tid) || {}; return +((T.rosterRev || {})[g.id]) >= (+rec.at || 0) * 1000; });
+}
+export const aiPublished = (g, rec) => aiByCommish(g, rec) || (!!g && g.aiOk !== false && coachesReviewed(g, rec));
+// Live because the coaches reviewed it, but the commissioner hasn't checked the ratings yet.
+export const aiProvisional = g => { const rec = g && AI.moms?.games?.[g.id]; return !!rec && aiPublished(g, rec) && !aiByCommish(g, rec); };
 export const aiLive = g => aiPublished(g, g && AI.moms?.games?.[g.id]);
 export const aiPending = g => !!(g && AI.moms?.games?.[g.id]) && !aiLive(g);
 const aiSeen = g => aiLive(g) || isCommish();
@@ -1899,6 +1909,20 @@ export function injuries(tid, week = D.league.week, season = D.league.season) {
 export const injText = v => v.st === 'out' && v.back ? `Out (back ${wkName(v.back)})` : INJ_TXT[v.st];
 export const isOut = (tid, n) => { const k = pkey(n); return injuries(tid).some(v => (v.st === 'out' || v.st === 'season') && pkey(v.n) === k); };
 export const rosterPos = (tid, n) => { const k = pkey(n); const v = Object.values(rosterOf(tid)).find(x => x && x.n && !x.x && pkey(x.n) === k); return v?.pos || ''; };
+// A coach's per-game review: the AI's players for his side of each rated game (published or not; the names only, never
+// the ratings), until he confirms them. team.rosterRev = { gameId: when he reviewed it }; a redo asks again.
+export function reviewSide(g, tid) {
+  const side = g.home === tid ? 'home' : g.away === tid ? 'away' : null, rec = AI.moms?.games?.[g.id], e = aiEditOf(g);
+  if (!side || (!rec && !e)) return [];
+  return ((e && Array.isArray(e.pl) ? e.pl : rec?.r?.pl) || []).filter(p => p && p.n && p.s === side).map(p => ({ raw: p.n, n: fixName(tid, p.n), pos: p.pos && p.pos !== '?' ? p.pos : '' }));
+}
+export function coachReviews(tid, season = D.league.season) {
+  const T = D.teams.find(t => t.id === tid) || {}, rev = T.rosterRev && typeof T.rosterRev === 'object' ? T.rosterRev : {};
+  return D.games.filter(g => g.season === season && (g.home === tid || g.away === tid) && played(g) && !g.forfeit && AI.moms?.games?.[g.id])
+    .filter(g => !(+rev[g.id] >= (+AI.moms.games[g.id].at || 0) * 1000) && reviewSide(g, tid).length)
+    .sort((a, b) => a.week - b.week || (a.playedAt || 0) - (b.playedAt || 0));
+}
+export const coachReviewed = (g, tid) => { const T = D.teams.find(t => t.id === tid) || {}, r = (T.rosterRev || {})[g.id], rec = AI.moms?.games?.[g.id]; return !!r && (!rec || +r >= (+rec.at || 0) * 1000); };
 // Players the AI rated for a team (published ratings, with all name fixes) that its roster doesn't cover yet.
 export function rosterNew(tid, season = D.league.season) {
   const r = rosterOf(tid), known = new Set();
