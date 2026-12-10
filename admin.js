@@ -504,37 +504,51 @@ function inboxItems() {
   const ab = id => esc(team(id).abbr || team(id).name), lbl = g => `${ab(g.away)} @ ${ab(g.home)}`;
   const gp = id => `index.html#game/${esc(id)}`;
   G.filter(g => !played(g) && hasReport(g)).forEach(g => { const r = g.reported;
-    out.push({ ic: r.src === 'site' ? '📝' : '💬', t: `${lbl(g)}: ${r.ff ? `${ab(g[r.ff])} force win` : `${ab(g.away)} ${esc(r.a)}, ${ab(g.home)} ${esc(r.h)}`}`,
+    out.push({ k: `rep-${g.id}-${r.at || 0}`, ic: r.src === 'site' ? '📝' : '💬', t: `${lbl(g)}: ${r.ff ? `${ab(g[r.ff])} force win` : `${ab(g.away)} ${esc(r.a)}, ${ab(g.home)} ${esc(r.h)}`}`,
       sub: `Reported${r.by ? ' by ' + esc(r.by) : ''} ${r.src === 'site' ? 'on the hub' : 'in Discord'} · ${esc(wkShort(g.week, g.season))}`,
       act: `<button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button>` }); });
   if (lg.phase === PHASES.REG) {
     const late = G.filter(g => (g.type || 'reg') === 'reg' && g.week < lg.week && !played(g) && !hasReport(g));
-    if (late.length) out.push({ ic: '⚠️', t: `${late.length} earlier game${late.length === 1 ? '' : 's'} still need${late.length === 1 ? 's' : ''} a result`, sub: late.slice(0, 4).map(g => `${esc(wkShort(g.week, g.season))} ${lbl(g)}`).join(' · '), act: '<span class="muted small">Enter below ↓</span>' });
+    if (late.length) out.push({ k: 'late-' + ikey(late.map(g => g.id)), ic: '⚠️', t: `${late.length} earlier game${late.length === 1 ? '' : 's'} still need${late.length === 1 ? 's' : ''} a result`, sub: late.slice(0, 4).map(g => `${esc(wkShort(g.week, g.season))} ${lbl(g)}`).join(' · '), act: '<span class="muted small">Enter below ↓</span>' });
   }
   const uvu = g => isUserTeam(team(g.home)) && isUserTeam(team(g.away));
   const fin = G.filter(g => played(g) && !g.forfeit && uvu(g));
   if (AIJ) fin.filter(g => AIJ.games?.[g.id] && !aiPublished(g, AIJ.games[g.id])).forEach(g => { const r = AIJ.games[g.id], c = r.chk || {};
     const n = (r.r?.pl || []).length, why = r.clean ? `${n} players rated · passed every check` : [...(c.names || []), ...(c.few || []).map(t => `${t}: fewer than two players rated`)].join(' · ') || 'Check it first';
-    out.push({ ic: '🤖', t: `Player ratings: ${lbl(g)} ${g.awayScore}-${g.homeScore}`, sub: esc(why), act: `${r.clean ? `<button class="sm gold" data-act="momPub" data-gid="${esc(g.id)}">Publish</button>` : ''}<a class="btn sm ghost" href="index.html#ratings/${g.week}" target="_blank">Review ›</a>` }); });
+    out.push({ k: `ai-${g.id}-${r.at || 0}`, ic: '🤖', t: `Player ratings: ${lbl(g)} ${g.awayScore}-${g.homeScore}`, sub: esc(why), act: `${r.clean ? `<button class="sm gold" data-act="momPub" data-gid="${esc(g.id)}">Publish</button>` : ''}<a class="btn sm ghost" href="index.html#ratings/${g.week}" target="_blank">Review ›</a>` }); });
   if (VIDS) {
     const nv = fin.filter(g => !vidsOfGame(g).length);
-    if (nv.length) out.push({ ic: '▶', t: `${nv.length} final${nv.length === 1 ? ' has' : 's have'} no broadcast linked`, sub: nv.slice(0, 4).map(lbl).join(' · ') + (nv.length > 4 ? '…' : '') + ' · the AI ratings need one (or rate them by hand)', act: '<button class="sm ghost" data-tab="games">Link ›</button>' });
+    if (nv.length) out.push({ k: 'nv-' + ikey(nv.map(g => g.id)), ic: '▶', t: `${nv.length} final${nv.length === 1 ? ' has' : 's have'} no broadcast linked`, sub: nv.slice(0, 4).map(lbl).join(' · ') + (nv.length > 4 ? '…' : '') + ' · the AI ratings need one (or rate them by hand)', act: '<button class="sm ghost" data-tab="games">Link ›</button>' });
   }
   return out;
 }
+// Each item has a key that changes when the item does (a new report, a newer AI write-up, another game missing a result),
+// so something cleared comes back only if it changes. Cleared keys live on the league doc (inboxHide), so every device agrees.
+const ikey = ids => { let h = 0; for (const c of [...ids].sort().join(',')) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
+const inboxHidden = () => { const h = L().inboxHide; return h && typeof h === 'object' ? h : {}; };
+const inboxShown = () => { const h = inboxHidden(), all = inboxItems(); return { all, shown: all.filter(x => !h[x.k]) }; };
 function inboxData() {
   if (!AIJ && !aiLoading) { aiLoading = true; loadAI().then(j => { AIJ = j; refreshInbox(); }).catch(() => { AIJ = { games: {} }; }); }
   if (!VIDS) loadVids();
 }
 function inboxCard() {
   inboxData();
-  const it = inboxItems();
-  return `<div id="inbox">${it.length ? `<div class="card inbox"><h3 style="margin:0 0 4px">📥 Needs you <span class="inbox-n">${it.length}</span></h3>${it.map(x => `<div class="mom-row"><span class="inbox-ic">${x.ic}</span><div class="small"><b>${x.t}</b><div class="muted">${x.sub}</div></div><span class="row inbox-act">${x.act}</span></div>`).join('')}</div>`
-    : '<div class="card inbox inbox-clear"><span>✅</span> <b>Nothing needs you right now.</b> <span class="muted small">Reported scores, AI write-ups and missing broadcasts show up here.</span></div>'}</div>`;
+  const { all, shown: it } = inboxShown(), nHid = all.length - it.length;
+  const restore = nHid ? `<a href="javascript:void 0" class="small inbox-rs" data-act="inboxRestore">Show ${nHid} cleared</a>` : '';
+  return `<div id="inbox">${it.length ? `<div class="card inbox"><div class="inbox-top"><h3 style="margin:0 0 4px">📥 Needs you <span class="inbox-n">${it.length}</span></h3>${it.length > 1 ? '<button class="sm ghost" data-act="inboxClear">Clear all</button>' : ''}</div>${it.map(x => `<div class="mom-row"><span class="inbox-ic">${x.ic}</span><div class="small"><b>${x.t}</b><div class="muted">${x.sub}</div></div><span class="row inbox-act">${x.act}${x.k.startsWith('rep-') ? '' : `<button class="sm ghost" data-act="inboxHide" data-k="${esc(x.k)}" aria-label="Clear this" title="Clear this">✕</button>`}</span></div>`).join('')}${restore ? `<div style="margin-top:6px">${restore}</div>` : ''}</div>`
+    : `<div class="card inbox inbox-clear"><span>✅</span> <b>Nothing needs you right now.</b> <span class="muted small">Reported scores, player ratings to check and missing broadcasts show up here.</span>${restore ? ' ' + restore : ''}</div>`}</div>`;
 }
 // Async loads (ai.json, videos.json) refresh just the inbox and the tab count, so nothing typed below gets wiped.
+// Saves the cleared keys, keeping only ones still in the inbox (so the list never grows past what's there now).
+async function saveInboxHide(keys) {
+  const live = new Set(inboxItems().map(x => x.k)), h = inboxHidden(), out = {};
+  Object.keys(h).forEach(k => { if (live.has(k) && h[k]) out[k] = h[k]; });
+  keys.forEach(k => { out[k] = Date.now(); });
+  await batch([{ op: 'update', col: 'meta', id: 'league', data: { inboxHide: out } }]);
+  D.league.inboxHide = out; refreshInbox();
+}
 function refreshInbox() { const el = document.getElementById('inbox'); if (el) el.outerHTML = inboxCard(); tabBadge(); }
-function tabBadge() { const a = document.querySelector('#tabs [data-tab="advance"]'); if (!a) return; inboxData(); const n = inboxItems().length; a.innerHTML = `This Week${n ? ` <i class="tabn">${n}</i>` : ''}`; }
+function tabBadge() { const a = document.querySelector('#tabs [data-tab="advance"]'); if (!a) return; inboxData(); const n = inboxShown().shown.length; a.innerHTML = `This Week${n ? ` <i class="tabn">${n}</i>` : ''}`; }
 const views = {
   advance() {
     const lg = L(), body = views.advanceBody();
@@ -973,6 +987,10 @@ const ACT = {
     await batch(ops); await batch(settleOps(ops.map(o => o.id))); await refreshBooks();
     flash(`Saved ${gs.map(txt).join(' · ')}. Bets graded and the board re-priced.`);
   },
+  // Clearing an inbox item hides it until it changes (a reported score's ✕ dismisses the report itself, as before).
+  async inboxHide(t) { await saveInboxHide([t.dataset.k]); },
+  async inboxClear() { await saveInboxHide(inboxShown().shown.map(x => x.k)); flash('Inbox cleared. Anything new or changed shows up again.'); },
+  async inboxRestore() { await batch([{ op: 'update', col: 'meta', id: 'league', data: { inboxHide: {} } }]); D.league.inboxHide = {}; refreshInbox(); },
   async dropReport(t) { try { if (ST.step === 1) collectScores(); } catch (e) { } await batch([{ op: 'set', col: 'games', id: t.dataset.g, data: { reported: null } }]); flash('Report dismissed.'); },
   async gameLock(t) { const g = D.games.find(x => x.id === t.dataset.g); if (!g) return; const lock = !g.locked;   // decide before saving: the live copy may or may not have updated by the time the save returns
     await batch([{ op: 'set', col: 'games', id: g.id, data: { locked: lock } }]); await syncWinLocks(); flash(`${team(g.away).abbr} @ ${team(g.home).abbr}: bets ${lock ? 'locked' : 'unlocked'}.`); },
