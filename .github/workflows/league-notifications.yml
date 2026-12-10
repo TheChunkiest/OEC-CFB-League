@@ -826,9 +826,9 @@ jobs:
                   def coaches_ok(g, rec):   # every league coach in the game reviewed his players' names (the site then shows it)
                       sides = [x for x in (g.get('home'), g.get('away')) if str((TD.get(x) or {}).get('coach') or '').strip().upper() not in ('', 'CPU')]
                       return bool(sides) and all(isinstance(((TD.get(x) or {}).get('rosterRev') or {}).get(g['id']), (int, float)) and TD[x]['rosterRev'][g['id']] >= int(rec.get('at') or 0) * 1000 for x in sides)
-                  def fixn(tid, n):   # the commissioner's name fixes, then the coach's roster (same rules as the site)
+                  def fixn(tid, n):   # the coach's roster wins over the commissioner's name fixes (same as the site)
                       R = {k: v['n'] for k, v in (TR.get(tid) or {}).items() if isinstance(v, dict) and v.get('n') and not v.get('x') and not k.startswith('+')}
-                      F, lo = {**R, **(PN.get(tid) or {})}, str(n or '').strip().lower()
+                      F, lo = {**(PN.get(tid) or {}), **R}, str(n or '').strip().lower()
                       if not F or not lo: return n
                       if F.get(lo): return F[lo]
                       w = lo.split(); last = w[-1].rstrip('.')
