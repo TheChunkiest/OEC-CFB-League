@@ -5,7 +5,7 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=145';
+} from './core.js?v=146';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -1263,6 +1263,17 @@ const ACT = {
     const align = { ...(alignSnapshot() || L().align || {}), [s]: fmt === 'one' ? { _one: true } : { _one: false, ...Object.fromEntries(leagueTeams().map(t => [t.id, t.div])) } };
     D.league.align = align;
     await put('meta', 'league', { align });
+    // A new season starts the player names over: this season's name fixes and every coach's roster (and his game
+    // reviews) are filed under it, so past games keep their names and the new season's AI and coaches start fresh.
+    const prevS = L().season;
+    if (s > prevS) {
+      const P = L().pnames || {}, ops = [];
+      if (Object.keys(P).length) ops.push({ op: 'update', col: 'meta', id: 'league', data: { pnames: {}, pnamesBy: { ...(L().pnamesBy || {}), [prevS]: P } } });
+      D.teams.forEach(t => { if (t.roster && Object.keys(t.roster).length || t.rosterRev && Object.keys(t.rosterRev).length)
+        ops.push({ op: 'update', col: 'teams', id: t.id, data: { roster: {}, rosterRev: {}, ...(t.roster && Object.keys(t.roster).length ? { rosterBy: { ...(t.rosterBy || {}), [prevS]: t.roster } } : {}) } }); });
+      if (ops.length) await batch(ops);
+      if (ops.length && D.league.pnames && Object.keys(P).length) { D.league.pnames = {}; D.league.pnamesBy = { ...(L().pnamesBy || {}), [prevS]: P }; }
+    }
     await put('meta', 'league', { season: s, finalWeek: fw, week: first, advancedAt: Date.now(), advExt: 0, phase: PHASES.REG, pre: false, bettingOpen: true, desk: deskValue(), awards: { open: false, season: s, categories: [], results: [] }, prePicks: { season: s, open: true, openedAt: Date.now() }, opener: { season: s, gameId: (firstGameOf(s) || {}).id || '' } });
     await batch(lineOps(first, s));
     ST.desk = 'no'; ST.tab = 'advance'; flash(`${s} season published. ${wkName(first)} lines are posted and preseason odds are live.`);

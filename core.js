@@ -1846,8 +1846,8 @@ export const aiRecap = g => {
   // Ratings only: the site shows nothing else the AI says about a game (no recap, notes or stats), just each player's rating.
   const pl = (e && Array.isArray(e.pl) ? e.pl : r?.pl || []).filter(p => p && p.n && (p.s === 'home' || p.s === 'away'));
   if (!r && !(e && Array.isArray(e.pl))) return null;
-  // a position the team's coach confirmed on his roster wins over the AI's guess (not over the commissioner's edits)
-  return { pl: pl.map(p => { const n = fixName(g[p.s], p.n), rp = !(e && Array.isArray(e.pl)) && rosterPos(g[p.s], n), pos = rp || p.pos || '?';
+  // a position the team's coach confirmed on his roster wins over the AI's (and over older edits)
+  return { pl: pl.map(p => { const n = fixName(g[p.s], p.n, g.season), rp = rosterPos(g[p.s], n, g.season), pos = rp || p.pos || '?';
     return { n, s: p.s, u: rp ? UNIT_OF[rp] || p.u || 'O' : p.u || UNIT_OF[p.pos] || 'O', pos, g: rateNum(p.g) }; }) };
 };
 // A rating as shown: one decimal, 1.0-10.0.
@@ -1866,11 +1866,15 @@ const aiLuck = g => { const r = aiRecap(g), x = r && typeof r.lk === 'number' ? 
 const pkey = n => { const w = String(n).replace(/[^A-Za-z' .-]/g, '').trim().split(/\s+/); return w.length > 1 ? (w[0][0] + ' ' + w[w.length - 1]).toLowerCase() : w[0].toLowerCase(); };
 // Commissioner name fixes: league.pnames = { teamId: { "wrong full name (lowercase)": "Right Name" } }.
 // A fix also covers the same player seen as "T. Coleman" or just "Coleman" (same last name and first initial).
-// A coach's roster (team.roster, see rosterOf) works the same way, after the commissioner's fixes.
-export function fixName(tid, n) {
+// A coach's roster (team.roster, see rosterOf) works the same way and comes FIRST: a player his coach confirmed (as the
+// AI wrote him, or corrected) keeps the coach's name, whatever the AI or an older fix says. Each season starts fresh:
+// past seasons use the names saved for them (league.pnamesBy, team.rosterBy), archived when the next season is published.
+export function fixName(tid, n, season = D.league.season) {
   n = String(n || '').trim(); if (!n) return n;
-  const c = fixWith((D.league.pnames || {})[tid], n); if (c !== n) return c;
-  return fixWith(rosterFixes(tid), n);
+  const r = fixWith(rosterFixes(tid, season), n); if (r !== n) return r;
+  if (rosterKnows(tid, n, season)) return n;   // confirmed as written
+  const P = season === D.league.season ? D.league.pnames : (D.league.pnamesBy || {})[season];
+  return fixWith((P || {})[tid], n);
 }
 function fixWith(F, n) {
   if (!F) return n;
@@ -1885,13 +1889,14 @@ function fixWith(F, n) {
 }
 // A team's roster for the AI, kept by its coach (and the commissioner): { key: { n, pos, num, x } }. key is the name
 // as the AI first wrote it (lowercase) or "+<name>" for a player he added himself; x = "not on my team".
-export const rosterOf = tid => { const r = (D.teams.find(t => t.id === tid) || {}).roster; return r && typeof r === 'object' ? r : {}; };
+export const rosterOf = (tid, season = D.league.season) => { const T = D.teams.find(t => t.id === tid) || {}, r = season === D.league.season ? T.roster : (T.rosterBy || {})[season]; return r && typeof r === 'object' ? r : {}; };
 const RFX = new Map();
-function rosterFixes(tid) {
-  const r = rosterOf(tid), k = JSON.stringify(r); if (RFX.get(tid)?.k === k) return RFX.get(tid).f;
+function rosterFixes(tid, season = D.league.season) {
+  const r = rosterOf(tid, season), k = JSON.stringify(r), ck = tid + '@' + season; if (RFX.get(ck)?.k === k) return RFX.get(ck).f;
   const f = {}; Object.entries(r).forEach(([key, v]) => { if (v && v.n && !v.x && !key.startsWith('+') && key !== v.n.toLowerCase()) f[key] = v.n; });
-  RFX.set(tid, { k, f }); return f;
+  RFX.set(ck, { k, f }); return f;
 }
+const rosterKnows = (tid, n, season) => { const k = pkey(n); return Object.values(rosterOf(tid, season)).some(v => v && v.n && !v.x && pkey(v.n) === k); };
 // Injuries the coach marked on his roster: inj 'q' (questionable, for the week he set it), 'out' (until back, the week
 // he's expected back, or until cleared) or 'season' (rest of this season). Old marks lapse on their own.
 export const INJ_TXT = { q: 'Questionable', out: 'Out', season: 'Out for the season' };
@@ -1908,7 +1913,7 @@ export function injuries(tid, week = D.league.week, season = D.league.season) {
 }
 export const injText = v => v.st === 'out' && v.back ? `Out (back ${wkName(v.back)})` : INJ_TXT[v.st];
 export const isOut = (tid, n) => { const k = pkey(n); return injuries(tid).some(v => (v.st === 'out' || v.st === 'season') && pkey(v.n) === k); };
-export const rosterPos = (tid, n) => { const k = pkey(n); const v = Object.values(rosterOf(tid)).find(x => x && x.n && !x.x && pkey(x.n) === k); return v?.pos || ''; };
+export const rosterPos = (tid, n, season = D.league.season) => { const k = pkey(n); const v = Object.values(rosterOf(tid, season)).find(x => x && x.n && !x.x && pkey(x.n) === k); return v?.pos || ''; };
 // A coach's per-game review: the AI's players for his side of each rated game (published or not; the names only, never
 // the ratings), until he confirms them. team.rosterRev = { gameId: when he reviewed it }; a redo asks again.
 export function reviewSide(g, tid) {
@@ -1949,7 +1954,7 @@ export function teamPlayers(tid, season = D.league.season) {
   const by = {}, gs = D.games.filter(g => g.season === season && (g.home === tid || g.away === tid) && played(g)).sort((a, b) => b.week - a.week);
   gs.forEach(g => (aiRecap(g)?.pl || []).forEach(p0 => {
     if (g[p0.s] !== tid) return;
-    const p = { ...p0, n: fixName(tid, p0.n) }, fixedName = p.n !== p0.n;
+    const p = { ...p0, n: fixName(tid, p0.n, season) }, fixedName = p.n !== p0.n;
     const k = pkey(p.n), x = by[k] ||= { name: p.n, pos: {}, u: {}, games: 0, grades: [], lines: [] };
     const u = p.u || UNIT_OF[p.pos] || 'O'; x.u[u] = (x.u[u] || 0) + 1;
     if (fixedName) x.fixed = true;
@@ -1981,7 +1986,7 @@ export function topPlayers(tid, season = D.league.season) {
 }
 // The fullest name on record for a player on this team ("Battles" -> "Jim Battles"), for older recaps.
 export function playerName(tid, season, n) {
-  n = fixName(tid, n);
+  n = fixName(tid, n, season);
   const k = pkey(n), ps = teamPlayers(tid, season);
   const hit = ps.find(p => pkey(p.name) === k) || (!k.includes(' ') ? ps.find(p => pkey(p.name).split(' ').pop() === k) : null);
   return hit && hit.name.length > n.length ? hit.name : n;

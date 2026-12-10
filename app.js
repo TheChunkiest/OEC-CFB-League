@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-} from './core.js?v=145';
+} from './core.js?v=146';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -150,7 +150,7 @@ function readRatings(root) {
     if (orig && orig.toLowerCase() !== n.toLowerCase() && g?.[s]) (pfix[g[s]] ||= {})[orig.toLowerCase()] = n;
     return { n: n.slice(0, 40), s, u: UNIT_OF[pos] || el.dataset.u || 'O', pos: pos || '?', g: rateNum(parseFloat(el.querySelector('.rf-v').value.replace(',', '.'))) || 6 }; }).filter(Boolean);
   // compared with the AI's version as the editor showed it (name fixes applied), so an unchanged save stores nothing
-  const bpl = (rec?.r?.pl || []).filter(o => o && o.n).map(o => ({ ...o, n: g ? fixName(g[o.s], o.n) : o.n }));
+  const bpl = (rec?.r?.pl || []).filter(o => o && o.n).map(o => ({ ...o, n: g ? fixName(g[o.s], o.n, g.season) : o.n }));
   const key = x => JSON.stringify(x.map(o => [o.s, o.n, o.pos && o.pos !== '?' ? o.pos : '', rateNum(o.g)]).sort());
   return { data: { aiEdit: key(pl) === key(bpl) ? null : { v: AI_VER, pl }, gameNotes: root.querySelector('.rf-notes').value.trim().slice(0, 500) },
     pfix: root.querySelector('.rf-fix')?.checked ? pfix : {} };
