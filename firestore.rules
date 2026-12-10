@@ -12,7 +12,14 @@ service cloud.firestore {
 
     // League data: everyone can read, only the commissioner can change it.
     match /meta/{doc} { allow read: if true; allow write: if isCommish(); }
-    match /teams/{id} { allow read: if true; allow write: if isCommish(); }
+    // A coach can keep his own team's roster for the AI (names, positions, jersey numbers): only the "roster" field.
+    match /teams/{id} {
+      allow read: if true;
+      allow write: if isCommish();
+      allow update: if isCoach() && userDoc().data.teamId == id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['roster', 'upd'])
+        && request.resource.data.roster is map && request.resource.data.roster.size() <= 80;
+    }
     match /games/{id} {
       allow read: if true;
       allow create, delete: if isCommish();

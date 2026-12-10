@@ -2394,3 +2394,15 @@ a.potw-last small{display:block;color:var(--muted);font-size:12px;margin-top:2px
 .rf-edit{flex:none;color:var(--gold);font-weight:700;font-size:13px}
 .rf-pubd[open]>summary .rf-edit{opacity:.6}
 .rf-pubd[open]>summary{margin-bottom:6px}
+input.rf-v{width:46px;min-width:46px;padding:0;text-align:center;font-size:16px;height:30px}
+.rf-row{grid-template-columns:auto minmax(0,1fr) 66px auto}
+/* Coach roster for the AI */
+.ro-h{margin:14px 0 4px;font-size:15px}
+.ro-row{display:grid;grid-template-columns:minmax(0,1fr) 70px 52px auto;gap:6px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
+.ro-row input,.ro-row select{font-size:14px;padding:7px 8px;min-height:0;min-width:0}
+.ro-num{text-align:center}
+.ro-new{background:rgba(111,168,255,.06)}
+.ro-x{grid-column:1/-1;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+.ro-x input{margin:0}
+.ro-gone{margin-top:10px}.ro-g{padding:3px 0}
+.rf-flag{font-size:12px;color:#f5b82e;margin:-4px 0 6px}

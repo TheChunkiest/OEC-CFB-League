@@ -1608,7 +1608,7 @@ export function potwCandidates(season, week) {
     .sort((a, b) => (a.playedAt || 0) - (b.playedAt || 0)).forEach(g => ['away', 'home'].forEach(side => {
       const p = ratedOf(g, side)[0], tid = g[side]; if (!p || !tid || !(+p.g > 0)) return;
       const name = fixName(tid, p.n), opp = side === 'home' ? g.away : g.home, won = (side === 'home') === (+g.homeScore > +g.awayScore);
-      out.push({ key: tid + '|' + pkey(name), name, tid, pos: p.pos && p.pos !== '?' ? p.pos : '', unit: p.u || UNIT_OF[p.pos] || 'O', note: p.d || '', grade: +p.g || 0,
+      out.push({ key: tid + '|' + pkey(name), name, tid, pos: p.pos && p.pos !== '?' ? p.pos : '', unit: p.u || UNIT_OF[p.pos] || 'O', note: rateLine(p.g, opp, week, season), grade: +p.g || 0,
         gameId: g.id, opp, won, home: side === 'home', score: `${Math.max(+g.homeScore, +g.awayScore)}-${Math.min(+g.homeScore, +g.awayScore)}` });
     }));
   return out;
@@ -1832,15 +1832,20 @@ export const aiRecap = g => {
   const rec = AI.moms?.games?.[g.id], e = aiEditOf(g);
   if (rec && !aiSeen(g)) return null;   // waiting for the commissioner (his edits go public with it)
   let r = (rec && !aiHidden(g.id, 'recap') && rec.r) || null;
-  if (e) { r = { pl: [], tn: {}, lk: 0, ...(r || {}) }; ['h', 'p', 'o', 'pl'].forEach(k => { if (e[k] != null) r[k] = e[k]; }); }
-  if (!r) return null;
-  r = { ...r, pl: (r.pl || []).filter(p => p && p.n && (p.s === 'home' || p.s === 'away')) };
-  if (!(D.league.pnames && (D.league.pnames[g.home] || D.league.pnames[g.away]))) return r;
-  const f = t => fixText(t, [g.home, g.away]);   // commissioner name fixes, applied to the written text too
-  return { ...r, h: f(r.h), p: (r.p || []).map(f), o: f(r.o), pl: r.pl.map(p => ({ ...p, n: fixName(g[p.s], p.n), d: f(p.d) })) };
+  // Ratings only: the site shows nothing else the AI says about a game (no recap, notes or stats), just each player's rating.
+  const pl = (e && Array.isArray(e.pl) ? e.pl : r?.pl || []).filter(p => p && p.n && (p.s === 'home' || p.s === 'away'));
+  if (!r && !(e && Array.isArray(e.pl))) return null;
+  // a position the team's coach confirmed on his roster wins over the AI's guess (not over the commissioner's edits)
+  return { pl: pl.map(p => { const n = fixName(g[p.s], p.n), rp = !(e && Array.isArray(e.pl)) && rosterPos(g[p.s], n), pos = rp || p.pos || '?';
+    return { n, s: p.s, u: rp ? UNIT_OF[rp] || p.u || 'O' : p.u || UNIT_OF[p.pos] || 'O', pos, g: rateNum(p.g) }; }) };
 };
+// A rating as shown: one decimal, 1.0-10.0.
+export const rateNum = v => { const x = +v; return x > 0 ? Math.round(Math.min(10, Math.max(1, x)) * 10) / 10 : 0; };
+export const fmtRate = v => rateNum(v) ? rateNum(v).toFixed(1) : '–';
+// "8.7 rating vs. UCF in Week 5": the only thing said about a player's game.
+export const rateLine = (v, oppId, week, season = D.league.season) => `${fmtRate(v)} rating vs. ${team(oppId).abbr || team(oppId).name}${week != null ? ' in ' + wkName(week, season) : ''}`;
 // A player's rating for one game (1-10) and its band: 8+ a standout, 5-7 solid, 4 or lower missed the mark.
-export const rateBand = v => v >= 8 ? 'hi' : v <= 4 ? 'lo' : 'mid';
+export const rateBand = v => v >= 8 ? 'hi' : v > 0 && v <= 4.5 ? 'lo' : 'mid';
 // One game's rated players for a side, best first.
 export const ratedOf = (g, side) => (aiRecap(g)?.pl || []).filter(p => p.s === side).sort((a, b) => (+b.g || 0) - (+a.g || 0));
 export const UNIT_OF = { QB: 'O', RB: 'O', FB: 'O', WR: 'O', TE: 'O', OL: 'O', DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', K: 'ST', P: 'ST' };
@@ -1850,8 +1855,14 @@ const aiLuck = g => { const r = aiRecap(g), x = r && typeof r.lk === 'number' ? 
 const pkey = n => { const w = String(n).replace(/[^A-Za-z' .-]/g, '').trim().split(/\s+/); return w.length > 1 ? (w[0][0] + ' ' + w[w.length - 1]).toLowerCase() : w[0].toLowerCase(); };
 // Commissioner name fixes: league.pnames = { teamId: { "wrong full name (lowercase)": "Right Name" } }.
 // A fix also covers the same player seen as "T. Coleman" or just "Coleman" (same last name and first initial).
+// A coach's roster (team.roster, see rosterOf) works the same way, after the commissioner's fixes.
 export function fixName(tid, n) {
-  const F = (D.league.pnames || {})[tid]; n = String(n || '').trim(); if (!F || !n) return n;
+  n = String(n || '').trim(); if (!n) return n;
+  const c = fixWith((D.league.pnames || {})[tid], n); if (c !== n) return c;
+  return fixWith(rosterFixes(tid), n);
+}
+function fixWith(F, n) {
+  if (!F) return n;
   const lo = n.toLowerCase(); if (F[lo]) return F[lo];
   const w = lo.split(/\s+/), last = w[w.length - 1].replace(/\.$/, '');
   for (const [orig, fixed] of Object.entries(F)) {
@@ -1860,6 +1871,25 @@ export function fixName(tid, n) {
     if (ow[ow.length - 1] === last && (w.length === 1 || ow[0][0] === w[0][0])) return fixed;
   }
   return n;
+}
+// A team's roster for the AI, kept by its coach (and the commissioner): { key: { n, pos, num, x } }. key is the name
+// as the AI first wrote it (lowercase) or "+<name>" for a player he added himself; x = "not on my team".
+export const rosterOf = tid => { const r = (D.teams.find(t => t.id === tid) || {}).roster; return r && typeof r === 'object' ? r : {}; };
+const RFX = new Map();
+function rosterFixes(tid) {
+  const r = rosterOf(tid), k = JSON.stringify(r); if (RFX.get(tid)?.k === k) return RFX.get(tid).f;
+  const f = {}; Object.entries(r).forEach(([key, v]) => { if (v && v.n && !v.x && !key.startsWith('+') && key !== v.n.toLowerCase()) f[key] = v.n; });
+  RFX.set(tid, { k, f }); return f;
+}
+export const rosterPos = (tid, n) => { const k = pkey(n); const v = Object.values(rosterOf(tid)).find(x => x && x.n && !x.x && pkey(x.n) === k); return v?.pos || ''; };
+// Players the AI rated for a team (published ratings, with all name fixes) that its roster doesn't cover yet.
+export function rosterNew(tid, season = D.league.season) {
+  const r = rosterOf(tid), known = new Set();
+  Object.entries(r).forEach(([key, v]) => { known.add(pkey(key.replace(/^\+/, ''))); if (v?.n) known.add(pkey(v.n)); });
+  const out = {};
+  D.games.filter(g => g.season === season && (g.home === tid || g.away === tid) && played(g) && !aiPending(g)).sort((a, b) => b.week - a.week).forEach(g =>
+    (aiRecap(g)?.pl || []).filter(p => g[p.s] === tid).forEach(p => { const k = pkey(p.n); if (!known.has(k) && !out[k]) out[k] = { n: p.n, pos: p.pos && p.pos !== '?' ? p.pos : '', w: g.week, gid: g.id }; }));
+  return Object.values(out);
 }
 // Swap any fixed names into a recap's text (full names as they were written).
 export function fixText(t, tids) {
@@ -1885,7 +1915,8 @@ export function teamPlayers(tid, season = D.league.season) {
     if (p.n.length > x.name.length && !x.fixed) x.name = p.n;
     if (fixedName) x.name = p.n;
     if (p.pos && p.pos !== '?') x.pos[p.pos] = (x.pos[p.pos] || 0) + 1;
-    x.games++; if (p.g) x.grades.push(+p.g); if (p.d && x.lines.length < 3) x.lines.push({ w: g.week, l: p.d, gid: g.id, g: +p.g || null });
+    const opp = g[p0.s === 'home' ? 'away' : 'home'];
+    x.games++; if (p.g) x.grades.push(+p.g); if (p.g && x.lines.length < 3) x.lines.push({ w: g.week, l: `${fmtRate(p.g)} rating vs. ${team(opp).abbr || team(opp).name}`, gid: g.id, g: +p.g, opp });
   }));
   // A player first seen by last name only ("Battles") joins the full-name entry ("Jim Battles") once one shows up,
   // as long as only one player on the team has that last name.
