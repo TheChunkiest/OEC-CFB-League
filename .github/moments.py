@@ -397,9 +397,15 @@ def run():
 
     def fix_name(tid, n):
         if not n: return n
-        # the commissioner's name fixes first, then the coach's roster (a name the AI first wrote, confirmed or corrected)
-        F = {**{k: v['n'] for k, v in troster(tid).items() if not v.get('x') and not k.startswith('+')}, **(PN.get(tid) or {})}
-        lo = str(n).strip().lower()
+        # the coach's roster wins (a name the AI first wrote, confirmed or corrected, or a player he confirmed as written),
+        # then the commissioner's name fixes
+        R = {k: v['n'] for k, v in troster(tid).items() if not v.get('x') and not k.startswith('+')}
+        lo, k0 = str(n).strip().lower(), pkey(n)
+        if R.get(lo): return fl(R[lo])
+        for orig, fixed in R.items():
+            if pkey(orig) == k0: return fl(fixed)
+        if any(not v.get('x') and pkey(v['n']) == k0 for v in troster(tid).values()): return fl(n)
+        F = PN.get(tid) or {}
         if F.get(lo): return fl(F[lo])
         k = pkey(n)
         for orig, fixed in F.items():
@@ -676,6 +682,7 @@ def run():
             keep = mine[:5] + [p for p in mine[5:] if p['sc'] < 0][-2:]   # the best five, plus anyone who really hurt his team
             for p in keep:
                 ps = max(p['pos'].items(), key=lambda kv: kv[1])[0] if p['pos'] else ''
+                ps = next((v['pos'] for v in troster(g[side]).values() if not v.get('x') and v.get('pos') in POSITIONS and pkey(v['n']) == pkey(p['n'])), ps)   # his coach's position wins
                 pl.append({'n': p['n'], 's': side, 'u': UNIT_OF.get(ps, 'O'), 'pos': ps or '?', 'g': round(max(1.0, min(10.0, 6 + 0.6 * p['sc'])), 1), 'w': p['w']})
         rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': part.get('model'), 'ok': 1}
         try:
