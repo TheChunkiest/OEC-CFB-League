@@ -1597,14 +1597,14 @@ export function gotwTally(season, week, { includeOpen = false } = {}) {
 }
 
 /* ---------------- Player of the Week ---------------- */
-// Voted during week N for the best player of week N-1 (the week just played), in the same "gotw" collection with
+// Voted during week N for the best player of week N (as its games finish), in the same "gotw" collection with
 // kind 'potw' (doc id p_season_week_uid), so it costs no extra reads. The ballot: the ONE top-rated player from each
 // team that played that week, from the published player ratings (with the commissioner's fixes). A team shows up once
 // its game's ratings are published; a tie on a team goes to the player listed first (the commissioner can re-rate).
 export const potwKey = (tid, name) => tid + '|' + pkey(fixName(tid, name));
 export function potwCandidates(season, week) {
   const out = [];
-  D.games.filter(g => g.season === season && g.week === week && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit && !aiPending(g))
+  D.games.filter(g => g.season === season && g.week === week && ['reg', 'ccg'].includes(g.type || 'reg') && played(g) && !g.forfeit && !aiPending(g))
     .sort((a, b) => (a.playedAt || 0) - (b.playedAt || 0)).forEach(g => ['away', 'home'].forEach(side => {
       const p = ratedOf(g, side)[0], tid = g[side]; if (!p || !tid || !(+p.g > 0)) return;
       const name = fixName(tid, p.n), opp = side === 'home' ? g.away : g.home, won = (side === 'home') === (+g.homeScore > +g.awayScore);
@@ -1624,14 +1624,15 @@ export function potwTally(season, week) {
   return { counts, total: votes.length, top, named };
 }
 
-// The decided winner, frozen onto the league doc when voting closes (at the advance after the vote week).
+// The decided winner, frozen onto the league doc when voting closes (at the advance out of that week).
 export function potwResult(season, week) {
   const t = potwTally(season, week).top; if (!t || !t.name) return null;
   return { season, week, key: t.key, name: t.name, team: t.tid || '', teamName: t.tid ? team(t.tid).name : '', pos: t.pos || '', line: t.note || '', grade: t.grade || 0, gameId: t.gameId || '', votes: t.votes || 0 };
 }
-// Player of the Week voting: during week L (regular season or League Title week) for week L-1's regular-season games.
-export const potwWeek = () => { const L = D.league; return (L.phase === PHASES.REG || L.phase === PHASES.CCG) && L.week >= 1 ? L.week - 1 : null; };
-// The latest decided winner: the frozen one, or (before the league doc has it) the closed tally from two weeks back.
+// Player of the Week voting: for the week we're in (regular season or League Title week). The ballot fills in as that
+// week's games are played and their ratings published; voting closes when the league advances.
+export const potwWeek = () => { const L = D.league; return (L.phase === PHASES.REG || L.phase === PHASES.CCG) && L.week >= 0 ? L.week : null; };
+// The latest decided winner: the frozen one, or (before the league doc has it) last week's closed tally.
 export function potwLast() {
   const L = D.league, s = L.season, P = L.potw;
   if (P && P.season === s && P.name) return P;
@@ -1881,6 +1882,22 @@ function rosterFixes(tid) {
   const f = {}; Object.entries(r).forEach(([key, v]) => { if (v && v.n && !v.x && !key.startsWith('+') && key !== v.n.toLowerCase()) f[key] = v.n; });
   RFX.set(tid, { k, f }); return f;
 }
+// Injuries the coach marked on his roster: inj 'q' (questionable, for the week he set it), 'out' (until back, the week
+// he's expected back, or until cleared) or 'season' (rest of this season). Old marks lapse on their own.
+export const INJ_TXT = { q: 'Questionable', out: 'Out', season: 'Out for the season' };
+export function injuryOf(v, week = D.league.week, season = D.league.season) {
+  if (!v || !v.inj || v.x || !INJ_TXT[v.inj] || v.injS !== season) return null;
+  if (v.inj === 'q' && v.injWk != null && week > v.injWk) return null;
+  if (v.inj === 'out' && v.back != null && week >= v.back) return null;
+  return v.inj;
+}
+export function injuries(tid, week = D.league.week, season = D.league.season) {
+  const order = { season: 0, out: 1, q: 2 };
+  return Object.values(rosterOf(tid)).map(v => ({ ...v, st: injuryOf(v, week, season) })).filter(v => v.st)
+    .sort((a, b) => order[a.st] - order[b.st] || String(a.n).localeCompare(String(b.n)));
+}
+export const injText = v => v.st === 'out' && v.back ? `Out (back ${wkName(v.back)})` : INJ_TXT[v.st];
+export const isOut = (tid, n) => { const k = pkey(n); return injuries(tid).some(v => (v.st === 'out' || v.st === 'season') && pkey(v.n) === k); };
 export const rosterPos = (tid, n) => { const k = pkey(n); const v = Object.values(rosterOf(tid)).find(x => x && x.n && !x.x && pkey(x.n) === k); return v?.pos || ''; };
 // Players the AI rated for a team (published ratings, with all name fixes) that its roster doesn't cover yet.
 export function rosterNew(tid, season = D.league.season) {

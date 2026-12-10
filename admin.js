@@ -5,7 +5,7 @@ import {
 , loadAI, aiPublished, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=141';
+} from './core.js?v=143';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -1035,8 +1035,8 @@ const ACT = {
     const desk = dr.desk.on && dr.desk.text ? { show: true, text: dr.desk.text, ...deskSig() } : { show: false, text: '' };
     if (dr.poll && pollChanged(dr.poll, W)) await put('meta', 'league', { polls: { [pollKey(W + 1)]: dr.poll } });
     const early = last && D.games.find(g => g.season === lg.season && g.type === 'ccg');
-    // Player of the Week voting (for the week before this one) closes with this advance: freeze the winner.
-    const pr = potwResult(lg.season, W - 1); if (pr) await put('meta', 'league', { potw: pr });
+    // Player of the Week voting (for the week we're leaving) closes with this advance: freeze the winner.
+    const pr = potwResult(lg.season, W); if (pr) await put('meta', 'league', { potw: pr });
     if (last) {
       // If the title game was posted early, championship week goes live now: betting stays open and voting opens.
       await put('meta', 'league', { week: W + 1, advancedAt: Date.now(), advExt: 0, phase: PHASES.CCG, bettingOpen: !!early, desk, futures: { ...(lg.futures || {}), open: false }, winTotals: { season: 0, odds: {} }, awards: early ? { open: true, season: lg.season, categories: [], results: [] } : { open: false, season: lg.season, categories: lg.awards?.season === lg.season ? (lg.awards.categories || []) : [] } });
@@ -1105,7 +1105,7 @@ const ACT = {
     await saveScoresAndSettle(games);
     const fin = D.games.find(g => g.id === ccg.id);
     await batch(settleFuturesOps(lg.season, +fin.homeScore > +fin.awayScore ? fin.home : fin.away));
-    const pr = potwResult(lg.season, lg.week - 1); if (pr) await put('meta', 'league', { potw: pr });
+    const pr = potwResult(lg.season, lg.week); if (pr) await put('meta', 'league', { potw: pr });
     await put('meta', 'league', { phase: PHASES.POST, week: ccg.week + 1, bettingOpen: false, desk: deskValue() });
     try { await loadBallots(true); } catch (e) { }
     ST.desk = 'no'; flash('Champion crowned. Awards voting stays open through bowl season; finalize the season when you\'re ready.');

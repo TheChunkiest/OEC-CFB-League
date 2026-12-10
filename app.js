@@ -5,8 +5,8 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, rosterOf, rosterNew, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-} from './core.js?v=141';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, rosterOf, rosterNew, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
+} from './core.js?v=143';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -155,7 +155,19 @@ function readRatings(root) {
 // Coaches: the team's roster for the AI (#roster; the commissioner can open any team's as #roster/<team>). Names,
 // positions and jersey numbers only: they fix how players are named everywhere and the AI uses them when it watches.
 // Ratings stay with the commissioner. New players the AI rated show up first, with a to-do item until confirmed.
-const roRow = (key, v, isNew) => `<div class="ro-row${isNew ? ' ro-new' : ''}" data-key="${esc(key)}"><input class="ro-n" value="${esc(v.n || '')}" placeholder="Name (F. Last or full)" aria-label="Name" autocomplete="off" autocapitalize="words" maxlength="40"><select class="ro-pos" aria-label="Position"><option value="">Pos</option>${POS_LIST.map(x => `<option${(v.pos || '') === x ? ' selected' : ''}>${x}</option>`).join('')}</select><input class="ro-num" value="${esc(v.num ?? '')}" inputmode="numeric" maxlength="2" placeholder="#" aria-label="Jersey number">${isNew ? `<label class="ro-x"><input type="checkbox"> Not on my team</label>` : `<button type="button" class="sm ghost" data-act="roDel" aria-label="Remove from roster">✕</button>`}</div>`;
+// Injury: a status, and for "Out" the week he's expected back (or "not sure"). Shown on previews, team pages and the
+// other coach's scouting report; the AI is told he's not playing.
+const injSel = v => { const L = D.league, st = injuryOf(v), last = Math.max(L.week + 1, ...D.games.filter(g => g.season === L.season).map(g => +g.week || 0)) + 1;
+  return `<div class="ro-inj"><span aria-hidden="true">🩹</span><select class="ro-is" aria-label="Injury">${[['', 'Healthy'], ...Object.entries(INJ_TXT)].map(([k, t]) => `<option value="${k}"${(st || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><select class="ro-back" aria-label="Expected back"${st === 'out' ? '' : ' hidden'}><option value="">Back: not sure</option>${Array.from({ length: Math.max(0, last - L.week) }, (_, i) => L.week + 1 + i).map(w => `<option value="${w}"${st === 'out' && +v.back === w ? ' selected' : ''}>Back ${esc(wkName(w))}</option>`).join('')}</select></div>`; };
+const roRow = (key, v, isNew) => `<div class="ro-row${isNew ? ' ro-new' : ''}${injuryOf(v) ? ' ro-hurt' : ''}" data-key="${esc(key)}"><input class="ro-n" value="${esc(v.n || '')}" placeholder="Name (F. Last or full)" aria-label="Name" autocomplete="off" autocapitalize="words" maxlength="40"><select class="ro-pos" aria-label="Position"><option value="">Pos</option>${POS_LIST.map(x => `<option${(v.pos || '') === x ? ' selected' : ''}>${x}</option>`).join('')}</select><input class="ro-num" value="${esc(v.num ?? '')}" inputmode="numeric" maxlength="2" placeholder="#" aria-label="Jersey number">${isNew ? `<label class="ro-x"><input type="checkbox"> Not on my team</label>` : `<button type="button" class="sm ghost" data-act="roDel" aria-label="Remove from roster">✕</button>${injSel(v)}`}</div>`;
+// A team's injury report, for previews, team pages and scouting (empty when everyone's healthy).
+const injList = tid => injuries(tid).map(v => `${v.pos ? esc(v.pos) + ' ' : ''}<b>${esc(v.n)}</b>${v.num != null ? ` <span class="muted">#${esc(v.num)}</span>` : ''}: <span class="${v.st === 'q' ? 'inj-q' : 'inj-out'}">${esc(injText(v))}</span>`);
+function injuryCard(g) {
+  if (played(g)) return '';
+  const rows = [g.away, g.home].map(tid => [tid, injList(tid)]).filter(([, l]) => l.length);
+  if (!rows.length) return '';
+  return `<div class="card"><h3 style="margin-top:0">🩹 Injury report</h3>${rows.map(([tid, l]) => `<div class="inj-team">${chip(tid, { rank: false })}<ul class="clean small">${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('')}<p class="muted small" style="margin:6px 0 0">Reported by each team's coach.</p></div>`;
+}
 function rosterPage(arg) {
   const me = auth.profile, tid = isCommish() && arg ? arg : me?.teamId;
   if (!tid) return `<div class="card empty">${auth.user ? 'Your account isn\'t linked to a team yet.' : 'Log in as a coach to keep your roster.'}</div>`;
@@ -166,7 +178,7 @@ function rosterPage(arg) {
   return `<div class="card ro" data-tid="${esc(tid)}"><div class="row" style="gap:10px;align-items:center;margin-bottom:6px">${chip(tid, { rank: false })}<span class="muted small">${kept.length} player${kept.length === 1 ? '' : 's'} on file</span></div>
     <p class="muted small" style="margin:0 0 8px">The AI reads names off the broadcast, so it gets some wrong. Confirm each player's name, position and number and it uses them from then on. Ratings are set by the AI and the commissioner.</p>
     ${nw.length ? `<h3 class="ro-h">New from the broadcasts <span class="tag gold">${nw.length}</span></h3><p class="muted small" style="margin:0 0 4px">Fix anything that's wrong and save. Tick “Not on my team” if the AI put someone on the wrong team.</p>${nw.map(p => roRow(p.n.toLowerCase(), { n: p.n, pos: p.pos }, true)).join('')}` : ''}
-    <h3 class="ro-h">${esc(t.name)} roster</h3>${kept.map(([k, v]) => roRow(k, v, false)).join('') || '<p class="muted small" style="margin:4px 0">Nobody yet. Add your key players so the AI knows their names.</p>'}
+    <h3 class="ro-h">${esc(t.name)} roster</h3><p class="muted small" style="margin:0 0 4px">🩹 Mark injuries under each player: they show on game previews and the other coach's scouting report, and the AI knows he's not playing.</p>${kept.map(([k, v]) => roRow(k, v, false)).join('') || '<p class="muted small" style="margin:4px 0">Nobody yet. Add your key players so the AI knows their names.</p>'}
     <div id="roAdd"></div><button type="button" class="sm ghost" data-act="roAdd" style="margin-top:6px">＋ Add a player</button>
     ${gone.length ? `<details class="ro-gone"><summary class="small muted">${gone.length} marked not on your team</summary>${gone.map(([k, v]) => `<div class="small ro-g" data-key="${esc(k)}">${esc(v.n)} <a href="javascript:void 0" data-act="roUndo">Undo</a></div>`).join('')}</details>` : ''}
     <div class="row" style="margin-top:12px"><button class="gold" data-act="roSave">Save roster</button></div></div>`;
@@ -204,9 +216,11 @@ function ratingsPage(arg) {
 function playersToWatch(A, H, s) {
   if (!AI.moms) { loadMoments(); return ''; }
   const one = t => {
-    const p = teamPlayers(t.id, s).filter(x => x.grade && x.grade >= 6.5)[0]; if (!p) return '';
-    const last = p.lines[0] ? `; ${p.games > 1 ? 'last time out, ' : ''}a ${p.lines[0].l} in ${wkName(p.lines[0].w, s)}` : '';
-    return `${t.name}'s top-rated player is ${p.pos ? p.pos + ' ' : ''}${p.name} (${p.games > 1 ? `${fmtRate(p.grade)} average over ${p.games} broadcast games` : `${fmtRate(p.grade)} in his only broadcast game`}${p.games > 1 ? last : ''}).`;
+    const all = teamPlayers(t.id, s).filter(x => x.grade && x.grade >= 6.5), top = all[0], p = all.find(x => !isOut(t.id, x.name));
+    const hurt = top && top !== p ? ` ${t.name} will be without ${top.pos ? top.pos + ' ' : ''}${top.name} (${fmtRate(top.grade)} average), who's out injured.` : '';
+    if (!p) return hurt.trim();
+    const last = p.lines[0] ? `; ${p.games > 1 ? 'last time out, ' : ''}${/^8/.test(p.lines[0].l) ? 'an' : 'a'} ${p.lines[0].l} in ${wkName(p.lines[0].w, s)}` : '';
+    return `${hurt ? hurt.trim() + ' ' : ''}${t.name}'s top-rated ${hurt ? 'healthy ' : ''}player is ${p.pos ? p.pos + ' ' : ''}${p.name} (${p.games > 1 ? `${fmtRate(p.grade)} average over ${p.games} broadcast games` : `${fmtRate(p.grade)} in his only broadcast game`}${p.games > 1 ? last : ''}).`;
   };
   const out = [one(A), one(H)].filter(Boolean);
   return out.length ? 'Players to watch: ' + out.join(' ') : '';
@@ -219,11 +233,12 @@ function scoutCard(t, s = D.league.season) {
   if (!AI.moms) { loadMoments(); return ''; }
   const top = topPlayers(t.id, s), sc = teamScouting(t.id, s), mine = s === D.league.season && (auth.profile?.teamId === t.id || isCommish());
   const ro = mine ? `<a class="small" href="#roster${auth.profile?.teamId === t.id ? '' : '/' + esc(t.id)}">✎ ${auth.profile?.teamId === t.id ? 'Your' : 'Team'} roster for the AI ›</a>` : '';
-  if (!top.O.length && !top.D.length && !sc.length) return ro ? `<div class="card">${ro}</div>` : '';
+  const inj = s === D.league.season ? injList(t.id) : [], injH = inj.length ? `<h4 style="margin:14px 0 6px">🩹 Injury report</h4><ul class="clean small">${inj.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+  if (!top.O.length && !top.D.length && !sc.length) return ro || injH ? `<div class="card">${injH ? injH.replace('margin:14px', 'margin:0') : ''}${ro}</div>` : '';
   const fix = p => isCommish() ? ` <a href="javascript:void 0" class="pedit" data-pname="${esc(t.id)}|${esc(p.name)}" title="Fix this name">✎</a>` : '';
-  const unit = (lbl, ps) => ps.length ? `<h4 class="tp-h">${lbl}</h4><ol class="tp-list">${ps.map(p => `<li><div><b>${esc(shortName(p.name))}</b>${fix(p)}${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${p.lines[0]?.l ? `<div class="muted small">${esc(wkShort(p.lines[0].w, s))}: ${esc(p.lines[0].l)}</div>` : ''}</div><span class="tp-g">${p.games} gm${p.grade ? ` · <b>${p.grade.toFixed(1)}</b>` : ''}</span></li>`).join('')}</ol>` : '';
+  const unit = (lbl, ps) => ps.length ? `<h4 class="tp-h">${lbl}</h4><ol class="tp-list">${ps.map(p => `<li><div><b>${esc(shortName(p.name))}</b>${isOut(t.id, p.name) ? ' <span class="inj-out small">out</span>' : ''}${fix(p)}${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${p.lines[0]?.l ? `<div class="muted small">${esc(wkShort(p.lines[0].w, s))}: ${esc(p.lines[0].l)}</div>` : ''}</div><span class="tp-g">${p.games} gm${p.grade ? ` · <b>${p.grade.toFixed(1)}</b>` : ''}</span></li>`).join('')}</ol>` : '';
   return `<div class="card"><h3 style="margin-top:0">Top players</h3>
-    <div class="tp-grid">${unit('Offense', top.O)}${unit('Defense', top.D)}</div>
+    <div class="tp-grid">${unit('Offense', top.O)}${unit('Defense', top.D)}</div>${injH}
     ${sc.length ? `<h4 style="margin:14px 0 6px">Scouting report</h4><ul class="clean small">${sc.map(x => `<li><span class="muted">${wkShort(x.g.week, x.g.season)}:</span> ${x.good ? `<span class="win">+</span> ${esc(x.good)}` : ''}${x.good && x.bad ? ' ' : ''}${x.bad ? `<span class="loss">−</span> ${esc(x.bad)}` : ''}</li>`).join('')}</ul>` : ''}
     <p class="muted small" style="margin:10px 0 0">From this season's broadcasts and the commissioner's fixes. Ratings are 1.0-10.0 per game, averaged.${ro ? ' ' + ro : ''}</p></div>`;
 }
@@ -891,7 +906,7 @@ const PAGES = {
       <li><b>Player ratings:</b> an AI watches each user-vs-user broadcast and rates the players who stood out from 1.0 to 10.0. Only the rating is shown (no stats, scores or write-ups), and the commissioner checks the names and ratings before they're published on the game page.</li>
       <li><b>Rosters:</b> each coach can confirm his players' names, positions and jersey numbers on his team's roster page (it shows up on his to-do list when the AI finds new players). The AI uses them from then on. Coaches can't change ratings.</li>
       <li><b>Game of the Week:</b> coaches vote during the week before it's played. It gets a +${Math.round((GOTW_BOOST - 1) * 100)}% betting boost.</li>
-      <li><b>Player of the Week:</b> after a week is played, coaches vote for the top-rated player from each team that played. Voting closes when the league advances; most votes wins (a tie goes to the higher rating). <a href="#vote">Go vote →</a></li></ul></div>
+      <li><b>Player of the Week:</b> during each week, coaches vote for the top-rated player from each team that played that week. The ballot fills in as games are played and their ratings are reviewed. Voting closes when the league advances; most votes wins (a tie goes to the higher rating). <a href="#vote">Go vote →</a></li></ul></div>
       ${(L.links || []).length ? `<h2>Links</h2><div class="card"><ul class="clean">${L.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}`;
   },
 
@@ -2382,8 +2397,9 @@ function scoutingReport(g, T, opp, myCoach, oppCoach) {
   if (sg.length >= 2) pts.push(`${esc(opp.abbr || opp.name)} is giving up <b>${pg(sg, opp.id).toFixed(1)} points a game</b> this season.`);
   else { const lg = D.games.filter(x => x.season === s - 1 && played(x) && !x.forfeit && (x.home === opp.id || x.away === opp.id)); if (lg.length >= 3) pts.push(`${esc(opp.abbr || opp.name)} gave up <b>${pg(lg, opp.id).toFixed(1)} a game</b> last season.`); }
   if (T.ovr && opp.ovr) pts.push(`Ratings: ${esc(T.name)} <b>${T.ovr}</b> OVR, ${esc(opp.name)} <b>${opp.ovr}</b>.`);
+  { const inj = injList(opp.id); if (inj.length) pts.push(`🩹 ${esc(opp.abbr || opp.name)} injuries: ${inj.join(', ')}.`); }
   // The opponent's highest-rated players this season (broadcast ratings), by name and average rating only.
-  if (AI.moms) { const tp = teamPlayers(opp.id, s).filter(p => p.grade).slice(0, 2);
+  if (AI.moms) { const tp = teamPlayers(opp.id, s).filter(p => p.grade && !isOut(opp.id, p.name)).slice(0, 2);
     if (tp.length) pts.push(`Highest rated for ${esc(opp.abbr || opp.name)}: ${tp.map(p => `${p.pos ? esc(p.pos) + ' ' : ''}<b>${esc(shortName(p.name))}</b> (${fmtRate(p.grade)} avg${p.games > 1 ? ` over ${p.games} games` : ''})`).join(', ')}.`); }
   if (!pts.length) return '';
   return `<details class="scout" open><summary>Scouting report: ${esc(opp.name)}</summary><ul>${pts.map(t => `<li>${t}</li>`).join('')}</ul><a href="#game/${esc(g.id)}">Full game preview →</a></details>`;
@@ -2411,9 +2427,9 @@ function openBallots() {
 }
 const myPotw = (s, w) => { const me = auth.profile; return me ? D.gotw.find(v => v.kind === 'potw' && v.season === s && v.week === w && v.uid === me.id) : null; };
 const UNIT_NAME = { O: 'Offense', D: 'Defense', ST: 'Special teams' };
-// Player of the Week: voted during week L for week L-1. The ballot is the ONE top-rated player from each team that
-// played (from the published player ratings; a team joins once its game's ratings are published).
-const potwGames = (s, w) => D.games.filter(g => g.season === s && g.week === w && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit);
+// Player of the Week: voted during the week we're in. The ballot is the ONE top-rated player from each team that played
+// that week, filling in as games finish and their ratings are published; voting closes when the league advances.
+const potwGames = (s, w) => D.games.filter(g => g.season === s && g.week === w && ['reg', 'ccg'].includes(g.type || 'reg') && !g.forfeit);
 function potwSection(s, me, canVote) {
   const pw = potwWeek(); if (pw == null) return '';
   const last = potwLast(), lastHtml = last ? `<a class="potw-last" href="${last.gameId ? '#game/' + esc(last.gameId) : '#vote'}"><span aria-hidden="true">🏅</span><span><b>${esc(wkName(last.week, last.season))} winner: ${esc(last.name)}</b><small>${esc(last.teamName || (last.team ? team(last.team).name : ''))}${last.line ? ' · ' + esc(last.line) : ''}${last.votes ? ` · ${last.votes} vote${last.votes === 1 ? '' : 's'}` : ''}</small></span></a>` : '';
@@ -2423,7 +2439,7 @@ function potwSection(s, me, canVote) {
   const byKey = Object.fromEntries(cands.map(c => [c.key, c])), teamsIn = new Set(games.flatMap(g => [g.home, g.away]));
   const ab = id => esc(team(id).abbr || team(id).name), pos = c => c.pos || UNIT_NAME[c.unit] || '';
   const missing = teamsIn.size - cands.length;
-  const intro = `<p class="muted small" style="margin-top:0">The top-rated player from each team that played in ${wn}. ${missing > 0 ? `${cands.length ? `${missing} more team${missing === 1 ? '' : 's'} join` : 'Players show up'} as the commissioner publishes the ratings.` : ''} Voting closes when we advance.</p>`;
+  const intro = `<p class="muted small" style="margin-top:0">The top-rated player from each team that plays in ${wn}. ${missing > 0 ? `${cands.length ? `${cands.length} of ${teamsIn.size} teams are on the ballot so far; the rest join` : 'Players show up'} as games are played and their ratings are reviewed.` : 'Every team is on the ballot.'} Voting closes when we advance.</p>`;
   if (!cands.length) return `<h2 id="potw">Player of the Week · ${wn}</h2><div class="card">${intro}${lastHtml ? `<div class="potw-foot" style="border:0;padding:0">${lastHtml}</div>` : ''}</div>`;
   // Votes so far, most first (a pick whose player was re-rated off the ballot still counts and still shows).
   const voted = Object.keys(tally.counts).sort((a, b) => tally.counts[b] - tally.counts[a] || (byKey[b]?.grade || 0) - (byKey[a]?.grade || 0));
@@ -3214,6 +3230,7 @@ PAGES.game = function (id) {
         <div><span>Moneyline</span><b>${esc(A.abbr)} ${fmtOdds(l.mlAway)}</b><b>${esc(H.abbr)} ${fmtOdds(l.mlHome)}</b></div></div>${l.ttHome != null ? `<p class="muted small" style="margin:6px 0 0;text-align:center">Team totals: <b>${esc(A.abbr)} ${l.ttAway}</b> · <b>${esc(H.abbr)} ${l.ttHome}</b></p>` : ''}`) + (done ? '' : probBar(g, l, done)) : ''}
       ${canBet ? `<button class="gold" data-betgame="${g.week}" style="margin-top:12px">Bet this game${g.type === 'ccg' ? ` · +${Math.round((CCG_BOOST - 1) * 100)}% boost` : isOpener(g) ? ` · +${Math.round((OPENER_BOOST - 1) * 100)}% ML boost` : isGotw ? ` · +${Math.round((GOTW_BOOST - 1) * 100)}% boost` : ''} →</button>` : ''}${ko.ctl}</div>
     ${reportCard(g)}
+    ${injuryCard(g)}
     ${challengeCard(g)}
     ${done ? broadcastCard(g) : ''}
     ${l && !g.forfeit ? winChart(g, A, H) : ''}
@@ -3596,7 +3613,9 @@ document.addEventListener('click', async e => {
       if (!n || n.length < 2 || !/[a-z]/i.test(n)) { if (el.classList.contains('ro-new')) continue; else { if (n) return alert(`“${n}” doesn't look like a name.`); continue; } }
       const key = el.dataset.key || '+' + n.toLowerCase();
       if (el.querySelector('.ro-x input')?.checked) { out[key] = { n, x: 1 }; continue; }
-      out[key] = { n, ...(pos ? { pos } : {}), ...(num !== '' ? { num: +num } : {}) };
+      const is = el.querySelector('.ro-is')?.value || '', back = +(el.querySelector('.ro-back')?.value || 0), was = old[key] || {};
+      const inj = is ? { inj: is, injS: D.league.season, injWk: injuryOf(was) === is ? was.injWk ?? D.league.week : D.league.week, ...(is === 'out' && back ? { back } : {}) } : {};
+      out[key] = { n, ...(pos ? { pos } : {}), ...(num !== '' ? { num: +num } : {}), ...inj };
     }
     box.querySelectorAll('.ro-g').forEach(el => { if (!el.dataset.undo && old[el.dataset.key]) out[el.dataset.key] = old[el.dataset.key]; });
     if (Object.keys(out).length > 80) return alert('That\'s more than 80 players. Remove a few first.');
@@ -3679,6 +3698,7 @@ function potwSync() { const sel = $('#potwSel'); if (!sel) return; potwRow(sel.v
   $$('.potw-board .potw-row').forEach(r => r.classList.toggle('on', r.dataset.potwpick === sel.value)); }
 document.addEventListener('change', e => {
   if (e.target.id === 'potwSel') potwSync();
+  if (e.target.matches('.ro-is')) { const b = e.target.parentNode.querySelector('.ro-back'); b.hidden = e.target.value !== 'out'; e.target.closest('.ro-row').classList.toggle('ro-hurt', !!e.target.value); }
   if (e.target.matches('.kslot .kw')) { const x = e.target.parentNode.querySelector('.kx'); x.hidden = e.target.value !== 'exact'; if (!x.hidden) x.focus(); return; }
   if (e.target.matches('[data-pushpref]')) {
     const prefs = { ...pushDefaults(), ...(pushLocal()?.prefs || {}) };

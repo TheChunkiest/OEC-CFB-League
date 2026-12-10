@@ -2408,3 +2408,11 @@ input.rf-v{width:46px;min-width:46px;padding:0;text-align:center;font-size:16px;
 .rf-flag{font-size:12px;color:#f5b82e;margin:-4px 0 6px}
 .inbox-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .inbox-rs{color:var(--muted)}
+/* Injuries */
+.ro-inj{grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:13px}
+.ro-inj select{font-size:13px;padding:5px 8px;flex:0 1 auto}
+.ro-inj select[hidden]{display:none}
+.ro-hurt{background:rgba(255,78,69,.06)}
+.inj-out{color:#ff8a84;font-weight:700}.inj-q{color:#f5b82e;font-weight:700}
+.inj-team{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)}.inj-team:first-of-type{border-top:0}
+.inj-team ul{margin:2px 0 0;flex:1;min-width:0}
