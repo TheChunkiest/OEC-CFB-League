@@ -1,16 +1,17 @@
-# Rates the players in each game's broadcast with Google Gemini (Flash-Lite first), for the game recaps, team pages,
-# previews, Player of the Week, storylines and OEC 𝕏. Run by the "Game moments" workflow. Needs GEMINI_API_KEY.
+# Rates the players in each game's broadcast with Google Gemini (Flash-Lite first), for the game pages, team pages,
+# previews, Player of the Week and OEC 𝕏. Run by the "Game moments" workflow. Needs GEMINI_API_KEY.
 #
 # What it watches: this season's finished USER vs USER games with a linked broadcast (CPU games and past seasons skipped).
 # The YouTube video must be Public (Google can't open unlisted or private videos).
 #
-# How (version 9, "ratings only"; no stats, scores or timestamped plays any more, since those were too often wrong):
+# How (version 9, "ratings only": the site shows a rating per player and nothing else the AI says about a game; no
+# stats, scores, plays, recaps or notes, since those were too often wrong):
 # 1. Watch: the stream goes to Gemini in 10-minute clips. For each clip it lists the players who stood out, for good or
 #    bad, with a short note on each play (no numbers), using the on-screen name graphics and the commentators.
 # 2. Merge: one entry per player across the clips (names spelled like the commissioner's fixes and the players he
 #    already confirmed this season). Good plays count +1 (+2 if game-changing), bad ones -1 (-2).
-# 3. Rate and write: Gemini rates each team's top five (plus anyone who really hurt his team) from 1 to 10 with a short
-#    note, and writes a recap about who played well and who missed the mark, with no score or stats in it.
+# 3. Rate: Gemini rates each team's top five (plus anyone who really hurt his team) from 1.0 to 10.0 from those notes.
+#    The notes stay in the bot's own file; only the ratings are published.
 # 4. Checks: a name on both teams, or a team with fewer than two players rated, is flagged for the commissioner.
 #    Nothing shows on the site until he publishes it (or, with automatic publishing on, until it passes every check).
 #    He fixes names and ratings on the site's Player ratings page; the top-rated player from each team that played in a
@@ -60,7 +61,6 @@ FPS = 0.5                # one frame every 2 seconds: name graphics stay up long
 RUN_BUDGET = 20 * 60     # stop starting new clips after this long; the next run picks up where this one left off
 REQ_TIMEOUT = 420        # a clip can take Gemini a few minutes; past 7, another model gets it
 START = time.time()
-TEXT_PER_RUN = 3         # recap rewrites per run (text only, no video)
 
 def load(path, default):
     try:
@@ -299,63 +299,45 @@ Reply with JSON only:
 "big" = a play that changed the game (a touchdown, a turnover, a huge gain or stop). If nobody stood out, reply {{"players": []}}."""
 
 
-def rate_prompt(g, ctx, nm, pls, notes, early, rated):
-    side_name = lambda s: nm(g[s])
+def rate_prompt(g, ctx, nm, pls, notes, early):
     def block(side):
         ps = [p for p in pls if p['s'] == side]
-        if not ps: return f"{side_name(side)}: (no players noticed)"
-        if rated:
-            return f"{side_name(side)}:\n" + '\n'.join(f"- {p['n']}{' (' + p['pos'] + ')' if p.get('pos') and p['pos'] != '?' else ''}: rated {p['g']}/10"
-                                                    + (f" — {p['d']}" if p.get('d') else '') for p in ps)
-        return f"{side_name(side)}:\n" + '\n'.join(f"- {p['n']}{' (' + p['pos'] + ')' if p.get('pos') and p['pos'] != '?' else ''}: "
-                                                + '; '.join(('[good] ' if w['good'] else '[bad] ') + ('BIG: ' if w['big'] else '') + w['what'] for w in p['w'][:8]) for p in ps)
-    hs, as_ = int(g['homeScore']), int(g['awayScore'])
-    rat = '' if rated else '"ratings": [{"name": "<as listed>", "rating": <1-10>, "note": "<what he did, under 14 words, no numbers>"}], '
-    winner = nm(g['home']) if hs > as_ else nm(g['away']) if as_ > hs else ''
-    task = ("The commissioner already rated these players (keep his ratings and notes exactly; just write about them)." if rated else
-            "Rate every player listed from 1 to 10 for this game: 6 = solid, 8+ = a standout who swung the game, 4 or lower = missed the mark "
-            "(turnovers, drops, big plays given up). Judge from the plays listed only.")
-    return f"""You write game recaps for an online College Football 27 video game dynasty league's website.
+        if not ps: return f"{nm(g[side])}: (no players noticed)"
+        return f"{nm(g[side])}:\n" + '\n'.join(f"- {p['n']}{' (' + p['pos'] + ')' if p.get('pos') and p['pos'] != '?' else ''}: "
+                                              + '; '.join(('[good] ' if w['good'] else '[bad] ') + ('BIG: ' if w['big'] else '') + w['what'] for w in p['w'][:8]) for p in ps)
+    return f"""You rate players for an online College Football 27 video game dynasty league.
 {ctx}
 {('The game was called early.' if early else '')}
 {notes}
-The players who stood out, from the broadcast (these are the ONLY facts you have about players):
+The players who stood out, from the broadcast:
 {block('away')}
 {block('home')}
-{task}
-Then write a short recap about the PERFORMERS: who played well and who missed the mark, and why it mattered. It can say who won
-({winner or 'it was a tie'}), but it must NOT include any numbers: no score, no yards, no stats, no quarter or clock. Don't invent players,
-plays or quotes. Confident and fun, like a sportswriter. Use the coaches' names and the schools. Never mention AI, streams or video.
-Name players like "J. Williams", or just "Williams" once it's clear who he is.
-Reply with JSON only:
-{{{rat}"headline": "<under 70 characters, no numbers>",
-"recap": ["<paragraph>", "<paragraph>"], "oneliner": "<one sentence, under 30 words, no numbers>",
-"teams": {{"away": {{"good": "<what worked for {side_name('away')}, under 12 words>", "bad": "<where it struggled, under 12 words>"}},
-           "home": {{"good": "<what worked for {side_name('home')}>", "bad": "<where it struggled>"}}}}}}"""
+Rate every player listed for this game from 1.0 to 10.0, with one decimal: 6.0 = solid, 8.0+ = a standout who swung the game,
+4.0 or lower = missed the mark (turnovers, drops, big plays given up). Judge from the plays listed only.
+Reply with JSON only: {{"ratings": [{{"name": "<as listed>", "rating": <1.0-10.0>}}]}}"""
 
 
-def write_text(g, ctx, nm, pls, notes, early, rated, fix=lambda t: t):
-    """Ratings (unless the commissioner already set them), the recap and the team notes, from the players noticed. No numbers."""
-    out = text_call(rate_prompt(g, ctx, nm, pls, notes, early, rated))
-    paras = [no_numbers(fix(x)) for x in (out.get('recap') or [])]
-    paras = [clip_txt(x, 900) for x in paras if len(x) > 40][:3]
-    head = no_numbers(fix(out.get('headline')))
-    if not head or not paras: raise RuntimeError('recap came back empty (or every line had a number in it)')
-    if not rated:
-        by = {}
-        for x in out.get('ratings') or []:
-            if isinstance(x, dict) and x.get('name'): by[pkey(x['name'])] = x
-        for p in pls:
-            x = by.get(pkey(p['n']))
-            r = num((x or {}).get('rating'))
-            if r is not None and 1 <= r <= 10: p['g'] = r
-            nt = no_numbers((x or {}).get('note'))
-            if nt: p['d'] = clip_txt(fix(nt), 90)
-    tn = {}
-    for side in ('away', 'home'):
-        t = (out.get('teams') or {}).get(side) or {}
-        tn[side] = {'good': clip_txt(no_numbers(t.get('good')), 120), 'bad': clip_txt(no_numbers(t.get('bad')), 120)}
-    return {'v': 5, 'h': clip_txt(head, 90), 'p': paras, 'o': clip_txt(no_numbers(fix(out.get('oneliner'))), 260), 'tn': tn}
+def rate(g, ctx, nm, pls, notes, early):
+    """Gemini's 1.0-10.0 rating for each player noticed (a player it skips keeps the rating worked out from his plays)."""
+    out = text_call(rate_prompt(g, ctx, nm, pls, notes, early))
+    by = {pkey(x['name']): x for x in out.get('ratings') or [] if isinstance(x, dict) and x.get('name')}
+    n = 0
+    for p in pls:
+        try: r = float((by.get(pkey(p['n'])) or {}).get('rating'))
+        except (TypeError, ValueError): continue
+        if 1 <= r <= 10: p['g'] = round(r, 1); n += 1
+    if not n: raise RuntimeError('no ratings came back')
+
+
+def ratings_only(r):
+    """What the site gets from a write-up: the rated players and nothing the AI wrote about them."""
+    pl = []
+    for p in (r or {}).get('pl') or []:
+        if isinstance(p, dict) and p.get('n') and p.get('s') in ('home', 'away'):
+            try: gr = round(min(10.0, max(1.0, float(p.get('g') or 6))), 1)
+            except (TypeError, ValueError): gr = 6.0
+            pl.append({'n': p['n'], 's': p['s'], 'u': p.get('u') or 'O', 'pos': p.get('pos') or '?', 'g': gr})
+    return {'v': 6, 'pl': pl}
 
 
 def run():
@@ -388,7 +370,7 @@ def run():
     def save():
         json.dump(state, open('moments.json', 'w'), separators=(',', ':'))
         # ai.json: just what the site shows, so phones download as little as possible. 'clean' = passed every check.
-        pub = {gid: {'at': r['at'], 'clean': bool(r.get('clean')), 'chk': r.get('chk') or {}, **({'r': r['r']} if r.get('r') else {})}
+        pub = {gid: {'at': r['at'], 'clean': bool(r.get('clean')), 'chk': {k: (r.get('chk') or {}).get(k) or [] for k in ('names', 'few')}, 'r': ratings_only(r.get('r'))}
                for gid, r in done.items() if r.get('ver') == VER and r.get('ok')}
         json.dump({'ver': VER, 'games': pub}, open('ai.json', 'w'), separators=(',', ':'))
 
@@ -408,9 +390,16 @@ def run():
         when = {x['id']: x.get('d', 0) for x in vids.get('videos', [])}
         return sorted([x for x in raw if x], key=lambda x: when.get(x, 0))
 
+    def troster(tid):
+        """The team's roster, kept by its coach on the site: {key: {n, pos, num, x}} (x = not on this team)."""
+        r = teams.get(tid, {}).get('roster')
+        return {k: v for k, v in r.items() if isinstance(v, dict) and v.get('n')} if isinstance(r, dict) else {}
+
     def fix_name(tid, n):
         if not n: return n
-        F, lo = PN.get(tid) or {}, str(n).strip().lower()
+        # the commissioner's name fixes first, then the coach's roster (a name the AI first wrote, confirmed or corrected)
+        F = {**{k: v['n'] for k, v in troster(tid).items() if not v.get('x') and not k.startswith('+')}, **(PN.get(tid) or {})}
+        lo = str(n).strip().lower()
         if F.get(lo): return fl(F[lo])
         k = pkey(n)
         for orig, fixed in F.items():
@@ -449,6 +438,8 @@ def run():
         out = {}
         for fixed in (PN.get(tid) or {}).values():
             if fixed: n = fl(fixed); out[n] = (out.get(n, ('?', 0))[0], out.get(n, ('?', 0))[1] + 1)
+        for v in troster(tid).values():   # the coach's roster counts as confirmed, with his positions
+            if not v.get('x'): n = fl(v['n']); out[n] = (v.get('pos') or out.get(n, ('?', 0))[0], out.get(n, ('?', 0))[1] + 2)
         for og in games.values():
             if og['id'] == skip or og.get('season') != cur or tid not in (og.get('home'), og.get('away')): continue
             side_of = 'home' if og['home'] == tid else 'away'
@@ -465,7 +456,9 @@ def run():
         R = roster(g[side], g['id'])
         if not R: return ''
         names = sorted(R.items(), key=lambda kv: -kv[1][1])[:30]
-        return f"{nm(g[side])} players already confirmed this season (use these exact spellings if it's one of them): " + ', '.join(f"{n} ({ps})" if ps and ps != '?' else n for n, (ps, c) in names)
+        num = {fl(v['n']): v.get('num') for v in troster(g[side]).values() if not v.get('x') and isinstance(v.get('num'), int)}
+        tag = lambda n, ps: ', '.join(x for x in ((ps if ps and ps != '?' else ''), (f"#{num[n]}" if n in num else '')) if x)
+        return f"{nm(g[side])} players already confirmed this season (use these exact spellings if it's one of them; jersey numbers help match a player to his name): " + ', '.join(f"{n} ({tag(n, ps)})" if tag(n, ps) else n for n, (ps, c) in names)
 
     def notes_line(g):
         gn = re.sub(r'\s+', ' ', str(g.get('gameNotes') or '')).strip()[:400]
@@ -574,32 +567,10 @@ def run():
         few = [nm(g[s]) for s in ('away', 'home') if sum(1 for p in pl if p['s'] == s) < 2]
         return {'names': names, 'few': few}
 
-    def retouch():
-        """Work that needs no video: write a recap that failed, and rewrite one the commissioner asked for after fixing ratings."""
-        n = 0
-        for gid, rec in done.items():
-            if rec.get('ver') != VER or not rec.get('ok') or gid not in games: continue
-            g, why = games[gid], None
-            if not (rec.get('r') or {}).get('h') and rec.get('rwn', 0) < 6: why = 'the recap was never written'
-            if rcq.get(gid, 0) > (rec.get('rw') or 0) * 1000: why = 'the commissioner asked for a new one from his ratings'
-            if not why or n >= TEXT_PER_RUN: continue
-            e = edit_of(g)
-            pl = e['pl'] if isinstance(e.get('pl'), list) else (rec.get('r') or {}).get('pl') or []
-            pl = [dict(p, n=fix_name(g[p['s']], p['n'])) for p in pl if isinstance(p, dict) and p.get('n') and p.get('s') in ('home', 'away')]
-            n += 1
-            try:
-                r = write_text(g, make_ctx(g), nm, pl, notes_line(g), early(g), True, lambda t: fix_text([g['home'], g['away']], t))
-            except Exception as x:
-                rec['rwn'] = rec.get('rwn', 0) + 1
-                if rec['rwn'] >= 3 and rcq.get(gid, 0) > (rec.get('rw') or 0) * 1000: rec['rw'] = int(NOW)   # stop retrying that request
-                print(f'moments: {gid}: recap not rewritten ({str(x)[:150]})'); continue
-            rec['r'] = {**(rec.get('r') or {}), **{k: r[k] for k in ('h', 'p', 'o', 'tn')}}
-            if not (rec['r'].get('h')): rec['r'].pop('h', None)
-            rec['rw'] = int(NOW); rec.pop('rwn', None)
-            print(f'moments: {gid}: new recap ({why})')
-
     before = json.dumps(state, sort_keys=True)
-    retouch()
+    for rec in done.values():   # write-ups from the first version 9 (with notes and recaps): keep the ratings only
+        if rec.get('ver') == VER and isinstance(rec.get('r'), dict) and rec['r'].get('v') != 6:
+            rec['r'] = ratings_only(rec['r']); rec['clean'] = not (rec.get('chk') or {}).get('names') and not (rec.get('chk') or {}).get('few')
     if not todo:
         # nothing to watch: only save when something changed, so an idle run doesn't commit anything
         if json.dumps(state, sort_keys=True) != before or not os.path.exists('ai.json'): save()
@@ -636,6 +607,11 @@ def run():
                 side = 'away' if tm == ab_a else 'home' if tm == ab_h else None
                 n = rname(g[side], x.get('name'), gid) if side else None
                 if not n: continue
+                if any(v.get('x') and pkey(v['n']) == pkey(n) for v in troster(g[side]).values()):
+                    # his coach says he isn't on that team: the other team, if its roster has him; otherwise skip him
+                    other = 'home' if side == 'away' else 'away'
+                    if not any(not v.get('x') and pkey(v['n']) == pkey(n) for v in troster(g[other]).values()): continue
+                    side = other
                 pos = str(x.get('pos') or '').strip().upper()
                 ws = []
                 for w in (x.get('plays') or [])[:6]:
@@ -690,27 +666,24 @@ def run():
             keep = mine[:5] + [p for p in mine[5:] if p['sc'] < 0][-2:]   # the best five, plus anyone who really hurt his team
             for p in keep:
                 ps = max(p['pos'].items(), key=lambda kv: kv[1])[0] if p['pos'] else ''
-                good = next((w['what'] for w in p['w'] if w['good'] == (p['sc'] >= 0)), p['w'][0]['what'])
-                pl.append({'n': p['n'], 's': side, 'u': UNIT_OF.get(ps, 'O'), 'pos': ps or '?', 'g': max(1, min(10, round(6 + 0.7 * p['sc']))),
-                           'd': good[:1].upper() + good[1:], 'w': p['w']})
+                pl.append({'n': p['n'], 's': side, 'u': UNIT_OF.get(ps, 'O'), 'pos': ps or '?', 'g': round(max(1.0, min(10.0, 6 + 0.6 * p['sc'])), 1), 'w': p['w']})
         rec = {'ver': VER, 'vids': vl, 'at': int(NOW), 'model': part.get('model'), 'ok': 1}
         try:
-            rec['r'] = write_text(g, ctx, nm, pl, notes_line(g), early(g), False, lambda t: fix_text([g['home'], g['away']], t))
-            rec['rw'] = int(NOW)
+            rate(g, ctx, nm, pl, notes_line(g), early(g))
         except Exception as x:
-            print('moments: recap not written yet (tries again next run):', str(x)[:200])
-            rec['r'] = {'v': 5, 'tn': {}}
+            print('moments: Gemini didn\'t rate them, so the ratings come from the plays it noticed:', str(x)[:200])
+        rec['notes'] = {f"{p['s']}|{p['n']}": [w['what'] for w in p['w']][:8] for p in pl}   # the bot's own notes (moments.json only)
         for p in pl: p.pop('w', None)
         pl.sort(key=lambda p: (p['s'] != 'away', -p['g']))
-        rec['r']['pl'] = pl
+        rec['r'] = {'v': 6, 'pl': pl}
         rec['chk'] = checks(g, pl)
-        rec['clean'] = bool(rec['r'].get('h')) and not rec['chk']['names'] and not rec['chk']['few']
+        rec['clean'] = not rec['chk']['names'] and not rec['chk']['few']
         done[gid] = rec
         parts.pop(gid, None); fails.pop(gid, None)
         save()
         c = rec['chk']
         print(f"moments: rated {len(pl)} player(s) for {gid}; " + ('passed every check' if rec['clean'] else 'needs a look before publishing: ' +
-              '; '.join(c['names'] + [f"few players for {t}" for t in c['few']] + ([] if rec['r'].get('h') else ['no recap yet']))))
+              '; '.join(c['names'] + [f"few players for {t}" for t in c['few']])))
         return 'done'
 
     for _, _, _, gid, vl in todo:   # next game in line once one is done (or its video isn't ready), until time runs out
