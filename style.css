@@ -2416,3 +2416,5 @@ input.rf-v{width:46px;min-width:46px;padding:0;text-align:center;font-size:16px;
 .inj-out{color:#ff8a84;font-weight:700}.inj-q{color:#f5b82e;font-weight:700}
 .inj-team{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)}.inj-team:first-of-type{border-top:0}
 .inj-team ul{margin:2px 0 0;flex:1;min-width:0}
+.tp-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.ro-focus{background:rgba(245,184,46,.12);box-shadow:inset 3px 0 0 var(--gold)}

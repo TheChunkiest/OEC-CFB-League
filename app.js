@@ -159,6 +159,7 @@ function readRatings(root) {
 // other coach's scouting report; the AI is told he's not playing.
 const injSel = v => { const L = D.league, st = injuryOf(v), last = Math.max(L.week + 1, ...D.games.filter(g => g.season === L.season).map(g => +g.week || 0)) + 1;
   return `<div class="ro-inj"><span aria-hidden="true">🩹</span><select class="ro-is" aria-label="Injury">${[['', 'Healthy'], ...Object.entries(INJ_TXT)].map(([k, t]) => `<option value="${k}"${(st || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><select class="ro-back" aria-label="Expected back"${st === 'out' ? '' : ' hidden'}><option value="">Back: not sure</option>${Array.from({ length: Math.max(0, last - L.week) }, (_, i) => L.week + 1 + i).map(w => `<option value="${w}"${st === 'out' && +v.back === w ? ' selected' : ''}>Back ${esc(wkName(w))}</option>`).join('')}</select></div>`; };
+const pkeyOf = n => { const w = String(n).toLowerCase().replace(/[^a-z' .-]/g, '').trim().split(/\s+/); return w.length > 1 ? w[0][0] + ' ' + w[w.length - 1] : w[0]; };
 const roRow = (key, v, isNew) => `<div class="ro-row${isNew ? ' ro-new' : ''}${injuryOf(v) ? ' ro-hurt' : ''}" data-key="${esc(key)}"><input class="ro-n" value="${esc(v.n || '')}" placeholder="Name (F. Last or full)" aria-label="Name" autocomplete="off" autocapitalize="words" maxlength="40"><select class="ro-pos" aria-label="Position"><option value="">Pos</option>${POS_LIST.map(x => `<option${(v.pos || '') === x ? ' selected' : ''}>${x}</option>`).join('')}</select><input class="ro-num" value="${esc(v.num ?? '')}" inputmode="numeric" maxlength="2" placeholder="#" aria-label="Jersey number">${isNew ? `<label class="ro-x"><input type="checkbox"> Not on my team</label>` : `<button type="button" class="sm ghost" data-act="roDel" aria-label="Remove from roster">✕</button>${injSel(v)}`}</div>`;
 // A team's injury report, for previews, team pages and scouting (empty when everyone's healthy).
 const injList = tid => injuries(tid).map(v => `${v.pos ? esc(v.pos) + ' ' : ''}<b>${esc(v.n)}</b>${v.num != null ? ` <span class="muted">#${esc(v.num)}</span>` : ''}: <span class="${v.st === 'q' ? 'inj-q' : 'inj-out'}">${esc(injText(v))}</span>`);
@@ -175,6 +176,9 @@ function rosterPage(arg) {
   const t = team(tid), r = rosterOf(tid), nw = rosterNew(tid), ORDER = POS_LIST;
   const kept = Object.entries(r).filter(([, v]) => v && v.n && !v.x).sort(([, a], [, b]) => (ORDER.indexOf(a.pos) + 1 || 99) - (ORDER.indexOf(b.pos) + 1 || 99) || a.n.localeCompare(b.n));
   const gone = Object.entries(r).filter(([, v]) => v && v.x);
+  const fk = UI.roFocus ? pkeyOf(UI.roFocus) : null; UI.roFocus = null;
+  if (fk) requestAnimationFrame(() => { const el = [...document.querySelectorAll('.ro-row')].find(r => pkeyOf(r.querySelector('.ro-n').value) === fk);
+    if (el) { el.classList.add('ro-focus'); el.scrollIntoView({ block: 'center' }); } });
   return `<div class="card ro" data-tid="${esc(tid)}"><div class="row" style="gap:10px;align-items:center;margin-bottom:6px">${chip(tid, { rank: false })}<span class="muted small">${kept.length} player${kept.length === 1 ? '' : 's'} on file</span></div>
     <p class="muted small" style="margin:0 0 8px">The AI reads names off the broadcast, so it gets some wrong. Confirm each player's name, position and number and it uses them from then on. Ratings are set by the AI and the commissioner.</p>
     ${nw.length ? `<h3 class="ro-h">New from the broadcasts <span class="tag gold">${nw.length}</span></h3><p class="muted small" style="margin:0 0 4px">Fix anything that's wrong and save. Tick “Not on my team” if the AI put someone on the wrong team.</p>${nw.map(p => roRow(p.n.toLowerCase(), { n: p.n, pos: p.pos }, true)).join('')}` : ''}
@@ -232,15 +236,17 @@ const shortName = n => { const w = String(n).trim().split(/\s+/); return w.lengt
 function scoutCard(t, s = D.league.season) {
   if (!AI.moms) { loadMoments(); return ''; }
   const top = topPlayers(t.id, s), sc = teamScouting(t.id, s), mine = s === D.league.season && (auth.profile?.teamId === t.id || isCommish());
-  const ro = mine ? `<a class="small" href="#roster${auth.profile?.teamId === t.id ? '' : '/' + esc(t.id)}">✎ ${auth.profile?.teamId === t.id ? 'Your' : 'Team'} roster for the AI ›</a>` : '';
+  const roHref = `#roster${auth.profile?.teamId === t.id ? '' : '/' + esc(t.id)}`;
+  const ro = mine ? `<a class="btn sm gold" href="${roHref}">✎ Edit roster &amp; injuries</a>` : '';
   const inj = s === D.league.season ? injList(t.id) : [], injH = inj.length ? `<h4 style="margin:14px 0 6px">🩹 Injury report</h4><ul class="clean small">${inj.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
-  if (!top.O.length && !top.D.length && !sc.length) return ro || injH ? `<div class="card">${injH ? injH.replace('margin:14px', 'margin:0') : ''}${ro}</div>` : '';
-  const fix = p => isCommish() ? ` <a href="javascript:void 0" class="pedit" data-pname="${esc(t.id)}|${esc(p.name)}" title="Fix this name">✎</a>` : '';
+  if (!top.O.length && !top.D.length && !sc.length) return ro || injH ? `<div class="card">${ro ? `<div class="tp-top"><h3 style="margin:0">Roster</h3>${ro}</div>` : ''}${injH}</div>` : '';
+  // ✎ next to a player opens the roster editor at his row (name, position, number, injury), for his coach or the commissioner
+  const fix = p => mine ? ` <a href="${roHref}" class="pedit" data-rofocus="${esc(p.name)}" title="Edit name, position, number or injury">✎</a>` : '';
   const unit = (lbl, ps) => ps.length ? `<h4 class="tp-h">${lbl}</h4><ol class="tp-list">${ps.map(p => `<li><div><b>${esc(shortName(p.name))}</b>${isOut(t.id, p.name) ? ' <span class="inj-out small">out</span>' : ''}${fix(p)}${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${p.lines[0]?.l ? `<div class="muted small">${esc(wkShort(p.lines[0].w, s))}: ${esc(p.lines[0].l)}</div>` : ''}</div><span class="tp-g">${p.games} gm${p.grade ? ` · <b>${p.grade.toFixed(1)}</b>` : ''}</span></li>`).join('')}</ol>` : '';
-  return `<div class="card"><h3 style="margin-top:0">Top players</h3>
+  return `<div class="card"><div class="tp-top"><h3 style="margin:0">Top players</h3>${ro}</div>
     <div class="tp-grid">${unit('Offense', top.O)}${unit('Defense', top.D)}</div>${injH}
     ${sc.length ? `<h4 style="margin:14px 0 6px">Scouting report</h4><ul class="clean small">${sc.map(x => `<li><span class="muted">${wkShort(x.g.week, x.g.season)}:</span> ${x.good ? `<span class="win">+</span> ${esc(x.good)}` : ''}${x.good && x.bad ? ' ' : ''}${x.bad ? `<span class="loss">−</span> ${esc(x.bad)}` : ''}</li>`).join('')}</ul>` : ''}
-    <p class="muted small" style="margin:10px 0 0">From this season's broadcasts and the commissioner's fixes. Ratings are 1.0-10.0 per game, averaged.${ro ? ' ' + ro : ''}</p></div>`;
+    <p class="muted small" style="margin:10px 0 0">From this season's broadcasts and the commissioner's fixes. Ratings are 1.0-10.0 per game, averaged.</p></div>`;
 }
 // Broadcasts the commissioner filed as "User vs CPU" (games against teams outside the league), on the team's page.
 // Each one belongs to a team AND a season: the season saved when it was filed, else "S2" / "Season 2" in the title,
@@ -3514,6 +3520,7 @@ async function reload() { await loadAll(); refreshProfile(); if (D.league.awards
 
 document.addEventListener('click', async e => {
   const vl = e.target.closest('[data-vidlist]'); if (vl) { e.preventDefault(); showVideoList(vl.dataset.vidlist); return; }
+  const rf = e.target.closest('[data-rofocus]'); if (rf) UI.roFocus = rf.dataset.rofocus;
   const pr = e.target.closest('[data-potwpick]');
   if (pr && !e.target.closest('a')) { const sel = $('#potwSel'); if (!sel || sel.disabled) return; const k = pr.dataset.potwpick;
     if ([...sel.options].some(o => o.value === k)) { sel.value = k; potwSync(); } return; }
