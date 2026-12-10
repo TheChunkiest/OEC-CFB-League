@@ -5,7 +5,7 @@ import {
   gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 } from './core.js?v=146';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
@@ -591,8 +591,8 @@ const PAGES = {
     if (offseason) html += feat;
     html += `<div class="${offseason ? '' : 'grid2'}">${offseason ? '' : `<div><h2>${bowls ? 'Bowl Season Games' : `${esc(weekLabel())} Games`}</h2>${feat}<div class="card matchbox">${bowls ? (games.length ? games.slice().sort((a, b) => played(a) - played(b) || a.week - b.week).map(g => gameCard(g)).join('') : '<div class="empty">No bowl or playoff games posted yet.</div>') : userWk ? weekOrder(games.filter(g => g.id !== gt.game?.id && g.id !== ccgNow?.id)).map(g => gameCard(g)).join('') || `<div class="empty">Only the ${ccgNow && !gt.game ? 'championship game' : 'Game of the Week'} is on the slate.</div>` : '<div class="empty">No user games this week.</div>'}</div></div>`}
       <div><h2>${recap ? `Season ${seasonNum(L.season)} in Review` : bowls ? 'Bowl Season Storylines' : "This Week's Storylines"}</h2><div class="card">${stories.length ? stories.map(st => `<${st.href ? `a href="${esc(st.href)}"` : 'div'} class="story${st.href ? ' link' : ''}"><span class="tag">${esc(st.tag)}</span><h3>${esc(st.title)}</h3><p>${esc((() => { const vs = {}; vary(st.title, vs); return vary(st.body, vs); })())}</p>${st.href ? '<span class="go" aria-hidden="true">›</span>' : ''}</${st.href ? 'a' : 'div'}>`).join('') : '<div class="empty">Storylines appear once games are played.</div>'}</div></div></div>
-      <div class="grid home2 lbpair"><div class="card"><h2>Power Rankings</h2><table class="minilb">${pr.map(x => `<tr><td class="rank">${x.rank}</td><td><span class="lb-full">${chip(x.id)}</span><span class="lb-short">${chip(x.id, { abbr: true })}</span></td><td class="num">${rec(x.rec)}</td><td class="num hide-sm">${mvHtml(x.move)}</td></tr>`).join('')}</table><p><a href="#rankings">Full rankings →</a></p></div>
-      <div class="card"><h2>Betting Leaders</h2>${leaders.length ? `<table class="minilb">${leaders.map((x, i) => `<tr><td class="rank">${i + 1}</td><td class="lb-nm">${esc(x.u.name)}</td><td class="num hide-sm">${x.b.w}-${x.b.l}${x.b.p ? '-' + x.b.p : ''}</td><td class="num"><b class="${x.b.net >= 0 ? 'win' : 'loss'}">${x.b.net >= 0 ? '+' : ''}${x.b.net.toLocaleString()}</b></td></tr>`).join('')}</table>` : '<div class="muted">No coaches linked yet.</div>'}<p><a href="#betting">Place bets →</a></p></div></div>`;
+      <div class="grid home2 lbpair${topPlayersMini(L.season) ? ' lb3' : ''}"><div class="card"><h2>Power Rankings</h2><table class="minilb">${pr.map(x => `<tr><td class="rank">${x.rank}</td><td><span class="lb-full">${chip(x.id)}</span><span class="lb-short">${chip(x.id, { abbr: true })}</span></td><td class="num">${rec(x.rec)}</td><td class="num hide-sm">${mvHtml(x.move)}</td></tr>`).join('')}</table><p><a href="#rankings">Full rankings →</a></p></div>
+      <div class="card"><h2>Betting Leaders</h2>${leaders.length ? `<table class="minilb">${leaders.map((x, i) => `<tr><td class="rank">${i + 1}</td><td class="lb-nm">${esc(x.u.name)}</td><td class="num hide-sm">${x.b.w}-${x.b.l}${x.b.p ? '-' + x.b.p : ''}</td><td class="num"><b class="${x.b.net >= 0 ? 'win' : 'loss'}">${x.b.net >= 0 ? '+' : ''}${x.b.net.toLocaleString()}</b></td></tr>`).join('')}</table>` : '<div class="muted">No coaches linked yet.</div>'}<p><a href="#betting">Place bets →</a></p></div>${topPlayersMini(L.season)}</div>`;
     return html;
   },
 
@@ -727,7 +727,7 @@ const PAGES = {
     }).join('');
     return grids;
   },
-  stats() { return statsBoard(S()) + playmakersCard(S()); },
+  stats() { return statsBoard(S()) + ratingsBoard(S()); },
   teams() { return PAGES.history(); },
 
   team(id) {
@@ -871,12 +871,21 @@ const PAGES = {
       const games = awardGames(s), coaches = awardCoaches();
       const field = d => {
         const v = P[d.key];
-        if (d.type === 'player') return `<div class="awrow"><input data-aw="${d.key}" data-awf="name" value="${esc(v?.name || '')}" placeholder="Player name" autocomplete="off" maxlength="40" ${dis} aria-label="${esc(d.label)} player name">${teamSel(d.key, v?.team || '', 'Team')}</div>`;
+        if (d.type === 'player') {
+          const typed = `<input data-aw="${d.key}" data-awf="name" value="${esc(v?.name || '')}" placeholder="Player name" autocomplete="off" maxlength="40" ${dis} aria-label="${esc(d.label)} player name">${teamSel(d.key, v?.team || '', 'Team')}`;
+          // The season's rating leaders for this award as quick picks (MVP: everyone; OPOY: offense; DPOY: defense),
+          // with "Someone else" for a player who wasn't rated. Either way the ballot saves a name and a team.
+          const cands = awardCands(s, d.key).filter(c => confTeams.some(t => t.id === c.tid));
+          if (!cands.length) return `<div class="awrow">${typed}</div>`;
+          const hit = v?.name ? cands.find(c => c.tid === v.team && sameName(c.name, v.name)) : null, other = !!v?.name && !hit;
+          return `<div class="aw-pl"><select data-awpick="${d.key}" ${dis} aria-label="${esc(d.label)}"><option value="">Pick a player</option><optgroup label="Highest rated this season">${cands.map(c => `<option value="${esc(c.tid + '|' + c.name)}"${hit === c ? ' selected' : ''}>${esc(shortName(c.name))} (${esc(team(c.tid).abbr || team(c.tid).name)}${c.pos ? ' ' + esc(c.pos) : ''}) · ${fmtRate(c.avg)} avg, ${c.games} gm</option>`).join('')}</optgroup><optgroup label="Not listed"><option value="__other"${other ? ' selected' : ''}>Someone else (type the name)</option></optgroup></select>
+            <div class="awrow aw-other"${other ? '' : ' hidden'}>${typed}</div></div>`;
+        }
         if (d.type === 'team') return teamSel(d.key, v || '', 'Pick a team');
         if (d.type === 'game') return `<select data-aw="${d.key}" ${dis} aria-label="${esc(d.label)}"><option value="">Pick a game</option>${games.map(g => `<option value="${esc(g.id)}" ${v === g.id ? 'selected' : ''}>${esc(awardGameLabel(g))}</option>`).join('')}</select>`;
         return `<select data-aw="${d.key}" ${dis} aria-label="${esc(d.label)}"><option value="">Pick a coach</option>${coaches.map(c => `<option ${v === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
       };
-      html += `<div class="card awballot"><p class="muted small" style="margin-top:0">Type in player names and pick their team; pick from the lists for the rest. Skip any you're not sure about. You can change your ballot until voting closes after bowl season.</p>
+      html += `<div class="card awballot"><p class="muted small" style="margin-top:0">For the player awards, pick from the season's highest-rated players (by their broadcast ratings) or choose “Someone else” and type the name and team; pick from the lists for the rest. Skip any you're not sure about. You can change your ballot until voting closes after bowl season.</p>
         ${AWARD_DEFS.map(d => `<div class="awcat"><h3>${d.key === 'coty' ? '🏅 ' : ''}${esc(d.label)}</h3>${field(d)}</div>`).join('')}
         ${canVote ? `<button data-act="ballot" style="margin-top:12px">${ballot.id ? 'Update ballot' : 'Submit ballot'}</button>` : ''} <span id="bmsg" class="muted"></span></div>`;
     }
@@ -2631,18 +2640,50 @@ function statsBoard(s) {
     ${tip ? `<span class="muted small">${esc(tip)}</span>` : ''}</div>
     <div class="tablewrap" style="margin-top:8px"><table class="tsboard"><tr><th>#</th><th>Team</th><th class="hide-sm">Record</th><th class="num sortable" data-tsflip="1">${esc(label)} ${UI.tsFlip ? '▲' : '▼'}</th></tr>${rows}</table></div>${seasonTrend(s, key, label, dir0)}</div>`;
 }
-// Stats page: the league's top-rated players this season, from the published broadcast ratings (and the commissioner's
-// fixes): average rating per game, weighted toward players rated in more games. Players link to their team page.
-function playmakersCard(s) {
-  if (!AI.moms) { loadMoments(); return ''; }
+// Player ratings leaders (Stats page, and the top 5 on Home): every rated player this season from the published
+// broadcast ratings, with his average, best game and games rated.
+function ratingLeaders(s) {
+  if (!AI.moms) { loadMoments(); return []; }
   const tids = [...new Set(D.games.filter(g => g.season === s && played(g)).flatMap(g => [g.home, g.away]))];
-  const all = tids.flatMap(tid => teamPlayers(tid, s).filter(p => p.grade).map(p => ({ ...p, tid })));
-  if (!all.length) return '';
-  const score = p => p.grade * Math.min(p.games, 3) / 3 + Math.min(p.games, 3) * 0.05;
-  const list = all.sort((a, b) => score(b) - score(a) || b.games - a.games || a.name.localeCompare(b.name)).slice(0, 8);
-  return `<div class="card"><h3 style="margin-top:0">Top-rated players</h3><ul class="aistars pm-list">${list.map(x => { const t = team(x.tid);
-    return `<li><i class="sw" style="background:${esc(teamColor(t))}"></i><div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(x.name))}</b></a> <span class="muted small">${esc(t.abbr || t.name)}${x.pos ? ' · ' + esc(x.pos) : ''}</span>${x.lines[0]?.l ? `<div class="muted small">${esc(wkShort(x.lines[0].w, s))}: ${esc(x.lines[0].l)}</div>` : ''}</div><span class="pm-r">${rateChip(Math.round(x.grade * 10) / 10)}<small class="muted">${x.games} gm</small></span></li>`; }).join('')}</ul>
-    <p class="muted small" style="margin:10px 0 0">Average rating (1.0-10.0) from this season's user-vs-user broadcasts the commissioner has published. Each team's top players are on its team page.</p></div>`;
+  return tids.flatMap(tid => teamPlayers(tid, s).filter(p => p.grade).map(p => ({ ...p, tid, avg: Math.round(p.grade * 10) / 10, best: Math.max(...p.grades) })))
+    .sort((a, b) => b.avg - a.avg || b.games - a.games || a.name.localeCompare(b.name));
+}
+// Season awards: the rating leaders for MVP (everyone), Offensive (offense) and Defensive (defense) Player of the Year,
+// ranked by average rating pulled toward a solid 6.0 by two imaginary games, so a player rated well over many games
+// beats one great game. Top 10.
+function awardCands(s, key) {
+  const u = { opoy: 'O', dpoy: 'D' }[key], score = p => (p.avg * p.games + 6 * 2) / (p.games + 2);
+  return ratingLeaders(s).filter(p => !u || p.u === u).sort((a, b) => score(b) - score(a) || b.avg - a.avg).slice(0, 10);
+}
+const PL_POS = [['', 'All'], ['QB', 'QB'], ['RB', 'RB'], ['WR', 'WR'], ['TE', 'TE'], ['OL', 'OL'], ['DL', 'DL'], ['LB', 'LB'], ['DB', 'DB'], ['KP', 'K/P']];
+const posIn = (k, p) => !k || (k === 'DB' ? ['CB', 'S', 'FS', 'SS'].includes(p) : k === 'KP' ? ['K', 'P'].includes(p) : k === 'DL' ? ['DL', 'DE', 'DT'].includes(p) : p === k);
+// Stats page: the ratings leaderboard. Pick a team (or the whole league), a position, and sort by average, best game
+// or games rated. Shows the top 10, with "Show all".
+function ratingsBoard(s) {
+  const every = ratingLeaders(s); if (!every.length) return '';
+  const st = UI.pl ||= { team: '', pos: '', sort: 'avg', all: false };
+  const teams = [...new Set(every.map(p => p.tid))].sort((a, b) => team(a).name.localeCompare(team(b).name));
+  if (st.team && !teams.includes(st.team)) st.team = '';
+  const inTeam = every.filter(p => !st.team || p.tid === st.team), pos = PL_POS.filter(([k]) => !k || inTeam.some(p => posIn(k, p.pos)));
+  if (!pos.some(([k]) => k === st.pos)) st.pos = '';
+  const key = { avg: p => p.avg, best: p => p.best, gp: p => p.games }[st.sort] || (p => p.avg);
+  const list = inTeam.filter(p => posIn(st.pos, p.pos)).sort((a, b) => key(b) - key(a) || b.avg - a.avg || b.games - a.games || a.name.localeCompare(b.name));
+  const shown = st.all ? list : list.slice(0, 10);
+  const th = (k, l) => `<th class="num sortable${st.sort === k ? ' on' : ''}" data-plsort="${k}">${l}${st.sort === k ? ' ▼' : ''}</th>`;
+  const title = st.team ? `${team(st.team).name} players` : 'League leaders';
+  return `<div id="plBoard"><h2>Player Ratings</h2><div class="card">
+    <div class="pl-top"><select data-plteam aria-label="Team"><option value="">Whole league</option>${teams.map(id => `<option value="${esc(id)}"${id === st.team ? ' selected' : ''}>${esc(team(id).name)}</option>`).join('')}</select><span class="muted small">${list.length} player${list.length === 1 ? '' : 's'}</span></div>
+    <div class="wp-row pl-pos" role="group" aria-label="Position">${pos.map(([k, l]) => `<button class="fchip${k === st.pos ? ' on' : ''}" data-plpos="${k}">${l}</button>`).join('')}</div>
+    <h3 class="pl-h">${esc(title)}${st.pos ? ` · ${esc(PL_POS.find(x => x[0] === st.pos)[1])}` : ''}</h3>
+    ${shown.length ? `<div class="tablewrap"><table class="tsboard plboard"><tr><th>#</th><th>Player</th>${th('avg', 'Avg')}${th('best', 'Best')}${th('gp', 'Gm')}</tr>${shown.map((p, i) => { const t = team(p.tid);
+      return `<tr><td class="rank muted">${i + 1}</td><td><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(p.name))}</b></a>${isOut(t.id, p.name) ? ' <span class="inj-out small">out</span>' : ''}<div class="muted small">${chip(t.id, { abbr: true, rank: false })}${p.pos ? ' ' + esc(p.pos) : ''}</div></td><td class="num">${rateChip(p.avg)}</td><td class="num">${fmtRate(p.best)}</td><td class="num">${p.games}</td></tr>`; }).join('')}</table></div>` : '<p class="muted small">No rated players at that position yet.</p>'}
+    ${list.length > 10 ? `<button class="sm ghost" data-plall style="margin-top:8px">${st.all ? 'Show top 10' : `Show all ${list.length}`}</button>` : ''}
+    <p class="muted small" style="margin:10px 0 0">Ratings (1.0-10.0) from this season's user-vs-user broadcasts, once they're published. Tap a column to sort.</p></div></div>`;
+}
+// Home: the league's top 5 by average rating (only once there are ratings).
+function topPlayersMini(s) {
+  const top = ratingLeaders(s).slice(0, 5); if (!top.length) return '';
+  return `<div class="card lb-wide"><h2>Top Players</h2><table class="minilb">${top.map((p, i) => `<tr><td class="rank">${i + 1}</td><td class="lb-nm"><a class="plink" href="#team/${esc(p.tid)}">${esc(shortName(p.name))}</a> <span class="muted small">${esc(team(p.tid).abbr || team(p.tid).name)}${p.pos ? ' · ' + esc(p.pos) : ''}</span></td><td class="num">${rateChip(p.avg)}</td></tr>`).join('')}</table><p><a href="#stats/players">All player ratings →</a></p></div>`;
 }
 const UNIT_D = { DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', FS: 'D', SS: 'D' };
 // Stats page graph: the stat picked above, week by week through this season, one line per league coach. It shows up
@@ -3391,8 +3432,8 @@ function route() {
     if (back) st.pop(); else st.push(location.hash);
     if (st.length > 40) st.splice(0, st.length - 40);
     const first = route.last == null; route.last = location.hash;
-    const f = page === 'odds' && arg && document.getElementById('odds-' + arg) || page === 'vote' && arg === 'awards' && document.getElementById('awards-ballot') || page === 'vote' && arg === 'picks' && document.getElementById('picks') || page === 'vote' && arg === 'potw' && document.getElementById('potw');
-    if (f) requestAnimationFrame(() => f.scrollIntoView({ block: page === 'vote' ? 'start' : 'center' }));
+    const f = page === 'odds' && arg && document.getElementById('odds-' + arg) || page === 'vote' && arg === 'awards' && document.getElementById('awards-ballot') || page === 'vote' && arg === 'picks' && document.getElementById('picks') || page === 'vote' && arg === 'potw' && document.getElementById('potw') || page === 'stats' && arg === 'players' && document.getElementById('plBoard');
+    if (f) requestAnimationFrame(() => f.scrollIntoView({ block: page === 'vote' || page === 'stats' ? 'start' : 'center' }));
     else if (back && mem[location.hash] != null) { const y = mem[location.hash]; window.scrollTo(0, y); requestAnimationFrame(() => window.scrollTo(0, y)); }
     else if (!first) window.scrollTo(0, 0);
   }
@@ -3570,6 +3611,10 @@ document.addEventListener('click', async e => {
   const lx = e.target.closest('[data-livex]');
   if (lx) { try { localStorage.setItem('oecLiveDismissed', lx.dataset.livex); } catch (err) { /* ignore */ } showLive(); return; }
   const tf = e.target.closest('[data-tsflip]'); if (tf) { UI.tsFlip = !UI.tsFlip; route(); return; }
+  const plb = e.target.closest('[data-plpos],[data-plsort],[data-plall]');
+  if (plb && $('#plBoard')) { const st = UI.pl ||= { team: '', pos: '', sort: 'avg', all: false };
+    if (plb.dataset.plpos != null) { st.pos = plb.dataset.plpos; st.all = false; } else if (plb.dataset.plsort) st.sort = plb.dataset.plsort; else st.all = !st.all;
+    $('#plBoard').outerHTML = ratingsBoard(S()); return; }
   const tt = e.target.closest('[data-tt]'); if (tt) { const id = tt.dataset.tt; UI.tt = { ...(UI.tt || {}), [id]: tt.getAttribute('aria-expanded') !== 'true' }; const y = scrollY; route(); scrollTo(0, y); return; }
   const lm = e.target.closest('[data-more]'); if (lm) { UI.more = { ...(UI.more || {}), [lm.dataset.more]: true }; const y = scrollY; route(); scrollTo(0, y); return; }
   const gb = e.target.closest('[data-gbf]'); if (gb) { const id = gb.dataset.gbg, f = { ...((UI.gbf || {})[id] || {}), [gb.dataset.gbf]: gb.dataset.gbv }; if (gb.dataset.gbf === 'team' && f.type === 'total') f.type = ''; UI.gbf = { ...(UI.gbf || {}), [id]: f }; const y = scrollY; route(); scrollTo(0, y); return; }
@@ -3740,6 +3785,13 @@ function potwSync() { const sel = $('#potwSel'); if (!sel) return; potwRow(sel.v
   $$('.potw-board .potw-row').forEach(r => r.classList.toggle('on', r.dataset.potwpick === sel.value)); }
 document.addEventListener('change', e => {
   if (e.target.id === 'potwSel') potwSync();
+  if (e.target.matches('[data-awpick]')) { const k = e.target.dataset.awpick, v = e.target.value, box = e.target.parentNode.querySelector('.aw-other'),
+      nm = $(`[data-aw="${k}"][data-awf="name"]`), tm = $(`[data-aw="${k}"][data-awf="team"]`);
+    box.hidden = v !== '__other';
+    if (v === '__other') { nm.value = ''; tm.value = ''; nm.focus(); }
+    else if (!v) { nm.value = ''; tm.value = ''; }
+    else { const i = v.indexOf('|'); tm.value = v.slice(0, i); nm.value = v.slice(i + 1); } }
+  if (e.target.matches('[data-plteam]')) { const st = UI.pl ||= { team: '', pos: '', sort: 'avg', all: false }; st.team = e.target.value; st.all = false; $('#plBoard').outerHTML = ratingsBoard(S()); }
   if (e.target.matches('.ro-is')) { const b = e.target.parentNode.querySelector('.ro-back'); b.hidden = e.target.value !== 'out'; e.target.closest('.ro-row').classList.toggle('ro-hurt', !!e.target.value); }
   if (e.target.matches('.kslot .kw')) { const x = e.target.parentNode.querySelector('.kx'); x.hidden = e.target.value !== 'exact'; if (!x.hidden) x.focus(); return; }
   if (e.target.matches('[data-pushpref]')) {
