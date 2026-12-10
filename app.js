@@ -90,7 +90,7 @@ function ratingsBlock(g, A, H) {
   const r = aiRecap(g); if (!r || !(r.pl || []).length) return '';
   const col = (side, t) => { const ps = ratedOf(g, side); if (!ps.length) return '';
     return `<div class="rt-col"><div class="rt-h">${chip(t.id, { rank: false })}</div><ul class="rt-list">${ps.map(p => `<li>${rateChip(p.g)}<div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(playerName(t.id, g.season, p.n)))}</b></a>${p.pos && p.pos !== '?' ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}</div></li>`).join('')}</ul></div>`; };
-  return `<h4 class="aistars-h">Player ratings</h4><div class="rt-grid">${col('away', A)}${col('home', H)}</div>${aiProvisional(g) ? '<p class="muted small rt-prov">⏳ The coaches checked the names. The commissioner hasn\'t reviewed these ratings yet, so they may change.</p>' : ''}`;
+  return `<div class="rt-grid">${col('away', A)}${col('home', H)}</div>${aiProvisional(g) ? '<p class="muted small rt-prov">⏳ The coaches checked the names. The commissioner hasn\'t reviewed these ratings yet, so they may change.</p>' : ''}`;
 }
 function aiExtras(g, A, H) {
   const rec = AI.moms?.games?.[g.id], commish = isCommish(), hidden = (D.league.momHide || {})[g.id] || [];
@@ -239,18 +239,17 @@ function ratingsPage(arg) {
     <div class="card small rf-ballot">🏅 <b>Player of the Week ballot:</b> ${ballot || '<span class="muted">nobody yet. A team joins once its game\'s ratings are published.</span>'}</div>
     ${cards}`;
 }
-// Game preview: each team's top-rated player this season (from the broadcast ratings), with his latest rating.
-function playersToWatch(A, H, s) {
+// Game preview: Players to watch, its own card right after the preview. Each team's two highest-rated healthy players
+// this season (broadcast ratings) with their average and latest rating, and who's out injured among its best.
+function playersWatchCard(A, H, s) {
   if (!AI.moms) { loadMoments(); return ''; }
-  const one = t => {
-    const all = teamPlayers(t.id, s).filter(x => x.grade && x.grade >= 6.5), top = all[0], p = all.find(x => !isOut(t.id, x.name));
-    const hurt = top && top !== p ? ` ${t.name} will be without ${top.pos ? top.pos + ' ' : ''}${top.name} (${fmtRate(top.grade)} average), who's out injured.` : '';
-    if (!p) return hurt.trim();
-    const last = p.lines[0] ? `; ${p.games > 1 ? 'last time out, ' : ''}${/^8/.test(p.lines[0].l) ? 'an' : 'a'} ${p.lines[0].l} in ${wkName(p.lines[0].w, s)}` : '';
-    return `${hurt ? hurt.trim() + ' ' : ''}${t.name}'s top-rated ${hurt ? 'healthy ' : ''}player is ${p.pos ? p.pos + ' ' : ''}${p.name} (${p.games > 1 ? `${fmtRate(p.grade)} average over ${p.games} broadcast games` : `${fmtRate(p.grade)} in his only broadcast game`}${p.games > 1 ? last : ''}).`;
+  const col = t => {
+    const all = teamPlayers(t.id, s).filter(x => x.grade), ok = all.filter(x => !isOut(t.id, x.name)).slice(0, 2), hurt = all.slice(0, 3).filter(x => isOut(t.id, x.name));
+    if (!ok.length && !hurt.length) return '';
+    return `<div class="rt-col"><div class="rt-h">${chip(t.id, { rank: false })}</div><ul class="rt-list">${ok.map(p => `<li>${rateChip(Math.round(p.grade * 10) / 10)}<div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(p.name))}</b></a>${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}<div class="muted small">${p.games > 1 ? `${fmtRate(p.grade)} average over ${p.games} games${p.lines[0] ? ` · last: ${esc(p.lines[0].l)} (${esc(wkShort(p.lines[0].w, s))})` : ''}` : p.lines[0] ? `${esc(p.lines[0].l)} (${esc(wkShort(p.lines[0].w, s))})` : ''}</div></div></li>`).join('')}</ul>${hurt.length ? `<p class="small" style="margin:4px 0 0">🩹 ${hurt.map(p => `<span class="inj-out">${esc(shortName(p.name))}</span> (${fmtRate(p.grade)} avg) is out`).join(', ')}.</p>` : ''}</div>`;
   };
-  const out = [one(A), one(H)].filter(Boolean);
-  return out.length ? 'Players to watch: ' + out.join(' ') : '';
+  const a = col(A), h = col(H);
+  return a || h ? `<div class="card"><h3 style="margin-top:0">Players to watch</h3><div class="rt-grid">${a}${h}</div><p class="muted small" style="margin:8px 0 0">Highest-rated healthy players this season, from the broadcast ratings (1.0-10.0).</p></div>` : '';
 }
 // "Taylor Coleman" -> "T. Coleman"; a last name alone stays as is. (Recaps and previews keep full names.)
 const shortName = n => { const w = String(n).trim().split(/\s+/); return w.length < 2 ? w[0] : `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}`; };
@@ -2514,15 +2513,20 @@ function todoCard(me, T) {
   if (L.awards?.open) { const v = D.ballots.some(b => b.season === s && b.uid === me.id);
     add('#vote/awards', I.trophy, '#f5b82e', v ? 'Awards ballot is in' : 'Vote for the season awards', v ? 'You can change it until voting closes after bowl season' : 'Voting closes after bowl season', v); }
   const nw = L.week + 1, nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg') : [];
-  if (nextG.length > 1) { const v = D.gotw.some(x => !x.kind && x.season === s && x.week === nw && x.uid === me.id);
-    add('#vote', I.vote, '#43c97e', v ? `Game of the Week vote is in` : `Vote for ${wkName(nw)}'s Game of the Week`, v ? `You can change it until we advance to ${wkName(nw)}` : `${nextG.length} games to choose from`, v); }
+  // Voting: Game of the Week (next week's games) and Player of the Week (this week's players) in one item.
+  { const gOpen = nextG.length > 1, gV = gOpen && D.gotw.some(x => !x.kind && x.season === s && x.week === nw && x.uid === me.id);
+    const pw = potwWeek(), pOpen = pw != null && potwGames(s, pw).length > 0, pN = pOpen ? potwCandidates(s, pw).length : 0, pV = pOpen && !!myPotw(s, pw);
+    const left = [gOpen && !gV ? 'Game' : '', pN && !pV ? 'Player' : ''].filter(Boolean);
+    if (gOpen || pOpen) add(gOpen && !gV ? '#vote' : '#vote/potw', I.vote, '#43c97e',
+      left.length ? `Vote for ${left.join(' and ')} of the Week` : 'Your votes are in',
+      [gOpen ? (gV ? 'Game of the Week ✓' : `Game: ${nextG.length} games to choose from`) : '', pOpen ? (pV ? 'Player of the Week ✓' : pN ? `Player: ${pN} on the ballot so far` : 'Player of the Week ballot fills in as games are reviewed') : ''].filter(Boolean).join(' · '),
+      !left.length && (!pOpen || pV)); }
   { const pw = potwWeek();
     if (AI.moms) { const rv = coachReviews(T.id); if (rv.length) { const g0 = rv[0], o = team(g0.home === T.id ? g0.away : g0.home);
       add('#review/' + g0.id, I.star, '#6fa8ff', rv.length === 1 ? `Review your players from ${wkName(g0.week)} vs ${o.abbr || o.name}` : `Review your players from ${rv.length} games`, 'Check the AI got their names, positions and numbers right', false); } }
     if (AI.moms && !coachReviews(T.id).length) { const nn = rosterNew(T.id).length; if (nn) add('#roster', I.star, '#6fa8ff', `Confirm ${nn} new player${nn === 1 ? '' : 's'} on your roster`, 'Names, positions and numbers help the AI get them right', false); }
     if (isCommish() && AI.moms) { const q = aiQueue(); if (q.length) add('#ratings', I.star, '#f5b82e', `${q.length} game${q.length === 1 ? '' : 's'} of player ratings to check`, 'Fix names and ratings, then publish', false); }
-    const n = pw != null ? potwCandidates(s, pw).length : 0;
-    if (n) { const v = !!myPotw(s, pw); add('#vote/potw', I.star, '#f5b82e', v ? 'Player of the Week vote is in' : `Vote for ${wkName(pw)}'s Player of the Week`, v ? 'You can change it until we advance' : `${n} top-rated player${n === 1 ? '' : 's'} on the ballot`, v); } }
+  }
   if (L.bettingOpen) {
     const board = D.games.filter(x => x.season === s && x.week === L.week && !played(x) && lineOf(x) && !x.locked && x.home !== T.id && x.away !== T.id), op = board.find(isOpener);
     const n = D.wagers.filter(w => !w.deleted && w.uid === me.id && w.season === s && w.week === L.week).length;
@@ -3045,9 +3049,6 @@ PAGES.game = function (id) {
       if (c) lead.push(c);
     }
     paras.push(lead.join(' '));
-    // The highest-rated players (published broadcast ratings only), by name and rating and nothing else.
-    { const tops = [[w, w.id === g.home ? 'home' : 'away'], [lo, lo.id === g.home ? 'home' : 'away']].map(([t, sd]) => [t, ratedOf(g, sd)[0]]).filter(([, p]) => p && p.g);
-      if (tops.length) paras.push(`${tops.length === 2 ? 'Highest rated' : 'Highest rated on the night'}: ${tops.map(([t, p]) => `${p.pos && p.pos !== '?' ? p.pos + ' ' : ''}${p.n} (${fmtRate(p.g)}) for ${t.name}`).join(', and ')}.`); }
     if (chr) paras.push(chr.winner === chx.from
       ? pick([`⚔️ ${chx.fromName} put ${chA} Crackers on this one before kickoff and challenged ${chx.toName} to match it. ${chx.toName} did, and now ${chx.toName} is paying up.`, `⚔️ The side bet: ${chx.fromName} challenged ${chx.toName} for ${chA} Crackers, and called it. That's ${chA} Crackers changing hands.`])
       : pick([`⚔️ ${chx.fromName} challenged ${chx.toName} for ${chA} Crackers before this one. ${chx.toName} accepted, won, and gets to collect.`, `⚔️ ${chx.fromName} picked the wrong coach to challenge. ${chx.toName} took the ${chA}-Cracker bet and cashed it.`]));
@@ -3188,7 +3189,6 @@ PAGES.game = function (id) {
     const picked = shuffle(F.map(f => [f[0] + rng() * 30, f[1]])).sort((x, y) => y[0] - x[0]).slice(0, 5 + Math.floor(rng() * 2)).map(f => f[1]);
     const half = Math.ceil(picked.length / 2);
     if (picked.length) { paras.push(picked.slice(0, half).join(' ')); if (picked.length > half) paras.push(picked.slice(half).join(' ')); }
-    const pw = playersToWatch(A, H, s); if (pw) paras.push(pw);
     // The Hub's take: a light, clearly-opinion pick based on the line, with a little personality.
     if (l && p && l.total) {
       const hs = Math.round((l.total - l.spread) / 2), as = Math.round((l.total + l.spread) / 2), sp = Math.abs(l.spread);
@@ -3268,8 +3268,8 @@ PAGES.game = function (id) {
     ${l && !g.forfeit ? winChart(g, A, H) : ''}
     ${(() => { const air = done ? aiRecap(g) : null; if (done && !AI.moms) loadMoments();
       const extras = done && !g.forfeit ? aiExtras(g, A, H) : '', edited = aiEditOf(g)?.p?.length;
-      if (air && air.h && (air.p || []).length) return `<div class="card gp-story">${aiReview(g)}<h2 class="gp-title">${esc(air.h)}</h2>${air.p.map(t => `<p>${esc(t)}</p>`).join('')}${extras}${edited ? '' : '<p class="aifoot">Recap written by AI from the broadcast.</p>'}</div>`;
-      return `<div class="card gp-story">${done ? aiReview(g) : ''}<h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}${extras}</div>`; })()}
+      const rv = done ? aiReview(g) : '', rate = extras || rv ? `<div class="card gp-rate">${rv}<h3 style="margin-top:0">Player ratings</h3>${extras.startsWith('<div class="rt-grid">') ? extras : `<p class="muted small" style="margin:0">No ratings yet for this game.</p>${extras}`}</div>` : '';
+      return `<div class="card gp-story"><h2 class="gp-title">${esc(title)}</h2>${(() => { const vs = {}; return paras.map(t => `<p>${esc(vary(t, vs))}</p>`).join(''); })()}</div>${done ? rate : playersWatchCard(A, H, g.season)}`; })()}
 
     ${trends.length ? `<div class="card"><h3 style="margin-top:0">${done ? 'Trends going in' : 'Trends to watch'}</h3><ul class="clean gp-trends">${trends.slice(0, 6).map(t => `<li>${t}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3 style="margin-top:0">Tale of the tape</h3><p class="muted small" style="margin-top:0">${done ? 'How the teams stacked up going in. ' : ''}<span class="tb">✓ Green</span> = the edge in that category, <span class="tw">red</span> = behind.</p><div class="tablewrap"><table class="gp-tape">
