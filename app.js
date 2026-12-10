@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-} from './core.js?v=146';
+} from './core.js?v=147';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -944,7 +944,7 @@ const PAGES = {
       <li><b>Player ratings:</b> an AI watches each user-vs-user broadcast and rates the players who stood out from 1.0 to 10.0. Only the rating is shown (no stats, scores or write-ups), and the commissioner checks the names and ratings before they're published on the game page.</li>
       <li><b>Rosters:</b> each coach can confirm his players' names, positions and jersey numbers on his team's roster page (it shows up on his to-do list when the AI finds new players). The AI uses them from then on. Coaches can't change ratings.</li>
       <li><b>Game of the Week:</b> coaches vote during the week before it's played. It gets a +${Math.round((GOTW_BOOST - 1) * 100)}% betting boost.</li>
-      <li><b>Player of the Week:</b> during each week, coaches vote for the top-rated player from each team that played that week. The ballot fills in as games are played and their ratings are reviewed. Voting closes when the league advances; most votes wins (a tie goes to the higher rating). <a href="#vote">Go vote →</a></li></ul></div>
+      <li><b>Player of the Week:</b> during each week, coaches vote for the top-rated player from each team that played that week. The ballot fills in as games are played and their ratings are reviewed. Voting closes when the league advances; most votes wins (a tie goes to the higher rating), and the winner's coach earns the ⚡ Player of the Week accolade. <a href="#vote">Go vote →</a></li></ul></div>
       ${(L.links || []).length ? `<h2>Links</h2><div class="card"><ul class="clean">${L.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}`;
   },
 
@@ -2533,6 +2533,9 @@ function todoCard(me, T) {
   { const pw = potwWeek();
     if (AI.moms) { const rv = coachReviews(T.id); if (rv.length) { const g0 = rv[0], o = team(g0.home === T.id ? g0.away : g0.home);
       add('#review/' + g0.id, I.star, '#6fa8ff', rv.length === 1 ? `Review your players from ${wkName(g0.week)} vs ${o.abbr || o.name}` : `Review your players from ${rv.length} games`, 'Check the AI got their names, positions and numbers right', false); } }
+    // A fresh season (or a new coach): ask for his key players and numbers so the AI knows them from the first game.
+    { const kept = Object.values(rosterOf(T.id)).filter(v => v && v.n && !v.x).length;
+      if (kept < 3 && !(AI.moms && (coachReviews(T.id).length || rosterNew(T.id).length))) add('#roster', I.star, '#6fa8ff', 'Add your key players and their numbers', 'Names, positions and jersey numbers help the AI get them right from your first game', false); }
     if (AI.moms && !coachReviews(T.id).length) { const nn = rosterNew(T.id).length; if (nn) add('#roster', I.star, '#6fa8ff', `Confirm ${nn} new player${nn === 1 ? '' : 's'} on your roster`, 'Names, positions and numbers help the AI get them right', false); }
     if (isCommish() && AI.moms) { const q = aiQueue(); if (q.length) add('#ratings', I.star, '#f5b82e', `${q.length} game${q.length === 1 ? '' : 's'} of player ratings to check`, 'Fix names and ratings, then publish', false); }
   }

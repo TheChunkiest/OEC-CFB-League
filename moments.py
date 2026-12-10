@@ -255,7 +255,8 @@ def text_call(prompt):
 NAME_RULES = ("NAMES: write players as first initial + last name, the way the game's on-screen graphics show them: \"J. Williams\". "
               "Use a name only if you can read it in a graphic or clearly hear the commentators say it; if you're not sure who it was, leave "
               "that player out (a missing player is much better than a wrong name). This is a video game dynasty several seasons in: the "
-              "rosters are made-up players, NOT the real-life players at these schools.")
+              "rosters are made-up players, NOT the real-life players at these schools. JERSEY NUMBERS: give his number too when you can read "
+              "it on his jersey or a graphic (\"num\"); if you can read the number but not the name, give the number and use null for the name.")
 POSITIONS = {'QB', 'RB', 'FB', 'WR', 'TE', 'OL', 'DL', 'DE', 'DT', 'LB', 'CB', 'S', 'K', 'P'}
 UNIT_OF = {'QB': 'O', 'RB': 'O', 'FB': 'O', 'WR': 'O', 'TE': 'O', 'OL': 'O', 'DL': 'D', 'DE': 'D', 'DT': 'D', 'LB': 'D', 'CB': 'D', 'S': 'D', 'K': 'ST', 'P': 'ST'}
 NUM = re.compile(r'\d')
@@ -264,6 +265,12 @@ NUM = re.compile(r'\d')
 def num(v):
     try: return int(str(v).strip())
     except Exception: return None
+
+
+def num_of(v):
+    """A jersey number Gemini read (0-99), or None."""
+    m = re.match(r'^\s*#?\s*(\d{1,2})\s*$', str(v if v is not None else ''))
+    return int(m.group(1)) if m else None
 
 
 def clip_txt(v, n):
@@ -294,7 +301,7 @@ Ignore menus, loading screens, other games and the stream's overlay.
 {NAME_RULES}
 Write NO numbers anywhere: no yards, no scores, no stats, no times.
 Reply with JSON only:
-{{"players": [{{"name": "F. Last", "team": "{ab_a}|{ab_h}", "pos": "<QB, RB, WR, TE, OL, DL, LB, CB, S, K, P or null>",
+{{"players": [{{"name": "F. Last or null", "num": <jersey number or null>, "team": "{ab_a}|{ab_h}", "pos": "<QB, RB, WR, TE, OL, DL, LB, CB, S, K, P or null>",
 "plays": [{{"good": true|false, "big": true|false, "what": "<what he did, under 12 words, no numbers>"}}]}}]}}
 "big" = a play that changed the game (a touchdown, a turnover, a huge gain or stop). If nobody stood out, reply {{"players": []}}."""
 
@@ -622,6 +629,11 @@ def run():
                 tm = str(x.get('team') or '').strip().upper()
                 side = 'away' if tm == ab_a else 'home' if tm == ab_h else None
                 n = rname(g[side], x.get('name'), gid) if side else None
+                # A jersey number that matches exactly one player on his coach's roster names him (the coach's info wins)
+                num = num_of(x.get('num'))
+                if side and num is not None:
+                    hits = [v for v in troster(g[side]).values() if not v.get('x') and v.get('num') == num]
+                    if len(hits) == 1: n = fl(hits[0]['n'])
                 if not n: continue
                 if any(v.get('x') and pkey(v['n']) == pkey(n) for v in troster(g[side]).values()):
                     # his coach says he isn't on that team: the other team, if its roster has him; otherwise skip him

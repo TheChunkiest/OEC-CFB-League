@@ -2,10 +2,10 @@ import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
   team, teamColor, teamColor2, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
   orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, potwResult, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
-, loadAI, aiPublished, aiByCommish, coachesReviewed, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
+, loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=146';
+} from './core.js?v=147';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -390,18 +390,16 @@ function momentsCard() {
   const needNote = [];
   const fixes = Object.entries(L().pnames || {}).flatMap(([tid, F]) => Object.entries(F || {}).filter(([, v]) => v).map(([k, v]) => ({ tid, k, v })));
   return head + `<span class="muted small">${ok.length} of ${games.length} done${review.length ? ` · <b style="color:#f5b82e">${review.length} to review</b>` : ''}${wait.length ? ` · ${wait.length} waiting` : ''}${bad.length ? ` · <span class="loss">${bad.length} problem${bad.length === 1 ? '' : 's'}</span>` : ''}</span></summary>
-    <p class="muted small">This season's user-vs-user finals with a linked broadcast (CPU games and past seasons are skipped). Gemini watches each broadcast in 10-minute clips for the players who stood out, good or bad (names from the on-screen graphics and the commentators), then rates each team's top players from 1.0 to 10.0. Only the ratings are published: no stats, scores, notes or AI recaps. Up to 7.5 hours of video a day, Google's free limit (${used.toFixed(1)} used today, Pacific time); it never bills. Names in the game notes help it. <a href="index.html#ratings" target="_blank">Open the Player ratings page ›</a></p>
+    <p class="muted small" style="margin-bottom:4px">${used.toFixed(1)} of 7.5 hours of video used today (Pacific time).</p>
+    <details><summary class="small muted">How it works</summary><p class="muted small">This season's user-vs-user finals with a linked broadcast (CPU games and past seasons are skipped). Gemini watches each broadcast in 10-minute clips for the players who stood out, good or bad (names from the on-screen graphics and the commentators), then rates each team's top players from 1.0 to 10.0. Only the ratings are published: no stats, scores, notes or AI recaps. Up to 7.5 hours of video a day, Google's free limit (${used.toFixed(1)} used today, Pacific time); it never bills. Names in the game notes help it. <a href="index.html#ratings" target="_blank">Open the Player ratings page ›</a></p></details>
     <div class="kickrow" style="margin:8px 0"><span class="small">Publish automatically when a game passes every check <span class="muted">(otherwise each one waits for you)</span></span><span class="row">${[[true, 'On'], [false, 'Off']].map(([v, t]) => `<button class="sm${!!L().momAuto === v ? ' gold' : ' ghost'}" data-act="momAuto" data-on="${v ? 1 : 0}">${t}</button>`).join('')}</span></div>
-    ${review.length ? `<h4>Needs your review</h4><p class="muted small" style="margin-top:0">Only you can see these. Fix names and ratings on the <a href="index.html#ratings" target="_blank">Player ratings page</a>, or publish from here.</p>
-      ${review.map(g => { const r = done[g.id], is = issues(r); return `<div class="mom-row"><div class="small">${link(g)} <span class="muted">· ${(r.r?.pl || []).length} player${(r.r?.pl || []).length === 1 ? '' : 's'} rated${g.aiEdit?.v === 9 ? ' · edited' : ''}</span>
-        <div class="${r.clean ? 'win' : 'loss'}">${r.clean ? '✓ passed every check' : is.map(x => '⚠ ' + esc(x)).join('<br>') || 'check it'}</div></div><button class="sm${r.clean ? ' gold' : ' ghost'}" data-act="momPub" data-gid="${esc(g.id)}">Publish</button></div>`; }).join('')}
-      ${cleanRev.length > 1 ? `<button class="sm gold" style="margin-top:8px" data-act="momPubAll">Publish all ${cleanRev.length} that passed every check</button>` : ''}` : ''}
+    ${review.length ? `<div class="mom-row" style="border-top:0"><div class="small"><b style="color:#f5b82e">${review.length} game${review.length === 1 ? '' : 's'} waiting on you</b>${cleanRev.length ? ` <span class="muted">· ${cleanRev.length} passed every check</span>` : ''}<div class="muted">Check names and ratings on the Player ratings page. Games both coaches checked go live and are finalized at the next advance.</div></div><a class="btn sm gold" href="index.html#ratings" target="_blank">Review ›</a></div>
+      ${cleanRev.length > 1 ? `<button class="sm ghost" style="margin-top:6px" data-act="momPubAll">Publish all ${cleanRev.length} that passed every check</button>` : ''}` : `<p class="small" style="margin:6px 0"><a href="index.html#ratings" target="_blank">Open the Player ratings page ›</a></p>`}
     ${needNote.length ? `<h4>Add a note</h4>${needNote.map(g => `<div class="small" style="padding:4px 0">${link(g)} <span class="muted">· ${vidsOfGame(g).length} broadcasts and no game notes. If the game was restarted and the scores added up, say so in its notes (✎ Edit on the game page), or the AI reads it as one game that carried on.</span></div>`).join('')}` : ''}
     ${bad.length ? `<h4>Problems</h4>${bad.map(g => { const f = fails[g.id]; return `<div class="small" style="padding:6px 0;border-top:1px solid var(--line)">${link(g)}<div class="muted">Last try ${when(f.last)}${gaveUp(f) ? ' · <b>stopped trying</b>: tap “Redo from the video” on the game page to try again' : ' · will retry on its own'}</div><div class="vreason">${failTxt(f)}</div></div>`; }).join('')}` : ''}
-    ${wait.length ? `<h4>Waiting (in order)</h4>${wait.slice(0, 15).map((g, i) => `<div class="small" style="padding:4px 0">${i === 0 ? '<b>Next:</b> ' : ''}${link(g)}${stage(g) ? ` <span class="muted">· ${stage(g)}</span>` : ''}${redo[g.id] && done[g.id] ? ' <span class="muted">· redo requested</span>' : ''}${rescored(g) ? ' <span class="muted">· score changed, redoing</span>' : done[g.id] && !redo[g.id] ? ' <span class="muted">· broadcast changed</span>' : ''}${fails[g.id]?.busy ? ' <span class="muted">· Gemini was busy, retrying</span>' : ''}</div>`).join('')}${wait.length > 15 ? `<div class="muted small">+ ${wait.length - 15} more</div>` : ''}<p class="muted small" style="margin:6px 0 0">About 4 hour-long games fit in a day's video allowance.</p>` : ''}
-    ${ok.length - review.length ? `<h4>Published</h4>${ok.filter(live).map(g => { const r = done[g.id], hid = (L().momHide || {})[g.id] || []; return `<div class="small" style="padding:4px 0">${link(g)} <span class="muted">· ${(r.r?.pl || []).length} player${(r.r?.pl || []).length === 1 ? '' : 's'} · ${hid.includes('recap') ? 'ratings hidden' : 'live'}${g.aiEdit?.v === 9 ? ' · edited' : ''}</span></div>`; }).join('')}` : ''}
+    ${wait.length ? `<h4>Waiting (next ${Math.min(5, wait.length)} of ${wait.length})</h4>${wait.slice(0, 5).map((g, i) => `<div class="small" style="padding:4px 0">${i === 0 ? '<b>Next:</b> ' : ''}${link(g)}${stage(g) ? ` <span class="muted">· ${stage(g)}</span>` : ''}${redo[g.id] && done[g.id] ? ' <span class="muted">· redo requested</span>' : ''}${rescored(g) ? ' <span class="muted">· score changed, redoing</span>' : done[g.id] && !redo[g.id] ? ' <span class="muted">· broadcast changed</span>' : ''}${fails[g.id]?.busy ? ' <span class="muted">· Gemini was busy, retrying</span>' : ''}</div>`).join('')}${wait.length > 15 ? `<div class="muted small">+ ${wait.length - 15} more</div>` : ''}<p class="muted small" style="margin:6px 0 0">About 4 hour-long games fit in a day's video allowance.</p>` : ''}
     ${noVid.length ? `<p class="muted small" style="margin-top:10px">${noVid.length} user-vs-user final${noVid.length === 1 ? ' has' : 's have'} no broadcast linked, so the AI skips ${noVid.length === 1 ? 'it' : 'them'}: ${noVid.slice(0, 6).map(g => glabel(g)).join(', ')}${noVid.length > 6 ? '…' : ''}. Link ${noVid.length === 1 ? 'it' : 'them'} under YouTube broadcasts.</p>` : ''}
-    ${fixes.length ? `<h4>Name fixes</h4><p class="muted small" style="margin-top:0">Used on every game and taught to the AI. Add them on the Player ratings page, in a game's ✎ Edit, or with ✎ next to a player on a team page.</p>${fixes.map(f => `<div class="mom-row small"><span>${esc(team(f.tid).abbr || team(f.tid).name)}: <s class="muted">${esc(f.k)}</s> → <b>${esc(f.v)}</b></span><button class="sm ghost" data-act="pnameDel" data-tid="${esc(f.tid)}" data-k="${esc(f.k)}" aria-label="Remove this fix">✕</button></div>`).join('')}` : ''}
+    ${fixes.length ? `<details style="margin-top:10px"><summary class="small"><b>Commissioner name fixes</b> <span class="muted">(${fixes.length}; coaches' rosters come first)</span></summary><p class="muted small" style="margin-top:0">Used on every game and taught to the AI. Add them on the Player ratings page, in a game's ✎ Edit, or with ✎ next to a player on a team page.</p>${fixes.map(f => `<div class="mom-row small"><span>${esc(team(f.tid).abbr || team(f.tid).name)}: <s class="muted">${esc(f.k)}</s> → <b>${esc(f.v)}</b></span><button class="sm ghost" data-act="pnameDel" data-tid="${esc(f.tid)}" data-k="${esc(f.k)}" aria-label="Remove this fix">✕</button></div>`).join('')}</details>` : ''}
     ${!games.length ? '<p class="muted small">No finished games have a linked broadcast yet.</p>' : ''}</details>`;
 }
 function broadcastCard() {
@@ -539,6 +537,13 @@ function inboxCard() {
     : `<div class="card inbox inbox-clear"><span>✅</span> <b>Nothing needs you right now.</b> <span class="muted small">Reported scores, player ratings to check and missing broadcasts show up here.</span>${restore ? ' ' + restore : ''}</div>`}</div>`;
 }
 // Async loads (ai.json, videos.json) refresh just the inbox and the tab count, so nothing typed below gets wiped.
+// Each advance makes the coach-checked ratings final (as if the commissioner marked them checked), so the inbox only
+// keeps games with a real problem. He can still edit or unpublish any of them later.
+async function finalizeChecked(season) {
+  if (!AI.moms) { try { await loadAI(); } catch (e) { return; } }
+  const ids = D.games.filter(g => g.season === season && aiProvisional(g)).map(g => g.id);
+  if (ids.length) await batch(ids.map(id => ({ op: 'set', col: 'games', id, data: { aiOk: true, aiPubAt: Date.now() } })));
+}
 // Saves the cleared keys, keeping only ones still in the inbox (so the list never grows past what's there now).
 async function saveInboxHide(keys) {
   const live = new Set(inboxItems().map(x => x.k)), h = inboxHidden(), out = {};
@@ -1036,7 +1041,8 @@ const ACT = {
     if (dr.poll && pollChanged(dr.poll, W)) await put('meta', 'league', { polls: { [pollKey(W + 1)]: dr.poll } });
     const early = last && D.games.find(g => g.season === lg.season && g.type === 'ccg');
     // Player of the Week voting (for the week we're leaving) closes with this advance: freeze the winner.
-    const pr = potwResult(lg.season, W); if (pr) await put('meta', 'league', { potw: pr });
+    const pr = potwResult(lg.season, W); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [W]: pr } } });
+    await finalizeChecked(lg.season);
     if (last) {
       // If the title game was posted early, championship week goes live now: betting stays open and voting opens.
       await put('meta', 'league', { week: W + 1, advancedAt: Date.now(), advExt: 0, phase: PHASES.CCG, bettingOpen: !!early, desk, futures: { ...(lg.futures || {}), open: false }, winTotals: { season: 0, odds: {} }, awards: early ? { open: true, season: lg.season, categories: [], results: [] } : { open: false, season: lg.season, categories: lg.awards?.season === lg.season ? (lg.awards.categories || []) : [] } });
@@ -1072,6 +1078,9 @@ const ACT = {
     if (missing.length && !confirm(`${missing.length} game(s) have no score. Advance anyway? Wagers on them stay open.`)) return;
     await saveScoresAndSettle(games);
     const desk = deskValue();
+    // Player of the Week for the week we're leaving closes here too, and coach-checked ratings become final.
+    const pr = potwResult(lg.season, W); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [W]: pr } } });
+    await finalizeChecked(lg.season);
     if (W >= lg.finalWeek) {
       const early = D.games.find(g => g.season === lg.season && g.type === 'ccg');
       if (poll && pollChanged(poll, W)) await put('meta', 'league', { polls: { [pollKey(W + 1)]: poll } });
@@ -1105,7 +1114,8 @@ const ACT = {
     await saveScoresAndSettle(games);
     const fin = D.games.find(g => g.id === ccg.id);
     await batch(settleFuturesOps(lg.season, +fin.homeScore > +fin.awayScore ? fin.home : fin.away));
-    const pr = potwResult(lg.season, lg.week); if (pr) await put('meta', 'league', { potw: pr });
+    const pr = potwResult(lg.season, lg.week); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [lg.week]: pr } } });
+    await finalizeChecked(lg.season);
     await put('meta', 'league', { phase: PHASES.POST, week: ccg.week + 1, bettingOpen: false, desk: deskValue() });
     try { await loadBallots(true); } catch (e) { }
     ST.desk = 'no'; flash('Champion crowned. Awards voting stays open through bowl season; finalize the season when you\'re ready.');

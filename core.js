@@ -1174,6 +1174,7 @@ export const ACCOLADES = [
   { k: 'hang50', i: '🔥', n: 'Hang 50', d: 'Scored 50 or more', v: 50, who: 'coach' },
   { k: 'streak', i: '📈', n: 'Hot streak', d: 'Every 3 wins in a row', v: 150, who: 'coach' },
   { k: 'gotw', i: '⭐', n: 'Game of the Week win', d: 'Won the voted Game of the Week', v: 150, who: 'coach' },
+  { k: 'potw', i: '⚡', n: 'Player of the Week', d: 'Your player was voted Player of the Week', v: 100, who: 'coach' },
   { k: 'bowl', i: '🥣', n: 'Bowl win', d: 'Won a bowl game', v: 250, who: 'coach' },
   { k: 'title', i: '🏟️', n: 'Title game', d: 'Played in the League Title game', v: 400, who: 'coach' },
   { k: 'champ', i: '🏆', n: 'League Champion', d: 'Won the League Title game', v: 1000, who: 'coach' },
@@ -1198,7 +1199,7 @@ export const passStart = () => +(D.league.passStart || D.league.season);
 const NO_ACC = { total: 0, n: 0, list: [] };
 export function accolades(uid, season = D.league.season) {
   if (+season < passStart()) return NO_ACC;
-  const key = [D.games.length, D.wagers.length, D.history.length, D.picks.length, D.gotw.filter(v => !v.kind).length, D.users.length, JSON.stringify(D.league.accVals || {}), D.league.week, D.league.polls ? Object.keys(D.league.polls).length : 0,
+  const key = [D.games.length, D.wagers.length, D.history.length, D.picks.length, D.gotw.filter(v => !v.kind).length, D.users.length, JSON.stringify(D.league.accVals || {}), JSON.stringify(potwWins(season)), D.league.week, D.league.polls ? Object.keys(D.league.polls).length : 0,
     D.games.reduce((t, g) => t + (g.playedAt || 0), 0), D.wagers.reduce((t, w) => t + (w.settledAt || 0), 0)].join('|');
   if (accCache.key !== key) accCache = { key, out: {} };
   const ck = uid + '|' + season; if (accCache.out[ck]) return accCache.out[ck];
@@ -1227,6 +1228,9 @@ export function accolades(uid, season = D.league.season) {
       if (g.type === 'ccg') add('champ', at, g.id, wk);
       run++; if (run % 3 === 0) add('streak', at, g.id, wk, `${run} straight`);
     });
+    // Player of the Week: his team's player won the coaches' vote that week
+    Object.entries(potwWins(season)).forEach(([wk, p]) => { if (p && p.team && D.games.some(g => g.season === season && g.week === +wk && ((g.home === p.team && isMe(coachOf(g, 'home'))) || (g.away === p.team && isMe(coachOf(g, 'away'))))))
+      add('potw', (D.games.find(g => g.season === season && g.week === +wk && (g.home === p.team || g.away === p.team))?.playedAt) || 0, p.gameId || null, +wk, `${wkName(+wk, season)}: ${p.name}`); });
     const h = D.history.find(x => x.season === season);
     if (h) (h.awards || []).forEach(a => {
       const def = AWARD_DEFS.find(d => d.label === a.award); if (!def) return;
@@ -1628,6 +1632,13 @@ export function potwTally(season, week) {
 export function potwResult(season, week) {
   const t = potwTally(season, week).top; if (!t || !t.name) return null;
   return { season, week, key: t.key, name: t.name, team: t.tid || '', teamName: t.tid ? team(t.tid).name : '', pos: t.pos || '', line: t.note || '', grade: t.grade || 0, gameId: t.gameId || '', votes: t.votes || 0 };
+}
+// Every Player of the Week winner of a season: { week: result }, frozen at each advance (league.potwBy), plus the
+// latest one if it was frozen before winners were kept by week.
+export function potwWins(season) {
+  const L = D.league, out = { ...((L.potwBy || {})[season] || {}) };
+  if (L.potw && L.potw.season === season && L.potw.week != null && !out[L.potw.week]) out[L.potw.week] = L.potw;
+  return out;
 }
 // Player of the Week voting: for the week we're in (regular season or League Title week). The ballot fills in as that
 // week's games are played and their ratings published; voting closes when the league advances.
