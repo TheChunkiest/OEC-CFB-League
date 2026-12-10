@@ -1,5 +1,15 @@
 {
- "live": false,
+ "live": true,
+ "videoId": "z1G2kHn6-p4",
+ "url": "https://www.youtube.com/watch?v=z1G2kHn6-p4",
+ "title": "OEC CFB League S4 W6 #8 Liberty @ FIU",
+ "streams": [
+  {
+   "videoId": "z1G2kHn6-p4",
+   "url": "https://www.youtube.com/watch?v=z1G2kHn6-p4",
+   "title": "OEC CFB League S4 W6 #8 Liberty @ FIU"
+  }
+ ],
  "notified": "hGGpGWeUogg",
  "notifiedIds": [
   "dG3RW1qdo3E",
@@ -12,5 +22,6 @@
   "4fkxNN88yoo",
   "pM-wowIQG_4",
   "hGGpGWeUogg"
- ]
+ ],
+ "checkedAt": 1796944128674
 }
