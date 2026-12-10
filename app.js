@@ -2,11 +2,11 @@ import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
   resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
-  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiPlays, aiEditOf, PLAY_ICON, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
+  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
-, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, accolades, ACCOLADES, accVal
-} from './core.js?v=137';
+, curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, rateBand, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
+} from './core.js?v=139';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -17,7 +17,7 @@ const HUBS = [
   ['pass', 'Pass', 'M12 2l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 15.4 6.7 18.4l1.2-6L3.4 8.3l6-.7z', []],
   ['betting', 'Betting', 'M4 7h16v10H4zM12 10v4M9 12h6', [['betting', 'Sportsbook'], ['mybets', 'My Bets'], ['odds', 'Odds & Trends']]],
   ['account', 'Account', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', []]];
-const HUB_OF = { schedule: 'league', game: 'league', mybets: 'betting', odds: 'betting', standings: 'league', rankings: 'league', teams: 'league', stats: 'league', team: 'league', coach: 'league', vote: 'league', history: 'league', rules: 'league' };
+const HUB_OF = { ratings: 'league', schedule: 'league', game: 'league', mybets: 'betting', odds: 'betting', standings: 'league', rankings: 'league', teams: 'league', stats: 'league', team: 'league', coach: 'league', vote: 'league', history: 'league', rules: 'league' };
 // Page title and one-line description under the header (Home has its own layout and skips this).
 const PAGE_META = {
   pass: ['Cracker Pass', "Earn accolades from games and bets to unlock this season's artifacts."],
@@ -26,8 +26,8 @@ const PAGE_META = {
   odds: ['Odds & Trends', 'Title odds, win totals and how they have moved.'], standings: ['Standings', 'Conference records and the race for the League Title game.'],
   rankings: ['Power Rankings', "Who's playing best right now, by results and margin."], teams: ['History', 'Every team, champions, awards and every coach\'s career.'], stats: ['Stats', 'Season stat leaders: scoring, schedule strength, betting and ratings.'],
   team: ['Team', 'Record, schedule, stats and history.'], coach: ['Coach', 'Career record, stops and stats.'],
-  vote: ['Voting', 'Game of the Week, season awards and preseason picks.'], history: ['History', 'Every team, champions, awards and every coach\'s career.'],
-  rules: ['Rules', 'How the league and the sportsbook work.'], account: ['Account', 'Your login, notifications and settings.'] };
+  vote: ['Voting', 'Game and Player of the Week, season awards and preseason picks.'], history: ['History', 'Every team, champions, awards and every coach\'s career.'],
+  rules: ['Rules', 'How the league and the sportsbook work.'], ratings: ['Player Ratings', 'The AI\'s player ratings from each broadcast: fix them, then publish.'], account: ['Account', 'Your login, notifications and settings.'] };
 const NAV = HUBS.map(h => [h[0], h[1]]);
 // Phones get the long, season-long sections folded; tablets and desktops keep them open. Whatever the viewer opens or
 // closes is remembered for the visit (pages redraw often).
@@ -75,116 +75,135 @@ const videosOf = g => {
   return (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(vidInfo).sort((a, b) => a.d - b.d);
 };
 const videoOf = g => videosOf(g)[0]?.id || null;
-// Key moments the Game moments workflow pulled out of each broadcast with Gemini (moments.json, loaded the first
+// Player ratings the Game moments workflow made from each broadcast with Gemini (ai.json, loaded the first
 // time a finished game is opened). The commissioner can hide a wrong one or ask for a redo (saved on the league doc).
 let momsLoading = false;
 function loadMoments() {
   if (AI.moms || momsLoading) return; momsLoading = true;
-  loadAI().then(() => { if (/^#(game\/|team\/|home|stats|vote|$)/.test(location.hash || '#home')) route(); });
+  loadAI().then(() => { if (/^#(game\/|team\/|home|stats|vote|ratings|$)/.test(location.hash || '#home')) route(); });
 }
-// Under a final's recap: the standout players for each side, the big plays (each one jumps to that moment of the
-// broadcast) and the commissioner's controls (edit, redo, hide).
+// Under a final's recap: each team's rated players (1-10, from the AI's read of the broadcast and the commissioner's
+// fixes) and the commissioner's controls (edit, redo, hide).
+const POS_LIST = ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K', 'P'];
+const rateChip = v => `<b class="rt rt-${rateBand(+v || 0)}">${+v || '–'}</b>`;
+function ratingsBlock(g, A, H) {
+  const r = aiRecap(g); if (!r || !(r.pl || []).length) return '';
+  const col = (side, t) => { const ps = ratedOf(g, side); if (!ps.length) return '';
+    return `<div class="rt-col"><div class="rt-h">${chip(t.id, { rank: false })}</div><ul class="rt-list">${ps.map(p => `<li>${rateChip(p.g)}<div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(playerName(t.id, g.season, p.n)))}</b></a>${p.pos && p.pos !== '?' ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${p.d ? `<div class="muted small">${esc(p.d)}</div>` : ''}</div></li>`).join('')}</ul></div>`; };
+  return `<h4 class="aistars-h">Player ratings</h4><div class="rt-grid">${col('away', A)}${col('home', H)}</div>`;
+}
 function aiExtras(g, A, H) {
-  const r = aiRecap(g), plays = aiPlays(g), rec = AI.moms?.games?.[g.id], commish = isCommish(), hidden = (D.league.momHide || {})[g.id] || [];
+  const rec = AI.moms?.games?.[g.id], commish = isCommish(), hidden = (D.league.momHide || {})[g.id] || [];
   const redo = (D.league.momRedo || {})[g.id], pending = redo && (!rec || redo > rec.at * 1000);
-  const tm = side => side === 'home' ? H : A, UN = { O: 'Off', D: 'Def', ST: 'ST' };
-  const pl = ['away', 'home'].flatMap(side => (r?.pl || []).filter(p => p.s === side).slice(0, 4));
-  const stars = pl.length ? `<h4 class="aistars-h">Standouts</h4><ul class="aistars">${pl.map(p => { const t = tm(p.s);
-    return `<li><i class="sw" style="background:${esc(teamColor(t))}"></i><div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(playerName(t.id, g.season, p.n)))}</b></a> <span class="muted small">${esc(t.abbr || t.name)}${p.pos && p.pos !== '?' ? ' · ' + esc(p.pos) : p.u ? ' · ' + UN[p.u] : ''}</span>${p.l ? `<div class="muted small">${esc(p.l)}</div>` : ''}</div></li>`; }).join('')}</ul>` : '';
-  const scTxt = sc => { const m = /^(\d+)-(\d+)$/.exec(sc || ''); return m ? `${A.abbr || 'Away'} ${m[1]}, ${H.abbr || 'Home'} ${m[2]}` : ''; };
-  const big = plays.length ? `<h4 class="aistars-h">Big plays</h4><ul class="bigplays">${plays.slice(0, 24).map(m => {
-    const warn = commish && m.u ? '<span class="bp-warn" title="The AI couldn\'t confirm who made this play: check it">⚠</span> ' : '';
-    const inner = `<span class="bp-i">${PLAY_ICON[m.k] || '⭐'}</span><span class="bp-x">${warn}${m.q ? `<b>${m.q > 4 ? 'OT' : 'Q' + m.q}${m.c ? ' ' + esc(m.c) : ''}</b> ` : ''}${m.rs ? '<span class="tag bp-rs">restart</span> ' : ''}${esc(fixText(m.x, [g.home, g.away]))}${m.sc ? ` <span class="muted small">· ${esc(scTxt(m.sc))}</span>` : ''}</span>${m.v ? '<span class="bp-go">▶</span>' : ''}`;
-    return `<li>${m.v ? `<a href="https://youtu.be/${esc(m.v)}?t=${Math.max(0, (+m.t || 0) - (m.k === 'final' ? 5 : PLAY_LEAD))}" target="_blank" rel="noopener">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('')}</ul>` : '';
-  const ctl = commish ? `<p class="muted small" style="margin:10px 0 0">${rec ? (aiLive(g) ? `<a href="javascript:void 0" data-act="aiPub" data-gid="${esc(g.id)}" data-on="0">Unpublish</a> · ` : '') : ''}<a href="javascript:void 0" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit recap, plays &amp; players</a>${rec || videosOf(g).length ? ` · <a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo from the video'}</a>` : ''}${(D.league.momRecap || {})[g.id] > (rec?.rw || 0) * 1000 ? ' · <span>new recap requested</span>' : ''}${rec?.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI recap' : 'Hide AI recap'}</a>` : ''}</p>` : '';
-  return stars + big + ctl;
+  const ctl = commish ? `<p class="muted small" style="margin:10px 0 0">${rec && aiLive(g) ? `<a href="javascript:void 0" data-act="aiPub" data-gid="${esc(g.id)}" data-on="0">Unpublish</a> · ` : ''}<a href="javascript:void 0" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit ratings &amp; recap</a> · <a href="#ratings/${g.week}">All of ${esc(wkShort(g.week, g.season))}</a>${rec || videosOf(g).length ? ` · <a href="javascript:void 0" data-act="momRedo" data-gid="${esc(g.id)}">${pending ? 'Redo requested' : 'Redo from the video'}</a>` : ''}${(D.league.momRecap || {})[g.id] > (rec?.rw || 0) * 1000 ? ' · <span>new recap requested</span>' : ''}${rec?.r ? ` · <a href="javascript:void 0" data-momhide="${esc(g.id)}|recap">${hidden.includes('recap') ? 'Show AI write-up' : 'Hide AI write-up'}</a>` : ''}</p>` : '';
+  return ratingsBlock(g, A, H) + ctl;
 }
+// What keeps a write-up from passing every check (shown to the commissioner only).
+const aiProblems = rec => { const c = rec?.chk || {}; return [...(c.names || []), ...(c.few || []).map(t => `${t}: fewer than two players rated`), ...(rec && rec.r && !rec.r.h ? ['No recap yet (the AI tries again within the hour)'] : [])]; };
 // Commissioner only: the bot's write-up for a game nobody else can see yet, with what its checks found and a way to the
 // next game waiting on him.
 const aiQueue = () => D.games.filter(x => x.season === D.league.season && played(x) && aiPending(x)).sort((a, b) => (a.week || 0) - (b.week || 0) || (a.playedAt || 0) - (b.playedAt || 0));
 function aiReview(g) {
   const rec = AI.moms?.games?.[g.id]; if (!isCommish() || !rec || !aiPending(g)) return '';
   if ((D.league.momRedo || {})[g.id] > rec.at * 1000) return `<div class="aireview"><b>🔁 Redo requested.</b> The AI is going to watch this game again from the video (newest requests go first; it may take a few hours if today's video allowance is used up). This older write-up stays hidden from everyone until you publish the new one.</div>`;
-  const chk = rec.chk || {}, n = chk.unconfirmed || 0;
-  const probs = [...(chk.probs || []).map(x => 'score check: ' + x), ...(chk.names || []),
-    ...(n ? [`${n} scoring play${n === 1 ? '' : 's'} without a confirmed player (marked ⚠ under Big plays; tap ▶ to watch)`] : [])];
-  const q = aiQueue(), nxt = q.filter(x => x.id !== g.id)[0];
-  return `<div class="aireview"><b>🔒 Only you can see this AI write-up.</b> ${rec.clean ? 'It passed every check: the scores add up to the final, every scoring play was confirmed and the names line up.' : 'Check these first:'}
-    ${probs.length ? `<ul class="clean aireview-l">${probs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<div class="muted small">Fix anything with ✎ Edit (name fixes there carry to every game), then publish.${q.length > 1 ? ` ${q.length} games are waiting on you.` : ''}</div>
+  const probs = aiProblems(rec), q = aiQueue(), nxt = q.filter(x => x.id !== g.id)[0];
+  return `<div class="aireview"><b>🔒 Only you can see these AI ratings.</b> ${rec.clean ? 'They passed every check: both teams have players rated and no name is on both teams.' : 'Check these first:'}
+    ${probs.length ? `<ul class="clean aireview-l">${probs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<div class="muted small">Fix names and ratings with ✎ Edit or on the <a href="#ratings/${g.week}">Player ratings</a> page (name fixes carry to every game), then publish.${q.length > 1 ? ` ${q.length} games are waiting on you.` : ''}</div>
     <div class="row" style="margin-top:8px"><button class="sm gold" data-act="aiPub" data-gid="${esc(g.id)}" data-on="1">Publish</button><button class="sm ghost" data-act="aiEdit" data-gid="${esc(g.id)}">✎ Edit first</button>${nxt ? `<a class="btn sm ghost" href="#game/${esc(nxt.id)}">Next to review ›</a>` : ''}</div></div>`;
 }
-// The bot times a play at the moment it ends; a Big Play link starts this many seconds earlier so you see the snap.
-const PLAY_LEAD = 15;
-// Commissioner: fix what the AI got wrong for one game (or fill it in by hand). Saved on the game as aiEdit;
-// each part replaces the bot's version of that part. Game notes (also asked for with the score) help the bot.
-const hms = t => { t = Math.max(0, Math.round(+t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
-const unhms = v => { const m = /^\s*(?:(\d+):)?(\d{1,3}):(\d{2})\s*$/.exec(v || ''); return m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : null; };
+// Commissioner: one game's rated players, editable in place (the Player ratings page, and ✎ Edit on a game page). Saved
+// on the game as aiEdit (v 9): only the parts that differ from the AI's version, so a later recap rewrite still updates
+// the rest. Ratings are 1-10 (8+ a standout, 4 or lower missed the mark); notes say what he did, no stats.
 const reEsc = x => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function rfRow(p) {
+  const v = Math.max(1, Math.min(10, Math.round(+p.g || 6)));
+  return `<div class="rf-row" data-orig="${esc(p.n || '')}" data-u="${esc(p.u || '')}"><div class="rf-step"><button type="button" class="sm ghost" data-act="rfStep" data-d="-1" aria-label="Rate lower">−</button><b class="rt rt-${rateBand(v)} rf-v" data-v="${v}">${v}</b><button type="button" class="sm ghost" data-act="rfStep" data-d="1" aria-label="Rate higher">+</button></div><input class="rf-n" value="${esc(p.n || '')}" placeholder="F. Last" aria-label="Name" autocomplete="off" autocapitalize="words"><select class="rf-pos" aria-label="Position"><option value="">Pos</option>${POS_LIST.map(x => `<option${(p.pos || '') === x ? ' selected' : ''}>${x}</option>`).join('')}</select><button type="button" class="sm ghost rf-x" data-act="rfDel" aria-label="Remove player">✕</button><input class="rf-d" value="${esc(p.d || '')}" maxlength="90" placeholder="What he did (no stats)" aria-label="What he did"></div>`;
+}
+function ratingsForm(g, opts = {}) {
+  const A = team(g.away), H = team(g.home), rec = AI.moms?.games?.[g.id], r = aiRecap(g) || {}, pend = aiPending(g), e = aiEditOf(g);
+  const side = (s, t) => `<div class="rf-side" data-side="${s}"><div class="rf-sh">${chip(t.id, { rank: false })}</div>${ratedOf(g, s).map(rfRow).join('')}<button type="button" class="sm ghost rf-add" data-act="rfAdd">＋ Add player</button></div>`;
+  const probs = rec && !e ? aiProblems(rec) : [];
+  return `<div class="rf" data-gid="${esc(g.id)}">${probs.length ? `<div class="rf-warn">${probs.map(x => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
+    <div class="rf-sides">${side('away', A)}${side('home', H)}</div>
+    <details class="rf-more"${opts.open ? ' open' : ''}><summary>Headline, recap &amp; game notes</summary>
+      <label class="aie-lbl">Headline<input class="rf-h" maxlength="90" value="${esc(r.h || '')}"></label>
+      <label class="aie-lbl">Recap <span class="muted small">(a blank line between paragraphs; no stats or scores)</span><textarea class="rf-p" rows="5">${esc((r.p || []).join('\n\n'))}</textarea></label>
+      ${rec ? '<label class="aie-chk"><input type="checkbox" class="rf-rw"><span>Have the AI rewrite the headline and recap from these ratings <span class="muted">(within about an hour, no video)</span></span></label>' : ''}
+      <label class="aie-lbl">Game notes <span class="muted small">(names and big performances; the AI reads these when it watches)</span><textarea class="rf-notes" rows="2" maxlength="500">${esc(g.gameNotes || '')}</textarea></label>
+    </details>
+    <label class="aie-chk"><input type="checkbox" class="rf-fix" checked><span>Use my name fixes in every game (the AI learns them too)</span></label>
+    <div class="row rf-btns">${pend ? '<button class="gold" data-act="rfSave" data-pub="1">Save &amp; publish</button><button class="ghost" data-act="rfSave">Save</button>' : '<button class="gold" data-act="rfSave">Save</button>'}${opts.modal ? '<button class="ghost" data-close="1">Cancel</button>' : ''}${e ? '<button class="ghost" data-act="rfReset">Undo my edits</button>' : ''}</div></div>`;
+}
 function showAiEdit(gid) {
   const g = D.games.find(x => x.id === gid); if (!g) return;
-  const A = team(g.away), H = team(g.home), e = aiEditOf(g), rec = AI.moms?.games?.[g.id];
-  // shown with his name fixes already applied, so he only ever sees (and keeps) the right spellings
-  const r0 = aiRecap(g) || {}, r = { ...r0, pl: (r0.pl || []).map(p => ({ ...p, n: fixName(g[p.s], p.n) })) }, plays = aiPlays(g).map(m => ({ ...m, x: fixText(m.x, [g.home, g.away]) }));
-  const sideSel = (v, cls) => `<select class="${cls}"><option value="away"${v === 'away' ? ' selected' : ''}>${esc(A.abbr || A.name)}</option><option value="home"${v === 'home' ? ' selected' : ''}>${esc(H.abbr || H.name)}</option></select>`;
-  const playRow = m => `<div class="aie-row aie-play${m.u ? ' aie-warn' : ''}" data-v="${esc(m.v || '')}" data-t="${+m.t || 0}" data-rs="${+m.rs || 0}" data-y="${+m.y || ''}"><select class="aie-k" aria-label="Kind of play">${Object.entries(PLAY_ICON).map(([k, i]) => `<option value="${k}"${(m.k || 'other') === k ? ' selected' : ''}>${i}</option>`).join('')}</select>${sideSel(m.s, 'aie-s')}<input class="aie-q" inputmode="numeric" placeholder="Q" value="${esc(m.q || '')}" aria-label="Quarter"><input class="aie-c" placeholder="Clock" value="${esc(m.c || '')}" aria-label="Game clock"><input class="aie-sc" placeholder="${esc(A.abbr)}-${esc(H.abbr)}" value="${esc(m.sc || '')}" aria-label="Score after (away-home)"><span class="aie-tl" aria-hidden="true">▶</span><input class="aie-t" placeholder="h:mm:ss" value="${m.v || m.t ? esc(hms(m.t)) : ''}" aria-label="Where it is in the broadcast"><button class="sm ghost" data-act="aieDel" aria-label="Remove">✕</button><input class="aie-x" value="${esc(m.x || '')}" placeholder="What happened, e.g. J. Smith 45-yd TD run" aria-label="Play">${m.u ? '<div class="aie-why">⚠ The AI couldn\'t confirm who made this play. Tap ▶ on the game page to watch it.</div>' : ''}</div>`;
-  const plRow = p => `<div class="aie-row aie-pl" data-g="${esc(p.g || '')}" data-orig="${esc(p.n || '')}"><input class="aie-n" value="${esc(p.n || '')}" placeholder="F. Last" aria-label="Name">${sideSel(p.s, 'aie-s')}<select class="aie-u">${[['O', 'Offense'], ['D', 'Defense'], ['ST', 'Special teams']].map(([k, t]) => `<option value="${k}"${(p.u || 'O') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><input class="aie-pos" value="${esc(p.pos && p.pos !== '?' ? p.pos : '')}" placeholder="Pos" aria-label="Position"><input class="aie-l" value="${esc(p.l || '')}" placeholder="e.g. 3 TD passes, 1 INT" aria-label="Their game"><button class="sm ghost" data-act="aieDel" aria-label="Remove">✕</button></div>`;
-  const chk = rec?.chk || {}, doubts = [...(chk.probs || []).map(x => 'Score check: ' + x), ...(chk.names || [])];
-  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card aie"><h2>Edit: ${esc(A.abbr || A.name)} ${g.awayScore} @ ${esc(H.abbr || H.name)} ${g.homeScore}</h2>
-    <p class="muted small" style="margin-top:0">Fix anything the AI got wrong, or fill it in yourself. Your version replaces the AI's${e ? ' (you already edited this game)' : ''}. Names as <b>F. Last</b>.</p>
-    ${doubts.length ? `<div class="aireview" style="margin:8px 0">${doubts.map(x => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
-    <label class="aie-lbl">Game notes <span class="muted small">(2–3 key plays or big performances, and whether it was restarted after a lag-out or called early; the AI uses these)</span><textarea id="aieNotes" rows="2" maxlength="500">${esc(g.gameNotes || '')}</textarea></label>
-    <label class="aie-lbl">Headline<input id="aieH" maxlength="90" value="${esc(r.h || '')}"></label>
-    <label class="aie-lbl">Recap <span class="muted small">(a blank line between paragraphs)</span><textarea id="aieP" rows="6">${esc((r.p || []).join('\n\n'))}</textarea></label>
-    <h3 class="aie-h">Big plays</h3><div id="aiePlays">${plays.map(playRow).join('')}</div><button class="sm ghost" data-act="aieAddPlay">+ Add play</button>
-    <h3 class="aie-h">Players</h3><p class="muted small" style="margin:0 0 6px">These build each team's top 3 on offense and defense. Fix a misspelled name here and it changes in the plays and recap too.</p><div id="aiePls">${(r.pl || []).map(plRow).join('')}</div><button class="sm ghost" data-act="aieAddPl">+ Add player</button>
-    <p class="muted small" id="aieRen" style="margin:6px 0 0"></p>
-    <label class="aie-chk"><input type="checkbox" id="aieFix" checked><span>Use my name fixes in every game (the AI learns them too)</span></label>
-    ${rec ? '<label class="aie-chk"><input type="checkbox" id="aieRw"><span>Have the AI rewrite the headline and recap from my fixed plays and players <span class="muted">(within about an hour, no video)</span></span></label>' : ''}
-    <div class="row" style="margin-top:14px">${aiPending(g) ? `<button class="gold" data-act="aieSave" data-gid="${esc(g.id)}" data-pub="1">Save &amp; publish</button><button class="ghost" data-act="aieSave" data-gid="${esc(g.id)}">Save</button>` : `<button class="gold" data-act="aieSave" data-gid="${esc(g.id)}">Save</button>`}<button class="ghost" data-close="1">Cancel</button>${e ? `<button class="ghost" data-act="aieReset" data-gid="${esc(g.id)}">Back to the AI's version</button>` : ''}</div></div></div>`;
-  UI.aieRows = { play: playRow({ s: 'away' }), pl: plRow({ s: 'away' }) };
-  // Renaming a player carries the new spelling into the plays and the recap ("M. Shurk" and plain "Shurk").
-  const box = $('#aiePls'), rw = $('#aieRw'), textEdited = () => $('#aieH').value !== (r.h || '') || $('#aieP').value !== (r.p || []).join('\n\n');
-  box.addEventListener('focusin', ev => { const i = ev.target.closest('.aie-n'); if (i) i.dataset.prev = i.value; });
-  box.addEventListener('change', ev => {
-    const i = ev.target.closest('.aie-n'); if (!i) return;
-    const from = (i.dataset.prev || '').trim(), to = i.value.trim(); i.dataset.prev = to;
-    if (!from || !to || from === to) return;
-    const lf = from.split(/\s+/).pop(), lt = to.split(/\s+/).pop(), full = new RegExp('\\b' + reEsc(from) + '\\b', 'g'), last = lf !== lt && lf.length > 2 ? new RegExp('\\b' + reEsc(lf) + '\\b', 'g') : null;
-    let n = 0;
-    [...$$('#aiePlays .aie-x'), $('#aieH'), $('#aieP')].forEach(el => { let v = el.value.replace(full, () => (n++, to)); if (last) v = v.replace(last, () => (n++, lt)); el.value = v; });
-    $('#aieRen').textContent = n ? `Changed “${from}” to “${to}” in ${n} place${n === 1 ? '' : 's'} in the plays and recap.` : '';
-  });
-  // Changing plays or players (and not the recap itself) ticks "rewrite the recap" for him.
-  ['#aiePlays', '#aiePls'].forEach(sel => $(sel).addEventListener('input', () => { if (rw && !rw.dataset.touched && !textEdited()) rw.checked = true; }));
-  rw?.addEventListener('change', () => { rw.dataset.touched = '1'; });
+  const A = team(g.away), H = team(g.home);
+  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card aie"><h2>Ratings: ${esc(A.abbr || A.name)} ${g.awayScore} @ ${esc(H.abbr || H.name)} ${g.homeScore}</h2>
+    <p class="muted small" style="margin-top:0">Fix names, positions, ratings (1-10) and notes, or add players yourself. Names as <b>F. Last</b>. Your version replaces the AI's.</p>${ratingsForm(g, { modal: true })}</div></div>`;
 }
-function readAiEdit() {
-  const v = (el, c) => (el.querySelector(c)?.value || '').trim();
+function readRatings(root) {
+  const gid = root.dataset.gid, g = D.games.find(x => x.id === gid), rec = AI.moms?.games?.[gid];
   const fl = n => { const w = n.replace(/\s+/g, ' ').trim().split(' '); return w.length > 1 && !/\.$/.test(w[0]) ? `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}` : n.replace(/\s+/g, ' ').trim(); };
-  const m = [...$$('#aiePlays .aie-play')].map(el => { const x = v(el, '.aie-x'); if (!x) return null; const q = parseInt(v(el, '.aie-q').replace(/ot/i, '5')) || null, sc = v(el, '.aie-sc').replace(/\s/g, ''), c = v(el, '.aie-c'), t = unhms(v(el, '.aie-t'));
-    const k = v(el, '.aie-k') || 'other';
-    return { v: el.dataset.v || null, t: t ?? (+el.dataset.t || 0), k, s: k === 'final' ? null : v(el, '.aie-s'), q, c: /^\d{1,2}:\d{2}$/.test(c) ? c : null, sc: /^\d+-\d+$/.test(sc) ? sc : null, x: x.slice(0, 110), ...(+el.dataset.rs ? { rs: +el.dataset.rs } : {}), ...(+el.dataset.y ? { y: +el.dataset.y } : {}) }; }).filter(Boolean);
-  const gid = $('[data-act="aieSave"]')?.dataset.gid, g = D.games.find(x => x.id === gid), rec = AI.moms?.games?.[gid];
-  // A play he added by hand with a time links to the game's broadcast.
-  const vid0 = (rec?.m || []).find(x => x.v)?.v || videoOf(g) || null;
-  m.forEach(x => { if (!x.v && x.t) x.v = vid0; });
   const pfix = {};
-  const pl = [...$$('#aiePls .aie-pl')].map(el => { const n = fl(v(el, '.aie-n')); if (!n) return null;
-    const s = v(el, '.aie-s'), orig = (el.dataset.orig || '').trim();
+  const pl = [...root.querySelectorAll('.rf-row')].map(el => { const n = fl(el.querySelector('.rf-n').value); if (!n) return null;
+    const s = el.closest('.rf-side').dataset.side, orig = (el.dataset.orig || '').trim(), pos = el.querySelector('.rf-pos').value;
     if (orig && orig.toLowerCase() !== n.toLowerCase() && g?.[s]) (pfix[g[s]] ||= {})[orig.toLowerCase()] = n;
-    return { n: n.slice(0, 40), s, u: v(el, '.aie-u') || 'O', pos: v(el, '.aie-pos').toUpperCase().slice(0, 3) || '?', l: v(el, '.aie-l').slice(0, 90), g: +el.dataset.g || 7 }; }).filter(Boolean);   // players added by hand count as a solid game (7)
-  const h = $('#aieH').value.trim().slice(0, 90), p = $('#aieP').value.split(/\n\s*\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 4);
-  // Only the parts that differ from the AI's version are kept (null = use the AI's), so a later rewrite still updates the rest.
-  const fx = t => g ? fixText(t, [g.home, g.away]) : t;   // the editor shows the recap with name fixes applied
-  const base = { h: fx(rec?.r?.h || ''), p: (rec?.r?.p || []).map(fx), pl: (rec?.r?.pl || []).map(o => ({ ...o, n: g ? fixName(g[o.s], o.n) : o.n })), m: (rec?.m || []).map(o => ({ ...o, x: fx(o.x) })) };
-  const strip = (k, x) => k === 'pl' ? x.map(o => ({ n: o.n, s: o.s, u: o.u || 'O', pos: o.pos || '?', l: o.l || '' })) : k === 'm' ? x.map(o => ({ k: o.k, s: o.s || null, q: o.q || null, c: o.c || null, sc: o.sc || null, x: o.x, t: Math.round(+o.t || 0) })) : x;
-  const same = (k, x) => JSON.stringify(strip(k, x)) === JSON.stringify(strip(k, base[k]));
-  const ed = { h, p, pl, m };
-  Object.keys(ed).forEach(k => { if (same(k, ed[k])) ed[k] = null; });
-  const rewrite = !!$('#aieRw')?.checked;
+    return { n: n.slice(0, 40), s, u: UNIT_OF[pos] || el.dataset.u || 'O', pos: pos || '?', g: +el.querySelector('.rf-v').dataset.v || 6, d: el.querySelector('.rf-d').value.replace(/\s+/g, ' ').trim().slice(0, 90) }; }).filter(Boolean);
+  const h = root.querySelector('.rf-h').value.trim().slice(0, 90), p = root.querySelector('.rf-p').value.split(/\n\s*\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 4);
+  // compared with the AI's version as the editor showed it (name fixes applied), so an unchanged save stores nothing
+  const fx = t => g ? fixText(t, [g.home, g.away]) : String(t || '');
+  const bpl = (rec?.r?.pl || []).filter(o => o && o.n).map(o => ({ ...o, n: g ? fixName(g[o.s], o.n) : o.n, d: fx(o.d || '') }));
+  const key = x => JSON.stringify(x.map(o => [o.s, o.n, o.pos && o.pos !== '?' ? o.pos : '', +o.g || 0, o.d || '']).sort());
+  const ed = { v: AI_VER, h: h === fx(rec?.r?.h || '') ? null : h, p: JSON.stringify(p) === JSON.stringify((rec?.r?.p || []).map(fx)) ? null : p, pl: key(pl) === key(bpl) ? null : pl };
+  const rewrite = !!root.querySelector('.rf-rw')?.checked;
   if (rewrite) ed.h = ed.p = null;   // the AI's new recap replaces the text
-  return { data: { aiEdit: Object.values(ed).some(x => x != null) ? ed : null, gameNotes: $('#aieNotes').value.trim().slice(0, 500) },
-    pfix: $('#aieFix')?.checked ? pfix : {}, rewrite };
+  return { data: { aiEdit: ed.h != null || ed.p != null || ed.pl != null ? ed : null, gameNotes: root.querySelector('.rf-notes').value.trim().slice(0, 500) },
+    pfix: root.querySelector('.rf-fix')?.checked ? pfix : {}, rewrite };
+}
+// Renaming a player carries the new spelling into the headline and recap ("M. Shurk" and plain "Shurk"); changing
+// players or ratings (and not the recap itself) ticks "rewrite the recap".
+document.addEventListener('focusin', ev => { const i = ev.target.closest?.('.rf .rf-n'); if (i) i.dataset.prev = i.value; });
+document.addEventListener('change', ev => {
+  const i = ev.target.closest?.('.rf .rf-n'); if (!i) return;
+  const root = i.closest('.rf'), from = (i.dataset.prev || '').trim(), to = i.value.trim(); i.dataset.prev = to;
+  if (!from || !to || from === to) return;
+  const lf = from.split(/\s+/).pop(), lt = to.split(/\s+/).pop(), full = new RegExp('\\b' + reEsc(from) + '\\b', 'g'), last = lf !== lt && lf.length > 2 ? new RegExp('\\b' + reEsc(lf) + '\\b', 'g') : null;
+  [root.querySelector('.rf-h'), root.querySelector('.rf-p')].forEach(el => { let v = el.value.replace(full, to); if (last) v = v.replace(last, lt); el.value = v; });
+});
+document.addEventListener('input', ev => {
+  const root = ev.target.closest?.('.rf'); if (!root) return;
+  const rw = root.querySelector('.rf-rw'); if (!rw) return;
+  if (ev.target.matches('.rf-h, .rf-p')) { rw.checked = false; rw.dataset.touched = '1'; }
+  else if (ev.target.matches('.rf-rw')) rw.dataset.touched = '1';
+  else if (ev.target.closest('.rf-row') && !rw.dataset.touched) rw.checked = true;
+});
+// Commissioner: the Player ratings page (#ratings/<week>): every game of a week with its rated players, editable in
+// place, and that week's Player of the Week ballot (the top-rated player from each team) as it stands.
+function ratingsPage(arg) {
+  if (!isCommish()) return '<div class="card empty">Only the commissioner can edit player ratings. Ratings show on each game page.</div>';
+  if (!AI.moms) { loadMoments(); return '<div class="card empty">Loading ratings…</div>'; }
+  const s = D.league.season, fin = D.games.filter(g => g.season === s && played(g) && !g.forfeit);
+  const weeks = [...new Set(fin.map(g => g.week))].sort((a, b) => a - b);
+  if (!weeks.length) return '<div class="card empty">Ratings show up here once games are played.</div>';
+  const waiting = fin.filter(aiPending), wOf = w => waiting.filter(g => g.week === w).length;
+  const pw = potwWeek(), w = weeks.includes(+arg) ? +arg : weeks.find(wOf) ?? (weeks.includes(pw) ? pw : weeks[weeks.length - 1]);
+  const gs = fin.filter(g => g.week === w).sort((a, b) => (aiPending(b) ? 1 : 0) - (aiPending(a) ? 1 : 0) || (a.playedAt || 0) - (b.playedAt || 0));
+  const uvu = g => isUserTeam(team(g.home)) && isUserTeam(team(g.away));
+  const status = g => { const rec = AI.moms.games[g.id];
+    if (aiPending(g)) return ['gold', rec.clean ? 'Waiting for you · passed every check' : 'Waiting for you'];
+    if (rec) return ['win', 'Published'];
+    if (aiEditOf(g)) return ['win', 'Rated by you'];
+    if (uvu(g) && videosOf(g).length) return ['muted', (D.league.momRedo || {})[g.id] ? 'Redo requested: the AI is on it' : 'The AI hasn\'t watched it yet'];
+    return ['muted', videosOf(g).length ? 'The AI only watches user-vs-user games' : 'No broadcast linked']; };
+  const cands = potwCandidates(s, w), ballot = cands.length ? cands.map(c => `<b>${esc(c.name)}</b> <span class="muted">(${esc(team(c.tid).abbr || team(c.tid).name)} · ${c.grade})</span>`).join(', ') : '';
+  const cards = gs.map(g => { const [cls, txt] = status(g), has = AI.moms.games[g.id] || aiEditOf(g);
+    return `<div class="card rf-card"><div class="rf-top"><a href="#game/${esc(g.id)}"><b>${esc(team(g.away).abbr || team(g.away).name)} ${g.awayScore} @ ${esc(team(g.home).abbr || team(g.home).name)} ${g.homeScore}</b> ›</a><span class="small ${cls === 'gold' ? 'rf-due' : cls}">${esc(txt)}</span></div>
+      ${!has ? `<button class="sm ghost" data-act="rfOpen" data-gid="${esc(g.id)}">＋ Rate players by hand</button>` : aiPending(g) ? ratingsForm(g)
+        : `<details class="rf-pubd"><summary><span class="small">${['away', 'home'].map(sd => { const p = ratedOf(g, sd)[0]; return p ? `${rateChip(p.g)} <b>${esc(p.n)}</b> <span class="muted">${esc(team(g[sd]).abbr || team(g[sd]).name)}</span>` : ''; }).filter(Boolean).join(' &nbsp;·&nbsp; ')}</span><span class="rf-edit">✎ Edit</span></summary>${ratingsForm(g)}</details>`}</div>`; }).join('');
+  return `<div class="card"><p class="muted small" style="margin:0">Fix names, positions, ratings and notes as the AI's ratings come in, then publish. The top-rated player from each team that played goes on that week's Player of the Week ballot. ${waiting.length ? `<b>${waiting.length} game${waiting.length === 1 ? '' : 's'}</b> waiting for you.` : 'Nothing is waiting for you.'}</p>
+    <div class="wp-row rf-weeks" style="margin-top:10px">${weeks.map(x => `<a class="wp${x === w ? ' on' : ''}" href="#ratings/${x}">${esc(wkShort(x, s))}${wOf(x) ? `<i class="sdot" aria-label="${wOf(x)} waiting"></i>` : ''}</a>`).join('')}</div></div>
+    <h2>${esc(wkName(w, s))}</h2>
+    <div class="card small rf-ballot">🏅 <b>Player of the Week ballot:</b> ${ballot || '<span class="muted">nobody yet. A team joins once its game\'s ratings are published.</span>'}</div>
+    ${cards}`;
 }
 // Game preview: players to watch, from the AI's read of each team's broadcasts. A player gets called out
 // harder when his side of the ball lines up with something the other team has struggled with lately.
@@ -219,7 +238,7 @@ function scoutCard(t, s = D.league.season) {
   return `<div class="card"><h3 style="margin-top:0">Top players</h3>
     <div class="tp-grid">${unit('Offense', top.O)}${unit('Defense', top.D)}</div>
     ${sc.length ? `<h4 style="margin:14px 0 6px">Scouting report</h4><ul class="clean small">${sc.map(x => `<li><span class="muted">${wkShort(x.g.week, x.g.season)}:</span> ${x.good ? `<span class="win">+</span> ${esc(x.good)}` : ''}${x.good && x.bad ? ' ' : ''}${x.bad ? `<span class="loss">−</span> ${esc(x.bad)}` : ''}</li>`).join('')}</ul>` : ''}
-    <p class="muted small" style="margin:10px 0 0">From this season's broadcasts and the commissioner's game edits. Grades are 1-10 per game, averaged.</p></div>`;
+    <p class="muted small" style="margin:10px 0 0">From this season's broadcasts and the commissioner's fixes. Ratings are 1-10 per game, averaged.</p></div>`;
 }
 // Broadcasts the commissioner filed as "User vs CPU" (games against teams outside the league), on the team's page.
 // Each one belongs to a team AND a season: the season saved when it was filed, else "S2" / "Season 2" in the title,
@@ -493,6 +512,7 @@ const mvHtml = m => m > 0 ? `<span class="up">+${m}</span>` : m < 0 ? `<span cla
 
 /* ---------- pages ---------- */
 const PAGES = {
+  ratings: ratingsPage,
   // Hidden page for troubleshooting data loading: #debug
   debug() {
     const L = D.league, s = L.season, c = D.games.find(g => g.season === s && g.type === 'ccg');
@@ -879,6 +899,10 @@ const PAGES = {
       <li><b>Profit boosts:</b> +${Math.round((GOTW_BOOST - 1) * 100)}% on the Game of the Week, +${Math.round((OPENER_BOOST - 1) * 100)}% on Season Opener moneylines and +${Math.round((CCG_BOOST - 1) * 100)}% on the League Title game (single bets, or parlays made only of that game's lines).</li>
       <li><b>Challenges:</b> a coach can put Crackers on his own game against the other coach. Both stakes are held once it's accepted, and whoever wins the game takes them.</li>
       <li><b>Cracker Pass:</b> accolades (wins, upsets, winning bets, parlays and more) add Crackers to your balance and to the season's pass, which unlocks artifacts as it fills. <a href="#pass">See the pass →</a></li></ul></div>
+      <h2>Voting &amp; Player Ratings</h2><p class="h2sub">Game of the Week, Player of the Week and where the ratings come from.</p><div class="card"><ul class="clean">
+      <li><b>Player ratings:</b> an AI watches each user-vs-user broadcast and rates the players who stood out from 1 to 10 (8+ a standout, 4 or lower missed the mark), with a short note on each. No stats or scores. The commissioner checks the names and ratings before they're published on the game page.</li>
+      <li><b>Game of the Week:</b> coaches vote during the week before it's played. It gets a +${Math.round((GOTW_BOOST - 1) * 100)}% betting boost.</li>
+      <li><b>Player of the Week:</b> after a week is played, coaches vote for the top-rated player from each team that played. Voting closes when the league advances; most votes wins (a tie goes to the higher rating). <a href="#vote">Go vote →</a></li></ul></div>
       ${(L.links || []).length ? `<h2>Links</h2><div class="card"><ul class="clean">${L.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}`;
   },
 
@@ -2395,23 +2419,39 @@ function openBallots() {
 }
 const myPotw = (s, w) => { const me = auth.profile; return me ? D.gotw.find(v => v.kind === 'potw' && v.season === s && v.week === w && v.uid === me.id) : null; };
 const UNIT_NAME = { O: 'Offense', D: 'Defense', ST: 'Special teams' };
-// Player of the Week: voted during week L for the top 4 performers of week L-1, from the published game write-ups.
+// Player of the Week: voted during week L for week L-1. The ballot is the ONE top-rated player from each team that
+// played (from the published player ratings; a team joins once its game's ratings are published).
+const potwGames = (s, w) => D.games.filter(g => g.season === s && g.week === w && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit);
 function potwSection(s, me, canVote) {
   const pw = potwWeek(); if (pw == null) return '';
-  const done = D.games.some(g => g.season === s && g.week === pw && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit);
   const last = potwLast(), lastHtml = last ? `<a class="potw-last" href="${last.gameId ? '#game/' + esc(last.gameId) : '#vote'}"><span aria-hidden="true">🏅</span><span><b>${esc(wkName(last.week, last.season))} winner: ${esc(last.name)}</b><small>${esc(last.teamName || (last.team ? team(last.team).name : ''))}${last.line ? ' · ' + esc(last.line) : ''}${last.votes ? ` · ${last.votes} vote${last.votes === 1 ? '' : 's'}` : ''}</small></span></a>` : '';
-  if (!done) return lastHtml ? `<h2 id="potw">Player of the Week</h2><div class="card">${lastHtml}</div>` : '';
+  const games = potwGames(s, pw);
+  if (!games.length) return lastHtml ? `<h2 id="potw">Player of the Week</h2><div class="card">${lastHtml}</div>` : '';
   const cands = potwCandidates(s, pw), tally = potwTally(s, pw), mine = myPotw(s, pw), wn = esc(wkName(pw, s));
-  let h = `<h2 id="potw">Player of the Week · ${wn}</h2>`;
-  if (!cands.length) return h + `<div class="card empty">The candidates come from ${wn}'s game write-ups, so they show here once the commissioner publishes them.${lastHtml ? `<div style="margin-top:10px">${lastHtml}</div>` : ''}</div>`;
-  return h + `<div class="card"><p class="muted small" style="margin-top:0">The top ${cands.length === 1 ? 'performer' : cands.length + ' performers'} from ${wn}'s game write-ups. Voting closes when we advance.</p>
-    ${cands.map(c => { const on = mine && mine.pick === c.key, n = tally.counts[c.key] || 0, o = team(c.opp);
-      return `<label class="vote-opt potw-opt${on ? ' on' : ''}"><input type="radio" name="potw" value="${esc(c.key)}" data-name="${esc(c.name)}" data-team="${esc(c.tid)}" ${on ? 'checked' : ''} ${canVote ? '' : 'disabled'}>
-        <span class="potw-b"><span class="potw-n"><b>${esc(c.name)}</b>${c.pos || UNIT_NAME[c.unit] ? ` <i>${esc(c.pos || UNIT_NAME[c.unit])}</i>` : ''}</span><span class="potw-l">${esc(c.line)}</span>
-        <span class="potw-g">${chip(c.tid)} <a href="#game/${esc(c.gameId)}">${c.won ? 'W' : 'L'} ${esc(c.score)} vs ${esc(o.abbr || o.name)}</a></span></span>
-        <span class="muted small potw-v">${n} vote${n === 1 ? '' : 's'}</span></label>`; }).join('')}
-    ${canVote ? `<button data-act="potw" style="margin-top:8px">${mine ? 'Change vote' : 'Submit vote'}</button>` : ''}${lastHtml ? `<div class="potw-foot">${lastHtml}</div>` : ''}</div>`;
+  const byKey = Object.fromEntries(cands.map(c => [c.key, c])), teamsIn = new Set(games.flatMap(g => [g.home, g.away]));
+  const ab = id => esc(team(id).abbr || team(id).name), pos = c => c.pos || UNIT_NAME[c.unit] || '';
+  const missing = teamsIn.size - cands.length;
+  const intro = `<p class="muted small" style="margin-top:0">The top-rated player from each team that played in ${wn}. ${missing > 0 ? `${cands.length ? `${missing} more team${missing === 1 ? '' : 's'} join` : 'Players show up'} as the commissioner publishes the ratings.` : ''} Voting closes when we advance.</p>`;
+  if (!cands.length) return `<h2 id="potw">Player of the Week · ${wn}</h2><div class="card">${intro}${lastHtml ? `<div class="potw-foot" style="border:0;padding:0">${lastHtml}</div>` : ''}</div>`;
+  // Votes so far, most first (a pick whose player was re-rated off the ballot still counts and still shows).
+  const voted = Object.keys(tally.counts).sort((a, b) => tally.counts[b] - tally.counts[a] || (byKey[b]?.grade || 0) - (byKey[a]?.grade || 0));
+  const row = k => { const c = byKey[k], n = tally.counts[k] || 0, on = mine && mine.pick === k, w = tally.named[k] || {}, tid = c?.tid || w.tid;
+    return `<div class="potw-row${on ? ' on' : ''}" data-potwpick="${esc(k)}" role="button" tabindex="0">${c ? rateChip(c.grade) : ''}<span class="potw-b"><span class="potw-n"><b>${esc(c?.name || w.name || '?')}</b>${c && pos(c) ? ` <i>${esc(pos(c))}</i>` : ''}</span>${c?.note ? `<span class="potw-l">${esc(c.note)}</span>` : ''}
+      <span class="potw-g">${tid ? chip(tid) : ''}${c ? ` <a href="#game/${esc(c.gameId)}">${c.won ? 'W' : 'L'} ${esc(c.score)} ${c.home ? 'vs' : '@'} ${ab(c.opp)}</a>` : ''}</span></span><span class="potw-v"><b>${n}</b> vote${n === 1 ? '' : 's'}</span></div>`; };
+  const opts = cands.map(c => `<option value="${esc(c.key)}" data-name="${esc(c.name)}" data-team="${esc(c.tid)}"${mine && mine.pick === c.key ? ' selected' : ''}>${esc(c.name)} (${ab(c.tid)}${pos(c) ? ' ' + esc(pos(c)) : ''}) · ${c.grade}/10</option>`).join('');
+  const dis = canVote ? '' : ' disabled';
+  return `<h2 id="potw">Player of the Week · ${wn}</h2><div class="card">${intro}
+    ${voted.length ? `<div class="potw-board">${voted.slice(0, 8).map(row).join('')}</div>` : ''}
+    <div class="potw-pick"><label for="potwSel" class="small muted">${mine ? 'Your vote' : 'Your pick'}</label>
+      <select id="potwSel"${dis}><option value="">Pick a player (${cands.length} on the ballot)…</option>${opts}</select>
+      <div class="potw-prev" id="potwPrev">${mine && byKey[mine.pick] ? row(mine.pick) : ''}</div>
+      ${canVote ? `<button data-act="potw">${mine ? 'Change vote' : 'Submit vote'}</button>` : ''}</div>
+    ${lastHtml ? `<div class="potw-foot">${lastHtml}</div>` : ''}</div>`;
 }
+const potwRow = k => { const box = $('#potwPrev'); if (!box) return; const s = S(), w = potwWeek(); box.innerHTML = ''; if (!k || w == null) return;
+  const c = potwCandidates(s, w).find(x => x.key === k); if (!c) return;
+  const n = potwTally(s, w).counts[k] || 0, ab = id => esc(team(id).abbr || team(id).name), pos = c.pos || UNIT_NAME[c.unit] || '';
+  box.innerHTML = `<div class="potw-row on">${rateChip(c.grade)}<span class="potw-b"><span class="potw-n"><b>${esc(c.name)}</b>${pos ? ` <i>${esc(pos)}</i>` : ''}</span>${c.note ? `<span class="potw-l">${esc(c.note)}</span>` : ''}<span class="potw-g">${chip(c.tid)} <a href="#game/${esc(c.gameId)}">${c.won ? 'W' : 'L'} ${esc(c.score)} ${c.home ? 'vs' : '@'} ${ab(c.opp)}</a></span></span><span class="potw-v"><b>${n}</b> vote${n === 1 ? '' : 's'}</span></div>`; };
 function todoCard(me, T) {
   const L = D.league, s = S(), items = [], I = {
     star: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z', bet: 'M4 7h16v10H4zM12 10v4M9 12h6', vote: 'M4 11h16v9H4zM8 11l2.5-6h6L14 11M9 15.5h6', clock: 'M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', trophy: 'M7 4h10v4a5 5 0 0 1-10 0zM12 13v4M8 20h8' };
@@ -2438,8 +2478,10 @@ function todoCard(me, T) {
   const nw = L.week + 1, nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg') : [];
   if (nextG.length > 1) { const v = D.gotw.some(x => !x.kind && x.season === s && x.week === nw && x.uid === me.id);
     add('#vote', I.vote, '#43c97e', v ? `Game of the Week vote is in` : `Vote for ${wkName(nw)}'s Game of the Week`, v ? `You can change it until we advance to ${wkName(nw)}` : `${nextG.length} games to choose from`, v); }
-  { const pw = potwWeek(), n = pw != null ? potwCandidates(s, pw).length : 0;
-    if (n) { const v = !!myPotw(s, pw); add('#vote/potw', I.star, '#f5b82e', v ? 'Player of the Week vote is in' : `Vote for ${wkName(pw)}'s Player of the Week`, v ? 'You can change it until we advance' : `${n} players to choose from`, v); } }
+  { const pw = potwWeek();
+    if (isCommish() && AI.moms) { const q = aiQueue(); if (q.length) add('#ratings', I.star, '#f5b82e', `${q.length} game${q.length === 1 ? '' : 's'} of player ratings to check`, 'Fix names and ratings, then publish', false); }
+    const n = pw != null ? potwCandidates(s, pw).length : 0;
+    if (n) { const v = !!myPotw(s, pw); add('#vote/potw', I.star, '#f5b82e', v ? 'Player of the Week vote is in' : `Vote for ${wkName(pw)}'s Player of the Week`, v ? 'You can change it until we advance' : `${n} top-rated player${n === 1 ? '' : 's'} on the ballot`, v); } }
   if (L.bettingOpen) {
     const board = D.games.filter(x => x.season === s && x.week === L.week && !played(x) && lineOf(x) && !x.locked && x.home !== T.id && x.away !== T.id), op = board.find(isOpener);
     const n = D.wagers.filter(w => !w.deleted && w.uid === me.id && w.season === s && w.week === L.week).length;
@@ -2544,31 +2586,18 @@ function statsBoard(s) {
     ${tip ? `<span class="muted small">${esc(tip)}</span>` : ''}</div>
     <div class="tablewrap" style="margin-top:8px"><table class="tsboard"><tr><th>#</th><th>Team</th><th class="hide-sm">Record</th><th class="num sortable" data-tsflip="1">${esc(label)} ${UI.tsFlip ? '▲' : '▼'}</th></tr>${rows}</table></div>${seasonTrend(s, key, label, dir0)}</div>`;
 }
-// Stats page: the league's playmakers this season, from the published broadcast write-ups (and the commissioner's edits):
-// touchdowns each player accounted for, and takeaways on defense. Players link to their team page.
-const PM_RE = /(\d+)\s+(TD pass(?:es)?|TD catch(?:es)?|TD runs?|return TDs?|INTs?|fumble recover(?:y|ies))/gi;
+// Stats page: the league's top-rated players this season, from the published broadcast ratings (and the commissioner's
+// fixes): average rating per game, weighted toward players rated in more games. Players link to their team page.
 function playmakersCard(s) {
   if (!AI.moms) { loadMoments(); return ''; }
-  const by = {}, key = (tid, n) => tid + '|' + String(n).toLowerCase().replace(/[^a-z ]/g, '').split(/\s+/).filter(Boolean).map((w, i, a) => i === a.length - 1 ? w : w[0]).join(' ');
-  D.games.filter(g => g.season === s && played(g) && !aiPending(g)).forEach(g => (aiRecap(g)?.pl || []).forEach(p => {
-    const tid = g[p.s]; if (!tid || !p.n || !p.l) return;
-    const n = fixName(tid, p.n), x = by[key(tid, n)] ||= { tid, n, td: 0, tk: 0, bits: {}, gs: new Set() };
-    if (n.length > x.n.length) x.n = n;
-    x.gs.add(g.id);
-    for (const [, c, w] of String(p.l).matchAll(PM_RE)) {
-      const k = /pass/i.test(w) ? 'pass' : /catch/i.test(w) ? 'catch' : /run/i.test(w) ? 'run' : /return/i.test(w) ? 'return' : /INT/i.test(w) ? 'INT' : 'FR';
-      if (k === 'INT' || k === 'FR') { if ((p.u || UNIT_D[p.pos]) !== 'D') continue; x.tk += +c; } else x.td += +c;
-      x.bits[k] = (x.bits[k] || 0) + +c;
-    }
-  }));
-  const all = Object.values(by), TXT = { pass: ['TD pass', 'TD passes'], catch: ['TD catch', 'TD catches'], run: ['TD run', 'TD runs'], return: ['return TD', 'return TDs'], INT: ['INT', 'INTs'], FR: ['fumble recovery', 'fumble recoveries'] };
-  const list = (k, keys) => all.filter(x => x[k] > 0).sort((a, b) => b[k] - a[k] || a.gs.size - b.gs.size || a.n.localeCompare(b.n)).slice(0, 5).map(x => { const t = team(x.tid);
-    return `<li><i class="sw" style="background:${esc(teamColor(t))}"></i><div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(x.n))}</b></a> <span class="muted small">${esc(t.abbr || t.name)}</span><div class="muted small">${keys.filter(b => x.bits[b]).map(b => `${x.bits[b]} ${TXT[b][x.bits[b] === 1 ? 0 : 1]}`).join(', ')} · ${x.gs.size} gm</div></div><b class="pm-n">${x[k]}</b></li>`; }).join('');
-  const tds = list('td', ['pass', 'catch', 'run', 'return']), tks = list('tk', ['INT', 'FR']);
-  if (!tds && !tks) return '';
-  return `<div class="card"><h3 style="margin-top:0">Playmakers</h3><div class="tp-grid">
-    ${tds ? `<div><h4 class="tp-h">Touchdowns</h4><ul class="aistars pm-list">${tds}</ul></div>` : ''}${tks ? `<div><h4 class="tp-h">Takeaways</h4><ul class="aistars pm-list">${tks}</ul></div>` : ''}</div>
-    <p class="muted small" style="margin:10px 0 0">From this season's user-vs-user broadcasts the commissioner has published. Each team's top players are on its team page.</p></div>`;
+  const tids = [...new Set(D.games.filter(g => g.season === s && played(g)).flatMap(g => [g.home, g.away]))];
+  const all = tids.flatMap(tid => teamPlayers(tid, s).filter(p => p.grade).map(p => ({ ...p, tid })));
+  if (!all.length) return '';
+  const score = p => p.grade * Math.min(p.games, 3) / 3 + Math.min(p.games, 3) * 0.05;
+  const list = all.sort((a, b) => score(b) - score(a) || b.games - a.games || a.name.localeCompare(b.name)).slice(0, 8);
+  return `<div class="card"><h3 style="margin-top:0">Top-rated players</h3><ul class="aistars pm-list">${list.map(x => { const t = team(x.tid);
+    return `<li><i class="sw" style="background:${esc(teamColor(t))}"></i><div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(x.name))}</b></a> <span class="muted small">${esc(t.abbr || t.name)}${x.pos ? ' · ' + esc(x.pos) : ''}</span>${x.lines[0]?.l ? `<div class="muted small">${esc(wkShort(x.lines[0].w, s))}: ${esc(x.lines[0].l)}</div>` : ''}</div><span class="pm-r">${rateChip(Math.round(x.grade * 10) / 10)}<small class="muted">${x.games} gm</small></span></li>`; }).join('')}</ul>
+    <p class="muted small" style="margin:10px 0 0">Average rating (1-10) from this season's user-vs-user broadcasts the commissioner has published. Each team's top players are on its team page.</p></div>`;
 }
 const UNIT_D = { DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', FS: 'D', SS: 'D' };
 // Stats page graph: the stat picked above, week by week through this season, one line per league coach. It shows up
@@ -3472,6 +3501,9 @@ async function reload() { await loadAll(); refreshProfile(); if (D.league.awards
 
 document.addEventListener('click', async e => {
   const vl = e.target.closest('[data-vidlist]'); if (vl) { e.preventDefault(); showVideoList(vl.dataset.vidlist); return; }
+  const pr = e.target.closest('[data-potwpick]');
+  if (pr && !e.target.closest('a')) { const sel = $('#potwSel'); if (!sel || sel.disabled) return; const k = pr.dataset.potwpick;
+    if ([...sel.options].some(o => o.value === k)) { sel.value = k; potwSync(); } return; }
   const tg = e.target.closest('[data-tailgo]'); if (tg) { $('#modal').innerHTML = ''; if (!auth.profile) { location.hash = '#account'; return; } tailBet(tg.dataset.tailgo); return; }
   const bfl = e.target.closest('[data-bfilter]'); if (bfl) { UI.betFilter = bfl.dataset.bfilter; route(); return; }
   const rdv = e.target.closest('[data-racediv]');
@@ -3556,21 +3588,31 @@ document.addEventListener('click', async e => {
   }
   else if (t.dataset.act === 'aiEdit') showAiEdit(t.dataset.gid);
   else if (t.dataset.act === 'aiPub') { const on = t.dataset.on === '1'; if (!on && !confirm('Hide the AI write-up for this game from everyone again?')) return; await put('games', t.dataset.gid, on ? { aiOk: true, aiPubAt: Date.now() } : { aiOk: false }); route(); }
-  else if (t.dataset.act === 'aieDel') t.closest('.aie-row')?.remove();
-  else if (t.dataset.act === 'aieAddPlay' || t.dataset.act === 'aieAddPl') { const box = $(t.dataset.act === 'aieAddPlay' ? '#aiePlays' : '#aiePls'); box.insertAdjacentHTML('beforeend', UI.aieRows[t.dataset.act === 'aieAddPlay' ? 'play' : 'pl']); box.lastElementChild.querySelector('input:not([class*=q])')?.focus(); }
-  else if (t.dataset.act === 'aieSave') {
-    try {
-      const { data, pfix, rewrite } = readAiEdit(), gid = t.dataset.gid, lg = {};
-      if (Object.keys(pfix).length) lg.pnames = pfix;   // merged into the league's name fixes
-      if (rewrite) lg.momRecap = { [gid]: Date.now() };
-      await batch([{ op: 'set', col: 'games', id: gid, data: { ...data, ...(t.dataset.pub === '1' ? { aiOk: true, aiPubAt: Date.now() } : {}) } },
-        ...(Object.keys(lg).length ? [{ op: 'set', col: 'meta', id: 'league', data: lg }] : [])]);
-      $('#modal').innerHTML = ''; route();
-    } catch (err) { alert(err.message || String(err)); }
+  else if (t.dataset.act === 'rfDel') t.closest('.rf-row')?.remove();
+  else if (t.dataset.act === 'rfAdd') { t.insertAdjacentHTML('beforebegin', rfRow({ g: 6 })); t.previousElementSibling.querySelector('.rf-n').focus(); }
+  else if (t.dataset.act === 'rfStep') {
+    const b = t.closest('.rf-row').querySelector('.rf-v'), v = Math.max(1, Math.min(10, (+b.dataset.v || 6) + +t.dataset.d));
+    b.dataset.v = v; b.textContent = v; b.className = `rt rt-${rateBand(v)} rf-v`;
+    const rw = t.closest('.rf').querySelector('.rf-rw'); if (rw && !rw.dataset.touched) rw.checked = true;
   }
-  else if (t.dataset.act === 'aieReset') { if (!confirm('Throw away your edits and go back to the AI\'s version? (Game notes stay.)')) return; await put('games', t.dataset.gid, { aiEdit: null }); $('#modal').innerHTML = ''; route(); }
+  else if (t.dataset.act === 'rfOpen') { const g = D.games.find(x => x.id === t.dataset.gid); if (g) t.outerHTML = ratingsForm(g, { open: false }); }
+  else if (t.dataset.act === 'rfSave') {
+    const root = t.closest('.rf'), gid = root.dataset.gid;
+    try {
+      const { data, pfix, rewrite } = readRatings(root), lg = {};
+      // merged into the league's name fixes (each team's whole list, so the copy on this page stays complete too)
+      if (Object.keys(pfix).length) lg.pnames = Object.fromEntries(Object.entries(pfix).map(([tid, F]) => [tid, { ...((D.league.pnames || {})[tid] || {}), ...F }]));
+      if (rewrite) lg.momRecap = { [gid]: Date.now() };
+      t.disabled = true;
+      await batch([{ op: 'update', col: 'games', id: gid, data: { ...data, ...(t.dataset.pub === '1' ? { aiOk: true, aiPubAt: Date.now() } : {}) } },
+        ...(Object.keys(lg).length ? [{ op: 'set', col: 'meta', id: 'league', data: lg }] : [])]);
+      if (root.closest('#modal')) $('#modal').innerHTML = '';
+      route();
+    } catch (err) { t.disabled = false; alert(err.message || String(err)); }
+  }
+  else if (t.dataset.act === 'rfReset') { if (!confirm('Throw away your edits to this game and go back to the AI\'s ratings? (Game notes stay.)')) return; const gid = t.closest('.rf').dataset.gid; await put('games', gid, { aiEdit: null }); if (t.closest('#modal')) $('#modal').innerHTML = ''; route(); }
   else if (t.dataset.act === 'momRedo') {
-    if (!confirm('Redo this game from the video? The AI watches it again from the start (usually within a few hours, depending on the daily video allowance).\n\nYour edits to this game are cleared and the write-up stays hidden until you publish the new one. Game notes and name fixes stay: add names or key plays to the notes to help it.')) return;
+    if (!confirm('Redo this game from the video? The AI watches it again from the start (usually within a few hours, depending on the daily video allowance).\n\nYour edits to this game are cleared and the write-up stays hidden until you publish the new one. Game notes and name fixes stay: add the names of players who stood out to the notes to help it.')) return;
     await batch([{ op: 'set', col: 'games', id: t.dataset.gid, data: { aiEdit: null, aiOk: null } }, { op: 'set', col: 'meta', id: 'league', data: { momRedo: { [t.dataset.gid]: Date.now() } } }]); route();
   }
   else if (t.dataset.momhide) {
@@ -3595,9 +3637,10 @@ document.addEventListener('click', async e => {
     const s = S(), w = D.league.week + 1, uid = auth.profile.id;
     try { await put('gotw', `${s}_${w}_${uid}`, { season: s, week: w, uid, gameId: v.value }, false); await reload(); } catch (err) { alert('Vote failed: ' + err.message); }
   } else if (t.dataset.act === 'potw') {
-    const v = $('input[name=potw]:checked'); if (!v) return alert('Pick a player first.');
+    const sel = $('#potwSel'), o = sel?.selectedOptions[0]; if (!o || !o.value) return alert('Pick a player first.');
+    const pick = o.value, name = o.dataset.name, tm = o.dataset.team;
     const s = S(), w = potwWeek(), uid = auth.profile.id; if (w == null) return alert('Player of the Week voting is closed.');
-    try { await put('gotw', `p_${s}_${w}_${uid}`, { kind: 'potw', season: s, week: w, uid, pick: v.value, name: v.dataset.name, team: v.dataset.team }, false); await reload(); } catch (err) { alert('Vote failed: ' + err.message); }
+    try { await put('gotw', `p_${s}_${w}_${uid}`, { kind: 'potw', season: s, week: w, uid, pick, name, team: tm }, false); await reload(); } catch (err) { alert('Vote failed: ' + err.message); }
   } else if (t.dataset.act === 'prepicks') {
     if (!picksOpen()) return alert('Preseason picks are closed: the season has started.');
     const picks = {}; PICK_DEFS.forEach(d => { const v = $(`[data-pk="${d.key}"]`)?.value; if (v) picks[d.key] = v; });
@@ -3619,7 +3662,10 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('input', e => { if (e.target.id === 'stake') updToWin(); });
+function potwSync() { const sel = $('#potwSel'); if (!sel) return; potwRow(sel.value);
+  $$('.potw-board .potw-row').forEach(r => r.classList.toggle('on', r.dataset.potwpick === sel.value)); }
 document.addEventListener('change', e => {
+  if (e.target.id === 'potwSel') potwSync();
   if (e.target.matches('.kslot .kw')) { const x = e.target.parentNode.querySelector('.kx'); x.hidden = e.target.value !== 'exact'; if (!x.hidden) x.focus(); return; }
   if (e.target.matches('[data-pushpref]')) {
     const prefs = { ...pushDefaults(), ...(pushLocal()?.prefs || {}) };

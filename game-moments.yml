@@ -1,6 +1,7 @@
 name: Game moments
-# Watches this season's user-vs-user broadcasts with Google Gemini Flash-Lite for big plays and standout players
-# (.github/moments.py) and saves them to moments.json for the game recaps, team pages, storylines and OEC 𝕏.
+# Watches this season's user-vs-user broadcasts with Google Gemini Flash-Lite and rates the players who stood out (1-10,
+# no stats or scores) with a short recap (.github/moments.py), saved to ai.json for the game pages, team pages, previews,
+# Player of the Week, storylines and OEC 𝕏. The commissioner checks them on the site's Player ratings page.
 # Works on one game at a time, newest finals first, and stays inside Google's free limits (7.5 hours of video a day).
 # Needs the GEMINI_API_KEY secret (free key from Google AI Studio). Without it, this does nothing.
 on:
@@ -20,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main   # newest commit, so a run that waited in line sees the latest moments.json
-      - name: Find big plays and standout players
+      - name: Rate the players in new broadcasts
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
@@ -32,6 +33,6 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add moments.json ai.json 2>/dev/null || true
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
-          git commit -m "Update game moments"
+          git commit -m "Update player ratings"
           for i in 1 2 3 4; do git push && exit 0; sleep 5; git pull --rebase -X theirs; done
           exit 1

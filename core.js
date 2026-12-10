@@ -1597,29 +1597,28 @@ export function gotwTally(season, week, { includeOpen = false } = {}) {
 }
 
 /* ---------------- Player of the Week ---------------- */
-// Voted during week N for the best players of week N-1 (the week just played), in the same "gotw" collection with
-// kind 'potw' (doc id p_season_week_uid), so it costs no extra reads. The four candidates come from the published
-// broadcast write-ups (and the commissioner's edits): the highest game grades that week, one entry per player.
-const TD_RE = /(\d+)\s+(?:TD|return TD)/gi;
-export function potwCandidates(season, week, n = 4) {
-  const by = {};
-  D.games.filter(g => g.season === season && g.week === week && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit && !aiPending(g)).forEach(g => {
-    (aiRecap(g)?.pl || []).forEach(p => {
-      const tid = g[p.s]; if (!tid || !p.n || !p.l) return;
-      const name = fixName(tid, p.n), key = tid + '|' + pkey(name);
-      const tds = [...String(p.l).matchAll(TD_RE)].reduce((a, m) => a + +m[1], 0);
-      const opp = p.s === 'home' ? g.away : g.home, won = (p.s === 'home') === (+g.homeScore > +g.awayScore);
-      const c = { key, name, tid, pos: p.pos && p.pos !== '?' ? p.pos : '', unit: p.u || 'O', line: p.l, grade: +p.g || 0, tds, gameId: g.id, opp, won,
-        score: `${Math.max(+g.homeScore, +g.awayScore)}-${Math.min(+g.homeScore, +g.awayScore)}` };
-      if (!by[key] || c.grade > by[key].grade) by[key] = c;
-    });
-  });
-  return Object.values(by).sort((a, b) => b.grade - a.grade || b.tds - a.tds || a.name.localeCompare(b.name)).slice(0, n);
+// Voted during week N for the best player of week N-1 (the week just played), in the same "gotw" collection with
+// kind 'potw' (doc id p_season_week_uid), so it costs no extra reads. The ballot: the ONE top-rated player from each
+// team that played that week, from the published player ratings (with the commissioner's fixes). A team shows up once
+// its game's ratings are published; a tie on a team goes to the player listed first (the commissioner can re-rate).
+export const potwKey = (tid, name) => tid + '|' + pkey(fixName(tid, name));
+export function potwCandidates(season, week) {
+  const out = [];
+  D.games.filter(g => g.season === season && g.week === week && (g.type || 'reg') === 'reg' && played(g) && !g.forfeit && !aiPending(g))
+    .sort((a, b) => (a.playedAt || 0) - (b.playedAt || 0)).forEach(g => ['away', 'home'].forEach(side => {
+      const p = ratedOf(g, side)[0], tid = g[side]; if (!p || !tid || !(+p.g > 0)) return;
+      const name = fixName(tid, p.n), opp = side === 'home' ? g.away : g.home, won = (side === 'home') === (+g.homeScore > +g.awayScore);
+      out.push({ key: tid + '|' + pkey(name), name, tid, pos: p.pos && p.pos !== '?' ? p.pos : '', unit: p.u || UNIT_OF[p.pos] || 'O', note: p.d || '', grade: +p.g || 0,
+        gameId: g.id, opp, won, home: side === 'home', score: `${Math.max(+g.homeScore, +g.awayScore)}-${Math.min(+g.homeScore, +g.awayScore)}` });
+    }));
+  return out;
 }
 export function potwTally(season, week) {
   const votes = D.gotw.filter(v => v.kind === 'potw' && v.season === season && v.week === week), counts = {}, named = {};
   votes.forEach(v => { counts[v.pick] = (counts[v.pick] || 0) + 1; named[v.pick] = { name: v.name, tid: v.team }; });
   const cands = potwCandidates(season, week), grade = k => cands.find(c => c.key === k)?.grade || 0;
+  // A write-in shows its latest spelling; a listed player shows the write-up's.
+  Object.keys(named).forEach(k => { const c = cands.find(x => x.key === k); if (c) named[k] = { name: c.name, tid: c.tid }; });
   const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || grade(b) - grade(a));
   const top = keys[0] ? { key: keys[0], ...named[keys[0]], ...(cands.find(c => c.key === keys[0]) || {}), votes: counts[keys[0]] } : null;
   return { counts, total: votes.length, top, named };
@@ -1628,7 +1627,7 @@ export function potwTally(season, week) {
 // The decided winner, frozen onto the league doc when voting closes (at the advance after the vote week).
 export function potwResult(season, week) {
   const t = potwTally(season, week).top; if (!t || !t.name) return null;
-  return { season, week, key: t.key, name: t.name, team: t.tid || '', teamName: t.tid ? team(t.tid).name : '', pos: t.pos || '', line: t.line || '', gameId: t.gameId || '', votes: t.votes || 0 };
+  return { season, week, key: t.key, name: t.name, team: t.tid || '', teamName: t.tid ? team(t.tid).name : '', pos: t.pos || '', line: t.note || '', grade: t.grade || 0, gameId: t.gameId || '', votes: t.votes || 0 };
 }
 // Player of the Week voting: during week L (regular season or League Title week) for week L-1's regular-season games.
 export const potwWeek = () => { const L = D.league; return (L.phase === PHASES.REG || L.phase === PHASES.CCG) && L.week >= 1 ? L.week - 1 : null; };
@@ -1803,7 +1802,7 @@ export function recSnapshot() { const R = recordBook(), o = {}; RECORDS.forEach(
 /* ---------------- Storylines ---------------- */
 /* ---------- AI game recaps (moments.json from the Game moments workflow; loaded by app.js) ---------- */
 export const AI = { moms: null, loading: null };
-// The Game moments bot (version 8, "scoreboard first"; this season's user-vs-user games). Its public results are in
+// The Game moments bot (version 9, "ratings only"; this season's user-vs-user games). Its public results are in
 // ai.json: a small static file from GitHub (no database reads), fetched once per visit and only re-downloaded when it
 // changed. Loading it re-runs the model, because the broadcast scouting nudges team ratings a little (see ratings()).
 export const AI_ON = true;
@@ -1813,12 +1812,14 @@ export function loadAI() {
     .then(r => r.ok ? r.json() : null).catch(() => null).then(j => { AI.moms = j && j.games ? j : { games: {} }; clearCache(); return AI.moms; });
 }
 const aiHidden = (gid, k) => ((D.league.momHide || {})[gid] || []).includes(k);
-// The commissioner's corrections for a game (saved on the game): any part he edited replaces the bot's.
-export const aiEditOf = g => (g && g.aiEdit && typeof g.aiEdit === 'object' && !Array.isArray(g.aiEdit)) ? g.aiEdit : null;
+// The commissioner's corrections for a game (saved on the game): any part he edited replaces the bot's. Only edits made
+// for this version of the write-ups count (older ones had stat lines and timestamped plays, which are gone).
+export const AI_VER = 9;
+export const aiEditOf = g => (g && g.aiEdit && typeof g.aiEdit === 'object' && !Array.isArray(g.aiEdit) && g.aiEdit.v === AI_VER) ? g.aiEdit : null;
 // The written recap for a final (the bot's, with the commissioner's edits on top), unless the commissioner hid it.
 // Without text (no broadcast, or only players were entered) it can still carry the players.
 // Nothing the bot writes is public until the commissioner publishes it (aiOk on the game), or, with automatic
-// publishing on, until it passed every check (clean: the scores added up and every scoring play was confirmed).
+// publishing on, until it passed every check (clean: at least two players rated per team and no name on both teams).
 // The commissioner always sees it, so he can check it first.
 // A publish only counts for the write-up he saw: once the bot redoes a game (new rec.at), it waits for him again.
 export const aiPublished = (g, rec) => !!g && !!rec && (g.aiOk === true && (g.aiPubAt == null || +g.aiPubAt >= (+rec.at || 0) * 1000 - 300000)
@@ -1831,21 +1832,18 @@ export const aiRecap = g => {
   const rec = AI.moms?.games?.[g.id], e = aiEditOf(g);
   if (rec && !aiSeen(g)) return null;   // waiting for the commissioner (his edits go public with it)
   let r = (rec && !aiHidden(g.id, 'recap') && rec.r) || null;
-  if (e) { r = { pl: [], tn: {}, lk: 0, ...(r || {}) }; ['h', 'p', 'o', 'pt', 'pp', 'pl'].forEach(k => { if (e[k] != null) r[k] = e[k]; }); }
+  if (e) { r = { pl: [], tn: {}, lk: 0, ...(r || {}) }; ['h', 'p', 'o', 'pl'].forEach(k => { if (e[k] != null) r[k] = e[k]; }); }
   if (!r) return null;
+  r = { ...r, pl: (r.pl || []).filter(p => p && p.n && (p.s === 'home' || p.s === 'away')) };
   if (!(D.league.pnames && (D.league.pnames[g.home] || D.league.pnames[g.away]))) return r;
   const f = t => fixText(t, [g.home, g.away]);   // commissioner name fixes, applied to the written text too
-  return { ...r, h: f(r.h), p: (r.p || []).map(f), o: f(r.o), pt: f(r.pt), pp: f(r.pp) };
+  return { ...r, h: f(r.h), p: (r.p || []).map(f), o: f(r.o), pl: r.pl.map(p => ({ ...p, n: fixName(g[p.s], p.n), d: f(p.d) })) };
 };
-// The big plays of a final, in order (the commissioner's edited list when he made one).
-export const aiPlays = g => {
-  if (!AI_ON || !g) return [];
-  const e = aiEditOf(g);
-  if (AI.moms?.games?.[g.id] && !aiSeen(g)) return [];
-  return (e && Array.isArray(e.m) ? e.m : AI.moms?.games?.[g.id]?.m || []).filter(m => m && m.x);
-};
-export const PLAY_ICON = { td: '🏈', fg: '🥅', miss: '❌', safety: '🛡️', turnover: '🔄', big: '💥', stop: '🧱', twopt: '✌️', final: '🏁', other: '⭐' };
-const UNIT_OF = { QB: 'O', RB: 'O', FB: 'O', WR: 'O', TE: 'O', OL: 'O', DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', K: 'ST', P: 'ST' };
+// A player's rating for one game (1-10) and its band: 8+ a standout, 5-7 solid, 4 or lower missed the mark.
+export const rateBand = v => v >= 8 ? 'hi' : v <= 4 ? 'lo' : 'mid';
+// One game's rated players for a side, best first.
+export const ratedOf = (g, side) => (aiRecap(g)?.pl || []).filter(p => p.s === side).sort((a, b) => (+b.g || 0) - (+a.g || 0));
+export const UNIT_OF = { QB: 'O', RB: 'O', FB: 'O', WR: 'O', TE: 'O', OL: 'O', DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', K: 'ST', P: 'ST' };
 // How many points the final margin flattered the home team (garbage time, flukes), as judged from the broadcast.
 const aiLuck = g => { const r = aiRecap(g), x = r && typeof r.lk === 'number' ? r.lk : 0; return clamp(x, -7, 7); };
 // Players seen in a team's broadcasts this season (merged by first initial + last name), best first.
@@ -1887,7 +1885,7 @@ export function teamPlayers(tid, season = D.league.season) {
     if (p.n.length > x.name.length && !x.fixed) x.name = p.n;
     if (fixedName) x.name = p.n;
     if (p.pos && p.pos !== '?') x.pos[p.pos] = (x.pos[p.pos] || 0) + 1;
-    x.games++; if (p.g) x.grades.push(p.g); if (p.l && x.lines.length < 3) x.lines.push({ w: g.week, l: p.l, gid: g.id });
+    x.games++; if (p.g) x.grades.push(+p.g); if (p.d && x.lines.length < 3) x.lines.push({ w: g.week, l: p.d, gid: g.id, g: +p.g || null });
   }));
   // A player first seen by last name only ("Battles") joins the full-name entry ("Jim Battles") once one shows up,
   // as long as only one player on the team has that last name.
@@ -2092,12 +2090,12 @@ export function storylines() {
   // 3) Upset of the Week.
   const info = real.map(g => { const l = lineAt(g), hw = +g.homeScore > +g.awayScore; return { g, l, w: hw ? g.home : g.away, lo: hw ? g.away : g.home, ws: Math.max(+g.homeScore, +g.awayScore), ls: Math.min(+g.homeScore, +g.awayScore), pw: l ? (hw ? l.pHome : 1 - l.pHome) : 0.5 }; });
   const upset = info.filter(x => x.pw < 0.45 && '#game/' + x.g.id !== gotwHref).sort((a, b) => a.pw - b.pw)[0];
-  // Play of the Week: the AI's play of the game from last week's Game of the Week (or else a user-vs-user game).
-  const potw = (() => {
-    const gw = gotwTally(s, lw).game, cands = [gw, ...real.filter(g => isUserTeam(team(g.home)) && isUserTeam(team(g.away)))].filter(Boolean);
-    const g = cands.find(x => aiRecap(x)?.pp); return g && { g, r: aiRecap(g) };
-  })();
-  if (potw) out.push({ href: '#game/' + potw.g.id, tag: 'Play of the Week', teams: [potw.g.home, potw.g.away], title: potw.r.pt || `${team(potw.g.away).name} at ${team(potw.g.home).name}`, body: potw.r.pp });
+  // Player of the Week: the latest winner of the coaches' vote (the top-rated player from each team was on the ballot).
+  const pw = potwLast();
+  if (pw && pw.name) { const t = pw.team ? team(pw.team) : null;
+    out.push({ href: pw.gameId ? '#game/' + pw.gameId : '#vote/potw', tag: 'Player of the Week', ...(pw.team ? { teams: [pw.team] } : {}),
+      title: pk([`${pw.name} is the ${wkName(pw.week, pw.season)} Player of the Week`, `${t ? t.name + "'s " : ''}${pw.name} takes ${wkName(pw.week, pw.season)} Player of the Week`]),
+      body: `${pw.pos ? pw.pos + ' ' : ''}${pw.name}${t ? ` (${t.name})` : ''} won the coaches' vote${pw.votes ? ` with ${pw.votes} vote${pw.votes === 1 ? '' : 's'}` : ''}.${pw.line ? ' ' + pw.line.replace(/\.?$/, '.') : ''}` }); }
   if (upset) out.push({ href: '#game/' + upset.g.id, tag: 'Upset of the Week', title: pk([`${rankName(upset.w, s, lw)} stuns ${rankName(upset.lo, s, lw)}`, `Nobody saw ${team(upset.w).name} coming`, `Stunner: ${team(upset.w).name} topples ${team(upset.lo).name}`, `${team(upset.w).name} wrecks the script against ${team(upset.lo).name}`]), body: `${name(upset.w)} entered with ${pctStr(upset.pw)} odds (${fmtOdds(upset.w === upset.g.home ? upset.l.mlHome : upset.l.mlAway)}) and won ${upset.ws}-${upset.ls}. ${pk(['How did it happen? The recap has it.', 'Read how the upset went down.', 'Anyone holding that moneyline is smiling.'])}` });
 
   // 4) Big Cash — the biggest winning bet that settled on last week's games.
