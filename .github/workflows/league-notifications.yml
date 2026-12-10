@@ -564,6 +564,33 @@ jobs:
                               if g.get('forfeit'): c.tag(mid - 46, y + 64, 'FORFEIT', fs=14)
                               c.y += 102
                           c.y += 6
+                      # Top rated: the Player of the Week, then the highest-rated player in each game (published ratings only).
+                      try: AIG_ = ai_games(gs)
+                      except Exception: AIG_ = {}
+                      tops = []
+                      for g in wk:
+                          ps = [p for p in ((AIG_.get(g['id']) or {}).get('r') or {}).get('pl') or [] if isinstance(p, dict) and p.get('n') and isinstance(p.get('g'), (int, float))]
+                          if ps: p = max(ps, key=lambda p: p['g']); tops.append((g.get(p.get('s')), p, g.get('away') if p.get('s') == 'home' else g.get('home')))
+                      pw_ = LG.get('potw') or {}
+                      pw_ = pw_ if pw_.get('season') == S and int(pw_.get('week') or -1) == W and pw_.get('name') else None
+                      if tops or pw_:
+                          c.chyron('TOP RATED'); c.y += 2
+                          if pw_:
+                              y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 64], radius=12, fill=(40, 30, 12), outline=GOLD)
+                              if pw_.get('team') in T: c.plate(pad + 14, y + 10, pw_['team'], w=76, h=44, fs=22)
+                              f = font2('x', 27); d.text((pad + 104, y + 9), c.fit(f"PLAYER OF THE WEEK: {clean(pw_['name'])}", f, Wd - 2 * pad - 260), font=f, fill=GOLD)
+                              d.text((pad + 104, y + 38), c.fit(clean(pw_.get('line') or ''), font2('m', 19), Wd - 2 * pad - 260), font=font2('m', 19), fill=SOFT)
+                              if pw_.get('votes'): c.rtext(Wd - pad - 16, y + 16, f"{int(pw_['votes'])} vote{'s' if int(pw_['votes']) != 1 else ''}", font2('sb', 22), SOFT)
+                              c.y += 76
+                          for tid, p, opp in sorted(tops, key=lambda x: -x[1]['g'])[:6]:
+                              y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 54], radius=10, fill=(22, 18, 19))
+                              if tid in T: c.plate(pad + 12, y + 7, tid, w=70, h=40, fs=20)
+                              nmx = clean(p['n']) + (f"  {p['pos']}" if p.get('pos') and p['pos'] != '?' else '')
+                              d.text((pad + 96, y + 12), c.fit(nmx, font2('sb', 25), Wd - 2 * pad - 300), font=font2('sb', 25), fill=WHITE)
+                              c.rtext(Wd - pad - 110, y + 14, f"vs {clean((T.get(opp) or {}).get('abbr') or name(opp))}", font2('m', 21), DIM)
+                              c.rtext(Wd - pad - 16, y + 7, f"{float(p['g']):.1f}", font2('h', 36), (126, 226, 168) if p['g'] >= 8 else WHITE)
+                              c.y += 62
+                          c.y += 6
                       # The conference race: two columns, conference record.
                       lt = [tid for tid, t in T.items() if t.get('conf') == conf]
                       z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''}
