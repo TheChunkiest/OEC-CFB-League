@@ -21,6 +21,7 @@ if (SAVED.tab) ST.tab = SAVED.tab;
 if (location.hash === '#rep') { ST.tab = 'advance'; ST.step = 1; history.replaceState(null, '', location.pathname); setTimeout(() => document.querySelector('.dsc-rep, .notice .gold')?.scrollIntoView({ block: 'center' }), 1500); }
 if (SAVED.gamesWeek != null) ST.gamesWeek = SAVED.gamesWeek;
 if (SAVED.open) ST.open = SAVED.open;
+if (location.hash === '#accts') { ST.tab = 'teams'; ST.open = { ...(ST.open || {}), accts: true }; history.replaceState(null, '', location.pathname); setTimeout(() => document.querySelector('[data-keepopen="accts"]')?.scrollIntoView({ block: 'start' }), 1500); }
 let restoreY = SAVED.y || 0;
 const saveView = () => { try { sessionStorage.setItem('oecAdminView', JSON.stringify({ tab: ST.tab, gamesWeek: ST.gamesWeek, open: ST.open || {}, y: Math.round(scrollY) })); } catch (e) { } };
 addEventListener('pagehide', saveView);
