@@ -1809,7 +1809,7 @@ export function lastMeeting(g) {
   return D.games.filter(x => x !== g && x.id !== g.id && played(x) && [x.home, x.away].sort().join('|') === pair && gOrder(x) < at).sort((a, b) => gOrder(b) - gOrder(a))[0] || null;
 }
 // Small copy of the records for the notification job: it announces a record when its value goes up.
-export function recSnapshot() { const R = recordBook(), o = {}; RECORDS.forEach(r => { const x = R[r.k]; if (x) o[r.k] = { v: x.v, id: String(x.id), n: r.n, d: `${x.who} · ${x.val} ${x.unit}` }; }); return o; }
+export function recSnapshot() { const R = recordBook(), o = {}; RECORDS.forEach(r => { const x = R[r.k]; if (x) o[r.k] = { v: x.v, id: String(x.id), n: r.n, d: `${x.who} · ${x.val} ${x.unit}`, ...(x.sub ? { s: String(x.sub).replace(/\bS(\d+)\b/g, 'Season $1') } : {}) }; }); return o; }
 
 /* ---------------- Storylines ---------------- */
 /* ---------- AI game recaps (moments.json from the Game moments workflow; loaded by app.js) ---------- */

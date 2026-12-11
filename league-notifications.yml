@@ -1020,7 +1020,16 @@ jobs:
                       if g and g.get('homeScore') is None: add(f'chal-{c.get("id")}', 'bet', f"{c.get('fromName')} challenged {c.get('toName')} to a {int(c.get('amount') or 0):,}-Cracker side bet on {nm(g['away'])} at {nm(g['home'])}, and it was accepted.")
                   rs = LG.get('recSnap') or {}
                   for k, v in (rs.items() if isinstance(rs, dict) else []):
-                      if v.get('n') and v.get('d'): add(f'rec-{k}-{v.get("id")}', 'record', f"League record for {v['n'].lower()}: {v['d']}.")
+                      if not (v.get('n') and v.get('d')): continue
+                      # An ALL-TIME mark from the record book, often from an earlier season: say when it was set, so a post
+                      # doesn't pass it off as a coach's record this season (it once called a 10-1 from Season 3 his current record).
+                      when = str(v.get('s') or '')
+                      if not when:
+                          m_ = re.search(r'(20\d\d)$', str(v.get('id') or ''))
+                          if m_: when = f"Season {int(m_.group(1)) - int(LG.get('firstSeason') or 2026) + 1}"
+                      cur_ = f"Season {S - int(LG.get('firstSeason') or 2026) + 1}"
+                      add(f'rec-{k}-{v.get("id")}', 'record', f"The league's all-time record book: {v['n'].lower()} is {v['d']}" + (f" ({when})" if 'all-time' in when else f" (set in {when})" if when else '') +
+                          f". It's a league record, not anyone's numbers this season ({cur_}); don't call it his current record.")
                   acc = LG.get('accSnap') or {}
                   if acc.get('season') == S and acc.get('u'):
                       u, v = max(acc['u'].items(), key=lambda kv: kv[1].get('p') or 0)
