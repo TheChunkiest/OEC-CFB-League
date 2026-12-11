@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "t51BErCkMMA",
- "url": "https://www.youtube.com/watch?v=t51BErCkMMA",
- "title": "S4, W6 UK @ PUR",
- "streams": [
-  {
-   "videoId": "t51BErCkMMA",
-   "url": "https://www.youtube.com/watch?v=t51BErCkMMA",
-   "title": "S4, W6 UK @ PUR"
-  }
- ],
+ "live": false,
  "notified": "t51BErCkMMA",
  "notifiedIds": [
   "4oO3fcQVaUY",
@@ -22,6 +12,5 @@
   "hGGpGWeUogg",
   "z1G2kHn6-p4",
   "t51BErCkMMA"
- ],
- "checkedAt": 1796965909627
+ ]
 }
