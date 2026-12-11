@@ -1828,6 +1828,31 @@ jobs:
                            link.replace('index.html', '') + 'admin.html#rep', uids=commish_r, tag='rep' + g['id'], default=True)
                         st['siteRep'] = max(int(st['siteRep']), int(r.get('at') or 0))
                 except Exception as e: print('hub score reports skipped:', repr(e)[:200])
+                # New accounts: the commissioner hears about each sign-up once, with a link to assign a team.
+                # Only user docs changed since the last run are read (usually none: one small read).
+                try:
+                    since_u = int(st.get('newAcct') or now)
+                    rows = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': 'users'}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(since_u - 120e3)}}}}}) if 'newAcct' in st else []
+                    nu, seen_u = [], {k: v for k, v in (st.get('acctSeen') or {}).items() if v > now - 86400e3}
+                    for row in rows:
+                        x = row.get('document')
+                        if not x: continue
+                        ct_ = x.get('createTime') or ''
+                        try: cms = datetime.strptime(ct_[:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc).timestamp() * 1000
+                        except Exception: continue
+                        uid_ = x['name'].rsplit('/', 1)[1]
+                        if cms <= since_u - 120e3 or uid_ in seen_u: continue
+                        f = {k: val(v) for k, v in x.get('fields', {}).items()}
+                        seen_u[uid_] = cms
+                        if f.get('deleted'): continue
+                        nu.append(str(f.get('name') or 'Someone'))
+                    if nu:
+                        if commish_r is None: commish_r = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
+                        to('reports', '👋 New account: ' + ', '.join(nu[:3]) + (f' +{len(nu) - 3} more' if len(nu) > 3 else ''),
+                           ('They signed up on the hub. Tap to give them a team.' if len(nu) == 1 else 'They signed up on the hub. Tap to give them teams.'),
+                           link.replace('index.html', '') + 'admin.html#accts', uids=commish_r, tag='acct', default=True)
+                    st['newAcct'] = int(now); st['acctSeen'] = seen_u
+                except Exception as e: print('new accounts skipped:', repr(e)[:200])
                 # Welcome message for devices that just turned notifications on (confirms it works)
                 for d in query('push', 'welcomed', 'EQUAL', False):
                     push(d, '🔔 Notifications are on', "You'll get OEC Hub alerts on this device. Change them anytime on your Account page.", link + '#account', 'welcome')
