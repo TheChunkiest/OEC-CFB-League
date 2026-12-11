@@ -2442,3 +2442,19 @@ input.rf-v{width:46px;min-width:46px;padding:0;text-align:center;font-size:16px;
 .aw-pl{display:flex;flex-direction:column;gap:8px}
 .aw-pl>select{width:100%}
 .aw-other[hidden]{display:none}
+
+/* Coach Ratings (History → Coaches) */
+.crt-t{flex:none;display:inline-grid;place-items:center;width:30px;height:22px;border-radius:6px;font:800 italic 13px var(--cond);border:1px solid rgba(255,255,255,.14);color:#cfc5c6;background:rgba(255,255,255,.04)}
+.crt-t.t1{background:rgba(245,184,46,.16);border-color:rgba(245,184,46,.55);color:var(--gold)}
+.crt-t.t2{background:rgba(200,205,215,.1);border-color:rgba(200,205,215,.4);color:#dfe3ea}
+.crt-t.t3{background:rgba(196,120,70,.12);border-color:rgba(196,120,70,.45);color:#e3a77c}
+.crt-chg{flex:none;font:700 12px var(--cond);min-width:34px;text-align:right}
+.crt-chg.up{color:var(--green)}.crt-chg.dn{color:var(--loss)}
+.crt-how{margin-top:10px;border-top:1px solid rgba(255,255,255,.06);padding-top:8px}
+.crt-how summary{cursor:pointer}
+.crt-how ul{margin:8px 0;padding-left:18px;color:#cfc5c6}
+.crt-how li{margin:4px 0}
+.crt-tiers{display:grid;gap:6px;margin-top:6px}
+.crt-tiers>div{display:flex;align-items:center;gap:10px;font-size:13px}
+.crt-tiers>div span:nth-child(2){min-width:92px;font-weight:700}
+.stat>div small{display:block;font-size:11px;margin-top:1px}

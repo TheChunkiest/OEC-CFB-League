@@ -2,11 +2,11 @@ import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
   resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
-  gotwTally, coachStats, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
+  gotwTally, coachStats, coachRatings, coachRating, RATING_TIERS, RATING_PROV, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-} from './core.js?v=148';
+} from './core.js?v=149';
 import { lookupStadium, lookupProgram } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -784,7 +784,7 @@ const PAGES = {
         <div class="muted">${t ? 'Current team: ' + chip(t.id) : 'Not currently coaching in the league'}</div>
         ${stops.length ? `<div class="cpath">${stops.map(p => `<span class="cstop">${chip(p.team, { abbr: true, rank: false, season: p.to })}<em>${seasonNum(p.from) === seasonNum(p.to) ? 'S' + seasonNum(p.from) : `S${seasonNum(p.from)}–${seasonNum(p.to)}`}</em></span>`).join('<span class="carr">→</span>')}</div>` : ''}
         <div class="stat" style="margin-top:12px"><div><span>Career</span><b>${c ? c.w + '-' + c.l : '0-0'}</b></div><div><span>Win %</span><b>${c ? pct(c.w, c.l) : '–'}</b></div>
-        <div><span>League titles</span><b>${titles}</b></div><div><span>Title game apps</span><b>${apps}</b></div><div><span>Seasons</span><b>${seasons.length || (c ? c.seasons.size : 0)}</b></div></div></div>`;
+        ${(() => { const cr = coachRating(name); return cr ? `<div><span>Coach rating</span><b>${cr.r}</b><small class="muted">#${cr.rank} · Tier ${cr.tier.t}${cr.prov ? ' · provisional' : ''}</small></div>` : ''; })()}<div><span>League titles</span><b>${titles}</b></div><div><span>Title game apps</span><b>${apps}</b></div><div><span>Seasons</span><b>${seasons.length || (c ? c.seasons.size : 0)}</b></div></div></div>`;
     html += coachStatsCard(name);
     html += `<div class="card"><h3 style="margin-top:0">Season by season</h3>${seasons.length ? `<div class="tablewrap"><table class="cseason">
       <tr><th>Season</th><th>Team</th><th class="num">W-L</th><th class="num hide-sm">vs Coaches</th><th class="num hide-sm">PF / G</th><th class="num hide-sm">PA / G</th><th>Finish</th></tr>
@@ -925,7 +925,7 @@ const PAGES = {
     const body = k === 'champs' ? `<h2>League Champions</h2><p class="h2sub">Every League Title game winner. Tap one for the game.</p><div class="champlist">${H.length ? H.map(champRow).join('') : '<div class="card muted">No completed seasons yet.</div>'}</div>`
       : k === 'records' ? recordBookHtml() || '<div class="card empty">No records yet.</div>'
       : k === 'awards' ? seasonAwardsCard(H) || '<div class="card empty">No season awards yet.</div>'
-      : k === 'coaches' ? coachBoard() + carousel(C)
+      : k === 'coaches' ? ratingBoard() + coachBoard() + carousel(C)
       : PAGES.teamsGrid();
     return nav + body;
   },
@@ -2780,6 +2780,27 @@ function coachStatsCard(name) {
     <p class="muted small" style="margin:8px 0 0"><span class="srk top">Green</span> = top quarter of league coaches, <span class="srk bot">red</span> = bottom quarter. Records count every game, forfeits included (same as the standings); the other stats skip forfeits.</p></div>`;
 }
 // History page: coach leaderboard. Span buttons (All-time / each season), a stat dropdown, tap the header to flip.
+// Coach Ratings: the Elo board from coachRatings() (core.js), in the Pass Leaders row style. Tiers are shown as a
+// preview with the suggested team caps for a league restart.
+function ratingBoard() {
+  const L = coachRatings(); if (!L.length) return '';
+  const me = (myTeam()?.coach || '').toLowerCase(), cur = seasonNum();
+  const rows = L.map(x => {
+    const chg = x.chg == null || x.chg === 0 ? '' : `<span class="crt-chg ${x.chg > 0 ? 'up' : 'dn'}" title="Change in Season ${cur}">${x.chg > 0 ? '▲' : '▼'}${Math.abs(x.chg)}</span>`;
+    return `<a class="plb-r${x.key === me ? ' me' : ''}" href="#coach/${esc(slug(x.n))}"><b class="plb-n">${x.rank}</b><span class="crt-t t${x.tier.t}" title="Tier ${x.tier.t}">T${x.tier.t}</span><span class="plb-t"><b>${esc(x.n)}</b><small>${x.prov ? `Provisional · ${x.games} game${x.games === 1 ? '' : 's'}` : `${x.games} games`}${x.peak && x.peak.r > x.r ? ` · peak ${x.peak.r}` : ''}</small></span>${chg}<b class="plb-v">${x.r}</b></a>`; }).join('');
+  return `<h2>Coach Ratings</h2><p class="h2sub">Every game between league coaches, rated. Beating a better coach counts most. Tap a coach for their profile.</p><div class="card"><div class="passlb">${rows}</div>
+    <details class="crt-how"><summary><b>How it works</b> <span class="muted">· tiers and what moves a rating</span></summary>
+      <ul class="small">
+        <li>Everyone starts at <b>1500</b>. A win takes points from the loser: more for an upset, fewer for beating a coach you should beat.</li>
+        <li>Margin counts, with diminishing returns, and running up the score on a weaker coach counts less. Home field is worth 25 points. Title games and bowls count 1.5×.</li>
+        <li>Forfeits and games against the CPU don't count. Between seasons every rating drifts a tenth of the way back to 1500, so recent seasons count a bit more.</li>
+        <li>A coach's first ${RATING_PROV} rated games move him 1.5× as fast, so new coaches find their level quickly. Until then he's <b>provisional</b> and stays in Tier 4, unless he's already rated like a Tier 1 or 2 coach.</li>
+        <li>▲/▼ is the change this season (Season ${cur}).</li>
+      </ul>
+      <div class="crt-tiers">${RATING_TIERS.map(t => `<div><span class="crt-t t${t.t}">T${t.t}</span><span>${t.min > -Infinity ? `${t.min}+` : `Under ${RATING_TIERS[t.t - 2].min}`}</span><span class="muted">teams ${t.cap} OVR or lower</span></div>`).join('')}</div>
+      <p class="muted small" style="margin:6px 0 0">Tiers and team caps are a preview for a league restart, not league rules yet. Caps use EA's launch team overalls.</p>
+    </details></div>`;
+}
 function coachBoard() {
   const seas = [...new Set(D.games.filter(played).map(g => g.season))].sort((a, b) => b - a); if (!seas.length) return '';
   const se = seas.includes(+UI.cbSpan) ? +UI.cbSpan : null;

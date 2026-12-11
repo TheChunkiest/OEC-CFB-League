@@ -1667,6 +1667,56 @@ export function coachStats() {
   return C;
 }
 
+// Coach rating (Elo). Every coach starts at 1500. Each coach-vs-coach game moves both coaches: an upset moves them more
+// than an expected result, a bigger margin moves them more (with diminishing returns, and less for running up the score
+// on a weaker coach), home field counts 25 points, and title games and bowls count 1.5x. Forfeits are skipped (nobody
+// played). Between seasons everyone drifts a tenth of the way back to 1500 (tested against
+// the league's real games: less drift predicted winners better, because a coach's skill carries over), so recent seasons count a bit more. A coach's
+// first 8 rated games move him 1.5x as fast, so a new coach finds his level quickly. Games against the CPU don't count.
+export const RATING_TIERS = [
+  { t: 1, min: 1650, cap: 74 }, { t: 2, min: 1575, cap: 78 }, { t: 3, min: 1475, cap: 82 }, { t: 4, min: -Infinity, cap: 85 }];
+export const RATING_PROV = 8;
+export function coachRatings() {
+  const cpu = c => !c || String(c).toUpperCase() === 'CPU';
+  // Every rated result in order: played, non-forfeit games, plus a league title game that's only in the history
+  // (a season from before the site kept games), the same way the record book counts it.
+  const ev = D.games.filter(g => played(g) && !g.forfeit).map(g => ({ id: g.id, season: +g.season, ord: (g.type === 'ccg' ? 900 : g.type === 'bowl' ? 950 : +g.week || 0),
+    h: coachOf(g, 'home'), a: coachOf(g, 'away'), hs: +g.homeScore, as: +g.awayScore, neutral: !!g.neutral, big: g.type === 'ccg' || g.type === 'bowl' }));
+  D.history.forEach(x => { if (x.champScore == null || x.runnerScore == null || !x.champCoach || !x.runnerCoach || D.games.some(g => g.season === x.season && g.type === 'ccg' && played(g))) return;
+    ev.push({ id: 'h' + x.season, season: +x.season, ord: 900, h: canonCoach(x.champCoach), a: canonCoach(x.runnerCoach), hs: +x.champScore, as: +x.runnerScore, neutral: true, big: true }); });
+  ev.sort((a, b) => a.season - b.season || a.ord - b.ord || String(a.id).localeCompare(String(b.id)));
+  const key = 'crat|' + D.league.season + '|' + ev.map(e => `${e.id}:${e.h}:${e.a}:${e.hs}:${e.as}:${e.neutral ? 1 : 0}${e.big ? 1 : 0}`).join(',');
+  return cached(key, () => {
+    const R = {}, N = {}, start = {}, peak = {}, names = {}, cur = D.league.season;
+    let last = null;
+    ev.forEach(g => {
+      if (last != null && g.season !== last) Object.keys(R).forEach(k => { R[k] = 1500 + (R[k] - 1500) * 0.9; });
+      last = g.season;
+      if (cpu(g.h) || cpu(g.a)) return;
+      const kh = g.h.toLowerCase(), ka = g.a.toLowerCase(); if (kh === ka) return;
+      names[kh] = g.h; names[ka] = g.a;
+      [kh, ka].forEach(k => { if (R[k] == null) R[k] = 1500; N[k] = N[k] || 0; if (g.season === cur && start[k] == null) start[k] = R[k]; });
+      const d = R[kh] + (g.neutral ? 0 : 25) - R[ka];
+      const e = 1 / (1 + 10 ** (-d / 400)), sc = g.hs > g.as ? 1 : g.hs < g.as ? 0 : 0.5;
+      // Margin multiplier (diminishing returns; smaller when the favorite wins big). A tie moves ratings by the plain amount.
+      const mult = sc === 0.5 ? 1 : Math.log(Math.abs(g.hs - g.as) + 1) * 2.2 / (d * (sc ? 1 : -1) * 0.001 + 2.2);
+      const ch = (sc - e) * mult * 32 * (g.big ? 1.5 : 1);
+      R[kh] += ch * (N[kh] < RATING_PROV ? 1.5 : 1); R[ka] -= ch * (N[ka] < RATING_PROV ? 1.5 : 1); N[kh]++; N[ka]++;
+      [kh, ka].forEach(x => { if (peak[x] == null || R[x] > peak[x].r) peak[x] = { r: R[x], season: g.season }; });
+    });
+    const tierOf = r => RATING_TIERS.find(x => r >= x.min);
+    const list = Object.keys(R).map(k => {
+      const r = Math.round(R[k]), prov = N[k] < RATING_PROV;
+      // A new coach stays in the bottom tier until his rating settles, unless he's already rated like a top-two-tier coach.
+      const tier = prov && R[k] < RATING_TIERS[1].min ? RATING_TIERS[3] : tierOf(R[k]);
+      return { n: canonCoach(names[k]), key: k, r, games: N[k], prov, tier, chg: start[k] == null ? null : Math.round(R[k] - start[k]), peak: peak[k] ? { r: Math.round(peak[k].r), season: peak[k].season } : null };
+    }).sort((a, b) => b.r - a.r || a.n.localeCompare(b.n));
+    list.forEach(x => { x.rank = list.filter(y => y.r > x.r).length + 1; });
+    return list;
+  });
+}
+export const coachRating = name => coachRatings().find(x => x.key === String(name || '').toLowerCase()) || null;
+
 // One coach's career, season by season (from the coach recorded on each game, so team changes are tracked).
 export function coachSeasons(name) {
   const key = String(name || '').toLowerCase(), by = {};
