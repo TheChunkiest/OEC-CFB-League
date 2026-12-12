@@ -1,5 +1,15 @@
 {
- "live": false,
+ "live": true,
+ "videoId": "mkCaSCKTYpg",
+ "url": "https://www.youtube.com/watch?v=mkCaSCKTYpg",
+ "title": "Michigan @ LTU",
+ "streams": [
+  {
+   "videoId": "mkCaSCKTYpg",
+   "url": "https://www.youtube.com/watch?v=mkCaSCKTYpg",
+   "title": "Michigan @ LTU"
+  }
+ ],
  "notified": "mkCaSCKTYpg",
  "notifiedIds": [
   "NlaNi9fIxcY",
@@ -12,5 +22,6 @@
   "t51BErCkMMA",
   "MYNu4PFqqFE",
   "mkCaSCKTYpg"
- ]
+ ],
+ "checkedAt": 1797047670880
 }
