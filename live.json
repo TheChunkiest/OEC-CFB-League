@@ -1,14 +1,9 @@
 {
  "live": true,
- "videoId": "MYNu4PFqqFE",
- "url": "https://www.youtube.com/watch?v=MYNu4PFqqFE",
- "title": "North Carolina VS The Delaware donkey lovers",
+ "videoId": "mkCaSCKTYpg",
+ "url": "https://www.youtube.com/watch?v=mkCaSCKTYpg",
+ "title": "Michigan @ LTU",
  "streams": [
-  {
-   "videoId": "MYNu4PFqqFE",
-   "url": "https://www.youtube.com/watch?v=MYNu4PFqqFE",
-   "title": "North Carolina VS The Delaware donkey lovers"
-  },
   {
    "videoId": "mkCaSCKTYpg",
    "url": "https://www.youtube.com/watch?v=mkCaSCKTYpg",
@@ -28,5 +23,5 @@
   "MYNu4PFqqFE",
   "mkCaSCKTYpg"
  ],
- "checkedAt": 1797042152617
+ "checkedAt": 1797047490952
 }
