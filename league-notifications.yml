@@ -35,7 +35,7 @@ jobs:
       DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
       DISCORD_FEED: ${{ secrets.DISCORD_FEED }}
       DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
-      # Optional threads: the Team Draft thread, OEC 𝕏 reporter posts and image recaps (each falls back to the feed).
+      # Optional threads: the Teams thread (was Team Draft; secret DISCORD_DRAFT), OEC 𝕏 reporter posts and image recaps (each falls back to the feed).
       DISCORD_DRAFT: ${{ secrets.DISCORD_DRAFT }}
       DISCORD_X: ${{ secrets.DISCORD_X }}
       DISCORD_RECAPS: ${{ secrets.DISCORD_RECAPS }}
