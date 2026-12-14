@@ -5,13 +5,14 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-} from './core.js?v=149';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
+} from './core.js?v=164';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
 
 // Tabs: the weekly job lives on "This Week"; everything else is occasional. Awards only shows when it matters.
-const TABS = () => [['advance', 'This Week'], ['games', 'Scores & Schedule'], ['betting', 'Sportsbook'], ['pass', 'Cracker Pass'], ['teams', 'Teams & Coaches'],
+const TABS = () => [...(L().restart && L().restart.done ? [] : [['restart', 'Restart']]), ['advance', 'This Week'], ['games', 'Scores & Schedule'], ['import', 'Screenshots'], ['betting', 'Sportsbook'], ['pass', 'Cracker Pass'], ['teams', 'Teams & Coaches'],
   ...(L().phase === PHASES.CCG || L().phase === PHASES.POST || L().awards?.open ? [['awards', 'Awards']] : []), ['preseason', 'New Season'], ['settings', 'Settings']];
 const ST = { tab: 'advance', desk: 'no', gamesWeek: null, msg: '', step: 1, draft: null, done: null };
 // A reload keeps you where you were: the tab, the week picked on Scores & Schedule, open sections and the scroll
@@ -29,6 +30,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(() => { restoreY = 0; }, 8000);   // stop trying to restore the scroll spot once things have settled
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
 const L = () => D.league;
+const SN = y => 'Season ' + seasonNum(y);   // seasons are shown by number, never by year
 const teamOpts = (sel, blank, filter = () => true) => (blank ? `<option value="">${blank === true ? '—' : esc(blank)}</option>` : '') +
   D.teams.filter(filter).slice().sort((a, b) => a.name.localeCompare(b.name)).map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
 // Account team picker: league teams, then any coached team outside the league (or the one this account already has).
@@ -98,9 +100,9 @@ function statusBar() {
   const lg = L(), p = projectedAdvance(), ext = lg.advExt || 0, clock = lg.phase === PHASES.REG || lg.phase === PHASES.CCG;
   return `<div class="card adminstatus">
     <div class="as-row">
-      <div class="as-it"><span>Now</span><b>${esc(weekLabel())}</b><small>${esc(phaseName(lg))} · ${lg.season}</small></div>
+      <div class="as-it"><span>Now</span><b>${esc(weekLabel())}</b><small>${esc(phaseName(lg))} · ${SN(lg.season)}</small></div>
       <div class="as-it"><span>Betting</span><b class="${lg.bettingOpen ? 'win' : 'loss'}">${lg.bettingOpen ? 'Open' : 'Locked'}</b><button class="sm ghost" data-act="toggleBet">${lg.bettingOpen ? 'Lock all' : 'Unlock'}</button></div>
-      ${clock ? `<div class="as-it"><span>Next advance</span><b>${p ? esc(fmtAdvance(p)) : '—'}</b>${ext ? `<button class="sm ghost" data-act="advExt" data-h="0">Remove +${ext}h</button>` : `<button class="sm ghost" data-act="advExt" data-h="24">+24 hours</button>`}</div>` : ''}
+      ${clock ? `<div class="as-it"><span>Next advance</span><b>${p ? esc(fmtAdvance(p)) : '—'}</b>${ext ? `<button class="sm ghost" data-act="advExt" data-h="0">Remove +${ext}h</button>` : (() => { const hol = lg.advancedAt ? advanceDue(lg.advancedAt).holidays : []; return `<small>3 days${hol.length ? ` + ${hol.length} for ${esc(hol.join(', '))}` : ''}</small>`; })()}</div>` : ''}
     </div>
     ${clock ? `<details class="as-more" data-keepopen="clock" ${kOpen('clock')}><summary>Change the advance date</summary>
       <div class="row" style="margin-top:8px"><label class="muted small" style="margin:0">Next advance date</label><input type="date" id="advNext" value="${lg.advNext && lg.advNext > (lg.advancedAt || 0) ? toLocalInput(lg.advNext).slice(0, 10) : ''}" style="width:auto"><button class="sm" data-act="saveAdvNext">Save</button>${lg.advNext && lg.advNext > (lg.advancedAt || 0) ? '<button class="sm ghost" data-act="saveAdvNext" data-clear="1">Back to 3 days</button>' : ''}</div>
@@ -132,7 +134,7 @@ const hasPast = id => D.games.some(g => g.season < L().season && (g.home === id 
 const renamedTeams = () => D.teams.filter(t => { const o = progOfId(t.id); return o && t.name && o.name !== t.name && slug(t.name) !== t.id && hasPast(t.id); });
 function renamedCard() {
   return renamedTeams().map(t => { const o = progOfId(t.id); return `<div class="card" style="border-color:var(--gold)"><b>⚠️ ${esc(o.name)} was renamed to ${esc(t.name)}</b>
-    <p class="small" style="margin:6px 0">So every past ${esc(o.name)} season now shows as ${esc(t.name)}. Split them: ${esc(o.name)} gets its name and history back (with its coaches still credited for those seasons), and ${esc(t.name)} becomes its own team${t.coach ? ` with ${esc(t.coach)}` : ''}, taking the ${L().season} schedule, playbook, bets and rankings.</p>
+    <p class="small" style="margin:6px 0">So every past ${esc(o.name)} season now shows as ${esc(t.name)}. Split them: ${esc(o.name)} gets its name and history back (with its coaches still credited for those seasons), and ${esc(t.name)} becomes its own team${t.coach ? ` with ${esc(t.coach)}` : ''}, taking the ${SN(L().season)} schedule, playbook, bets and rankings.</p>
     <button class="gold sm" data-act="splitTeam" data-id="${esc(t.id)}">Split into ${esc(o.name)} and ${esc(t.name)}</button></div>`; }).join('');
 }
 // Preseason picks status for the commissioner: open from publishing until the first score, with manual control.
@@ -149,7 +151,7 @@ function picksAdminCard() {
   const open = picksOpen(lg), started = D.games.some(g => g.season === lg.season && played(g));
   if (!open && started) return '';
   // A season published before picks existed (or without them): offer to open them until the first score.
-  if (!pp || pp.season !== lg.season) return `<div class="card"><b>🔮 Preseason picks</b><p class="muted small" style="margin:6px 0">Not open for ${lg.season} yet. Open them now and coaches can pick until the first score of the season is saved.</p><button class="sm gold" data-act="togglePicks">Open preseason picks</button></div>`;
+  if (!pp || pp.season !== lg.season) return `<div class="card"><b>🔮 Preseason picks</b><p class="muted small" style="margin:6px 0">Not open for ${SN(lg.season)} yet. Open them now and coaches can pick until the first score of the season is saved.</p><button class="sm gold" data-act="togglePicks">Open preseason picks</button></div>`;
   return `<div class="card"><b>🔮 Preseason picks are ${open ? 'open' : 'closed'}</b><p class="muted small" style="margin:6px 0">${open ? 'Coaches can make their picks on the Vote page until the first score of the season is saved; then they lock and go public.' : 'Closed early. Reopen until the first score is saved?'}</p>
     <button class="sm ${open ? 'ghost' : ''}" data-act="togglePicks">${open ? 'Close picks now' : 'Reopen picks'}</button></div>`;
 }
@@ -210,7 +212,8 @@ function scoreRows(games, dr) {
     const ko = kickoffOf(g), dl = x => { const d = new Date(x - new Date(x).getTimezoneOffset() * 6e4); return d.toISOString().slice(0, 16); };
     // A date plus Morning / Afternoon / Evening / Night (like the coaches' invites), or an exact time.
     const kw = ko && kickWindow(ko), kday = ko ? dl(ko).slice(0, 10) : '', kclock = ko && !kw ? dl(ko).slice(11, 16) : '';
-    const kick = played(g) ? '' : `<div class="kickrow kickset" data-kickrow="${esc(g.id)}"><span class="muted small">🕗 Kickoff</span>
+    // (Coach vs CPU games in tiered seasons have no kickoff to set.)
+    const kick = played(g) || (tiered(g.season) && !isUU(g)) ? '' : `<div class="kickrow kickset" data-kickrow="${esc(g.id)}"><span class="muted small">🕗 Kickoff</span>
       <input type="date" data-kday="${esc(g.id)}" value="${kday}" aria-label="Kickoff day">
       <select data-kwin="${esc(g.id)}" aria-label="Time of day">${KICK_WINDOWS.map(w => `<option value="${w[0]}"${(kw ? kw[0] : ko ? '' : 'night') === w[0] ? ' selected' : ''}>${w[1]}</option>`).join('')}<option value="exact"${ko && !kw ? ' selected' : ''}>Exact time…</option></select>
       <input type="time" data-kclock="${esc(g.id)}" value="${kclock}" aria-label="Exact time"${ko && !kw ? '' : ' hidden'}>
@@ -299,15 +302,18 @@ function stepper(n) {
   return `<div class="stepper">${steps.map((t, i) => `<div class="st ${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}"><b>${i + 1 < n ? '✓' : i + 1}</b><span>${t}</span></div>`).join('<i></i>')}</div>`;
 }
 function wizard() {
-  const lg = L(), s = lg.season, W = lg.week, last = W >= lg.finalWeek, dr = draft(), nextLbl = last ? 'League Title' : `${wkName(W + 1)}`;
+  const lg = L(), s = lg.season, W = lg.week, last = W >= lg.finalWeek, dr = draft(), TR = tiered(s), nextLbl = last ? (TR ? 'Conference Titles' : 'League Title') : `${wkName(W + 1)}`;
   if (ST.done) return ST.done;
   if (ST.step === 1) {
     const g = wizGames(), cur = g.filter(x => x.week === W), late = g.filter(x => x.week < W);
-    return `${stepper(1)}<div class="card"><h2>${wkName(W)} results</h2><p class="muted small" style="margin:0">Enter every score as games finish. <b>Save scores now</b> locks those games and grades their bets mid-week; <b>Next</b> moves on to the Top 25 and advancing. Kickoff times, single-game bet locks and forfeits are under <b>Edit</b> on each game.</p>${lg.bettingOpen ? `<div class="row" style="margin-top:8px"><button class="sm ghost" data-act="lockWeek">🔒 Lock every ${wkName(W)} game</button><span class="muted small">Other weeks and the title game stay open.</span></div>` : ''}
+    return `${stepper(1)}<div class="card"><h2>${wkName(W)} results</h2><p class="muted small" style="margin:0">Enter every score as games finish. <b>Save scores now</b> locks those games and grades their bets mid-week; <b>Next</b> moves on to the Top 25 and advancing. Kickoff times, single-game bet locks and forfeits are under <b>Edit</b> on each game.</p>${lg.bettingOpen ? `<div class="row" style="margin-top:8px"><button class="sm ghost" data-act="lockWeek">🔒 Lock every ${wkName(W)} game</button><span class="muted small">Other weeks${TR ? '' : ' and the title game'} stay open.</span></div>` : ''}
 </div>
       ${(() => { const n = g.filter(x => !played(x) && hasReport(x)).length; return n ? `<div class="notice row spread"><span>💬 ${n} score${n === 1 ? ' was' : 's were'} reported by coaches (Discord or the hub).</span><button class="sm gold" data-act="confirmReport" data-g="*">✓ Confirm &amp; save ${n === 1 ? 'it' : 'all ' + n}</button></div>` : ''; })()}
       ${late.length ? `<div class="notice">⚠️ ${late.length} earlier game${late.length === 1 ? ' is' : 's are'} still missing a result. Enter ${late.length === 1 ? 'it' : 'them'} here too.</div>${scoreRows(late, dr)}` : ''}
-      ${cur.length ? scoreRows(cur, dr) : '<div class="card empty">No games scheduled this week. Add them on Scores &amp; Schedule, or continue.</div>'}
+      ${!cur.length ? '<div class="card empty">No games scheduled this week. Add them on Scores &amp; Schedule, or continue.</div>'
+        : TR ? (() => { const uu = cur.filter(isUU), cp = cur.filter(x => !isUU(x)); return (uu.length ? `<h3 class="wiz-sub">Coach vs coach (${uu.length})</h3>${scoreRows(uu, dr)}` : '') + (cp.length ? `<h3 class="wiz-sub">Coach vs CPU (${cp.length})</h3>${scoreRows(cp, dr)}` : ''); })()
+        : scoreRows(cur, dr)}
+      <p class="small muted" style="margin:4px 2px 10px">📷 Have the game's scores screen? <a href="#" data-tab="import" data-impkind="results">Upload it</a> and the scores come back here as reported finals.</p>
       <div class="card row spread"><button class="ghost" data-act="wizSave">Save scores now</button><button data-act="wizNext">Next: set up ${nextLbl} →</button></div>`;
   }
   if (ST.step === 2) {
@@ -315,9 +321,9 @@ function wizard() {
     return `${stepper(2)}<div class="card"><h2>Set up ${nextLbl}</h2>
         <h3>Top 25 entering ${nextLbl}</h3><p class="muted small" style="margin-top:0">Copy the new in-game poll. Leave everything as-is to keep this week's rankings.</p>${pollEditor(W, dr.poll)}</div>
       ${deskBlock()}
-      ${last ? `<div class="card"><h3 style="margin-top:0">Up next: championship setup</h3><p class="muted small" style="margin:0">After you confirm, you'll set the championship matchup and the awards ballot.</p></div>` :
+      ${last ? `<div class="card"><h3 style="margin-top:0">Up next: championship setup</h3><p class="muted small" style="margin:0">${TR ? 'After you confirm, you\'ll add the conference title games that have a coach in them, and awards voting opens.' : 'After you confirm, you\'ll set the championship matchup and the awards ballot.'}</p></div>` :
       `<div class="card"><h3 style="margin-top:0">${wkName(W + 1)} schedule (${nxt.length} game${nxt.length === 1 ? '' : 's'})</h3>${nxt.length ? `<div class="tablewrap"><table>${nxt.map(g => `<tr><td class="wrap">${esc(team(g.away).name)} ${g.neutral ? 'vs' : '@'} ${esc(team(g.home).name)}${!isUserTeam(team(g.home)) || !isUserTeam(team(g.away)) ? ' <span class="h2h cputag">CPU GAME</span>' : ''}</td><td class="num"><button class="sm danger" data-delgame="${esc(g.id)}">✕</button></td></tr>`).join('')}</table></div>` : '<p class="muted">No games scheduled yet.</p>'}
-        <div class="row" style="margin-top:8px"><select id="wA">${teamOpts('', 'Away')}</select> @ <select id="wH">${teamOpts('', 'Home')}</select><button class="ghost sm" data-act="wizAddGame">+ Add game</button></div></div>`}
+        ${TR ? '<div class="row" style="margin-top:8px"><button class="ghost sm" data-tab="sched">Edit schedules →</button></div>' : `<div class="row" style="margin-top:8px"><select id="wA">${teamOpts('', 'Away')}</select> @ <select id="wH">${teamOpts('', 'Home')}</select><button class="ghost sm" data-act="wizAddGame">+ Add game</button></div>`}</div>`}
       <div class="card row spread"><button class="ghost" data-act="wizBack">← Back</button><button data-act="wizNext">Next: review →</button></div>`;
   }
   // Step 3: review
@@ -365,7 +371,7 @@ function momentsCard() {
   const head = `<details class="card" data-keepopen="mom" ${ST.open?.mom ? 'open' : ''}><summary><b>🤖 Player ratings (AI)</b> `;
   if (!MOMS || !VIDS) return head + '<span class="muted small">loading…</span></summary></details>';
   const done = MOMS.games || {}, fails = MOMS.fails || {}, redo = L().momRedo || {}, q = MOMS.quota || {}, parts = MOMS.partials || {}, VER = 9;
-  const glabel = g => `${g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? 'Bowl Season' : wkShort(g.week, g.season)}: ${esc(team(g.away).abbr || team(g.away).name)} @ ${esc(team(g.home).abbr || team(g.home).name)} ${g.awayScore}-${g.homeScore}`;
+  const glabel = g => `${g.type === 'ccg' ? 'League Title' : g.type === 'cct' ? `${g.conf || 'Conference'} Title` : g.type === 'cfp' ? (CFP_ROUNDS[+g.round] || 'Playoff') : g.type === 'bowl' ? 'Bowl Season' : wkShort(g.week, g.season)}: ${esc(team(g.away).abbr || team(g.away).name)} @ ${esc(team(g.home).abbr || team(g.home).name)} ${g.awayScore}-${g.homeScore}`;
   const link = g => `<a href="index.html#game/${esc(g.id)}" target="_blank">${glabel(g)}</a>`;
   // What the bot watches: this season's user-vs-user finals with a linked broadcast.
   const uvu = g => (g.homeCoach || team(g.home).coach || 'CPU') !== 'CPU' && (g.awayCoach || team(g.away).coach || 'CPU') !== 'CPU';
@@ -410,7 +416,7 @@ function broadcastCard() {
   const vids = VIDS.videos || [], byId = Object.fromEntries(vids.map(v => [v.id, v]));
   const playedGames = D.games.filter(g => played(g)).sort((a, b) => b.season - a.season || b.week - a.week);
   const usedVid = new Set(playedGames.flatMap(vidsOfGame)), ignore = new Set(L().vidIgnore || []);
-  const glabel = g => `S${seasonNum(g.season)} ${g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? 'Bowl Season' : wkShort(g.week, g.season)}: ${team(g.away).abbr || team(g.away).name} @ ${team(g.home).abbr || team(g.home).name}`;
+  const glabel = g => `S${seasonNum(g.season)} ${g.type === 'ccg' ? 'League Title' : g.type === 'cct' ? `${g.conf || 'Conference'} Title` : g.type === 'cfp' ? (CFP_ROUNDS[+g.round] || 'Playoff') : g.type === 'bowl' ? 'Bowl Season' : wkShort(g.week, g.season)}: ${team(g.away).abbr || team(g.away).name} @ ${team(g.home).abbr || team(g.home).name}`;
   // User or CPU is decided per season: a league team that season has several games on record; CPU opponents
   // (never in the league that year) show up once or twice. Coach names come from what was saved on the game.
   const lg = {}; const inLeague = (g, side) => { const y = g.season; if (!lg[y]) { const c = {}; D.games.filter(x => x.season === y).forEach(x => { c[x.home] = (c[x.home] || 0) + 1; c[x.away] = (c[x.away] || 0) + 1; }); lg[y] = new Set(Object.keys(c).filter(t => c[t] >= 4)); } return lg[y].has(g[side]); };
@@ -563,12 +569,14 @@ const views = {
   advanceBody() {
     const lg = L(), s = lg.season;
     if (!D.teams.length) return `<div class="card"><h2>Welcome, Commissioner</h2><p>The database is empty. Load the league history and the current season (Seasons 1–3 through Week 9) from <code>league-data.json</code>. This adds all teams, coaches, divisions, results, champions and awards, then posts Week 10 lines.</p><button class="gold" data-act="importSeed">Load league data</button></div>`;
-    if (lg.phase === PHASES.PRE) return `<div class="card"><h2>${lg.pre ? 'Preseason' : 'Postseason'}</h2><p>The ${s} season is wrapped up${D.history.find(h => h.season === s) ? ' and in the history books' : ''}. ${lg.pre
+    if (lg.phase === PHASES.PRE) return `<div class="card"><h2>${lg.pre ? 'Preseason' : 'Postseason'}</h2><p>${SN(s)} is wrapped up${D.history.find(h => h.season === s) ? ' and in the history books' : ''}. ${lg.pre
         ? 'The league is in the <b>Preseason</b>.'
         : 'The league is in the <b>Postseason</b> (offseason work). When that\'s done, move it to the Preseason: the header changes and everyone gets a notification.'}</p>
       <div class="row" style="margin-bottom:10px">${lg.pre ? '<button class="ghost" data-act="toPreseason" data-back="1">Back to Postseason</button>' : '<button class="gold" data-act="toPreseason">Move to Preseason →</button>'}</div>
-      <p>Fill out the <b>New Season</b> form to set up next season: coaches, team ratings and the schedule. Publishing it opens Week 0 betting and posts preseason odds.</p><button data-tab="preseason">Open New Season form →</button></div>`;
+      <p>Fill out the <b>New Season</b> form to set up next season: ${lg.tiers ? 'promotion and relegation, coaches, team ratings and the schedules' : 'coaches, team ratings and the schedule'}. Publishing it opens Week 0 betting and posts preseason odds.</p><div class="row" style="gap:8px;flex-wrap:wrap"><button data-tab="preseason">Open New Season form →</button><button class="ghost" data-tab="import">📷 Upload schedules & top players</button></div></div>`;
     if (lg.phase === PHASES.REG || ST.done) return (lg.phase === PHASES.REG && !ST.done ? titleCard() : '') + wizard();
+    if (tiered(s) && lg.phase === PHASES.CCG) return tieredCcgView();
+    if (tiered(s) && lg.phase === PHASES.POST) return tieredPostView();
     if (lg.phase === PHASES.CCG) {
       const ccg = D.games.find(g => g.season === s && g.type === 'ccg');
       if (!ccg) {
@@ -600,24 +608,26 @@ const views = {
           <p class="muted small" style="margin:6px 0 0">Betting is <b>${lg.bettingOpen ? 'OPEN' : 'LOCKED'}</b>. Lock a single game once it kicks off with the button on its card.</p>` : ''}</div>
       <div class="card"><h3 style="margin-top:0">Top 25</h3><p class="muted small" style="margin-top:0">Bowl Season rankings show on bowl and playoff games. Pick League Title to fix the rankings shown on the title game.</p>${pollWeekPick()}${pollEditor(pollWk())}<div class="row" style="margin-top:12px"><button data-act="savePoll">Save Top 25</button></div></div>
       <div class="card"><label>Season notes for History (optional, e.g. national champion, records)</label><textarea id="sNotes" rows="2"></textarea></div>
-      ${deskBlock()}<div class="card"><button data-act="finalize">Finalize ${s} season & update History</button></div>`;
+      ${deskBlock()}<div class="card"><button data-act="finalize">Finalize ${SN(s)} & update History</button></div>`;
   },
 
   preseason() {
     const lg = L(), done = !!D.history.find(h => h.season === lg.season), next = lg.phase === PHASES.PRE && done ? lg.season + 1 : lg.season;
-    const ts = D.teams.slice().sort((a, b) => (b.conf === lg.conference) - (a.conf === lg.conference) || (a.div || '').localeCompare(b.div || '') || a.name.localeCompare(b.name));
+    // Tiered seasons list only the coaches' teams in the tier conferences; the old MAC teams stay in History.
+    const trN = tiered(next) || tiered(lg.season), tO = t => tierOfConf(t.conf)?.t ?? 9;
+    const ts = trN ? D.teams.filter(t => tierOfConf(t.conf)).sort((a, b) => tO(a) - tO(b) || a.name.localeCompare(b.name)) : D.teams.slice().sort((a, b) => (b.conf === lg.conference) - (a.conf === lg.conference) || (a.div || '').localeCompare(b.div || '') || a.name.localeCompare(b.name));
     const sg = D.games.filter(g => g.season === next).sort((a, b) => a.week - b.week);
-    return `${renamedCard()}${lg.phase !== PHASES.PRE ? `<div class="notice">The ${lg.season} season is in progress (${esc(weekLabel())}). Team rating edits apply right away; only publish a new season once this one is finalized.</div>` : ''}
-      <div class="card"><h2>Preseason Setup</h2><div class="row"><div><label>Season</label><input id="psSeason" type="number" value="${next}" style="width:100px"></div>
+    return `${renamedCard()}${promoCard(lg)}${lg.phase !== PHASES.PRE ? `<div class="notice">${SN(lg.season)} is in progress (${esc(weekLabel())}). Team rating edits apply right away; only publish a new season once this one is finalized.</div>` : ''}
+      <div class="card"><h2>Preseason Setup</h2><div class="row"><div><label>Season number</label><input id="psSeason" type="number" value="${seasonNum(next)}" style="width:100px"></div>
         <div><label>Final regular-season week</label><input id="psFinal" type="number" value="${lg.finalWeek || 14}" style="width:100px"></div>
-        <div><label>League conference</label><input id="psConf" value="${esc(lg.conference)}" style="width:120px"></div>
-        <div><label>Conference format</label><select id="psFormat"><option value="div" ${oneConference(lg.season) ? '' : 'selected'}>Divisions (each team's Div)</option><option value="one" ${oneConference(lg.season) ? 'selected' : ''}>One conference, no divisions</option></select></div></div>
-        <p class="muted small" style="margin:8px 0 0">Set every season. <b>One conference:</b> one standings table, one race, and the top two teams play for the title. <b>Divisions:</b> uses the Div column below; division winners meet in the title game. Past seasons keep the format they were played in.</p></div>
-      <details class="card" data-keepopen="psTeams" ${kOpen('psTeams', lg.phase === PHASES.PRE)}><summary><b>Teams, coaches & ratings</b> <span class="muted small">(${ts.filter(t => t.conf === lg.conference).length} in the ${esc(lg.conference)} · ${ts.length} total)</span></summary><p class="muted small">Every user team belongs in the league conference (${esc(lg.conference)}). Add any non-conference opponents as "Non-Conf" so they can be scheduled. OVR/OFF/DEF drive the odds. Division is optional (e.g. East/West).</p>
+        ${trN ? `<input type="hidden" id="psConf" value="${esc(lg.conference)}"><div><label>Conferences</label><div class="small" style="padding-top:8px">${tierCfg().map(x => `T${x.t} ${esc(x.conf)}`).join(' · ')}</div></div>` : `<div><label>League conference</label><input id="psConf" value="${esc(lg.conference)}" style="width:120px"></div>`}
+        <div ${trN ? 'hidden' : ''}><label>Conference format</label><select id="psFormat"><option value="div" ${oneConference(lg.season) ? '' : 'selected'}>Divisions (each team's Div)</option><option value="one" ${oneConference(lg.season) ? 'selected' : ''}>One conference, no divisions</option></select></div></div>
+        ${trN ? '<p class="muted small" style="margin:8px 0 0">Tiered conferences: each coach\'s team plays in its tier\'s conference (the Conf column below). The top two teams in each conference play its title game.</p>' : ''}<p class="muted small" style="margin:8px 0 0" ${trN ? 'hidden' : ''}>Set every season. <b>One conference:</b> one standings table, one race, and the top two teams play for the title. <b>Divisions:</b> uses the Div column below; division winners meet in the title game. Past seasons keep the format they were played in.</p></div>
+      <details class="card" data-keepopen="psTeams" ${kOpen('psTeams', lg.phase === PHASES.PRE)}><summary><b>Teams, coaches & ratings</b> <span class="muted small">(${trN ? `${ts.length} coaches' teams in the four tier conferences` : `${ts.filter(t => t.conf === lg.conference).length} in the ${esc(lg.conference)} · ${ts.length} total`})</span></summary><p class="muted small">Every user team belongs in the league conference (${esc(lg.conference)}). Add any non-conference opponents as "Non-Conf" so they can be scheduled. OVR/OFF/DEF drive the odds. Division is optional (e.g. East/West).</p>
         <div class="tablewrap"><table id="teamTbl" class="stack-sm"><tr><th>Team</th><th>Abbr</th><th>Conf</th><th>Div</th><th>Coach</th><th>Account</th><th>Colors</th><th>OVR</th><th>OFF</th><th>DEF</th><th></th></tr>
         ${ts.map(t => teamRow(t)).join('')}</table></div>
         <div class="row" style="margin-top:10px">${programSelect('id="newTeam" style="max-width:190px"', '', usedNames())}<button class="ghost sm" data-act="addTeam">+ Add team</button><button data-act="saveTeams">Save teams</button><button class="ghost sm" data-act="seedRatings">Apply ratings from league-data.json</button></div></details>
-      <details class="card" data-keepopen="psSched" ${kOpen('psSched', lg.phase === PHASES.PRE)}><summary><b>${next} schedule</b> <span class="muted small">(${sg.length} games)</span></summary><p class="muted small">Add user-vs-user games and each user team's games vs CPU teams.</p>${(() => { const n = schedDupes(sg).length; return n ? `<div class="notice">${n} duplicate game${n === 1 ? '' : 's'} (same week and matchup entered twice). <button class="sm" data-act="dedupeSched">Remove duplicates</button></div>` : ''; })()}
+      <details class="card" data-keepopen="psSched" ${kOpen('psSched', lg.phase === PHASES.PRE)}><summary><b>${SN(next)} schedule</b> <span class="muted small">(${sg.length} games)</span></summary><p class="muted small">Add user-vs-user games and each user team's games vs CPU teams.</p>${(() => { const n = schedDupes(sg).length; return n ? `<div class="notice">${n} duplicate game${n === 1 ? '' : 's'} (same week and matchup entered twice). <button class="sm" data-act="dedupeSched">Remove duplicates</button></div>` : ''; })()}
         <div class="row"><input id="sgW" type="number" value="0" style="width:70px" title="Week"><select id="sgA">${teamOpts('', 'Away')}</select> @ <select id="sgH">${teamOpts('', 'Home')}</select><label class="row" style="margin:0"><input type="checkbox" id="sgN" style="width:auto"> Neutral</label><button class="ghost" data-act="addSched">Add game</button></div>
         <label>Bulk add — one game per line: <code>week, away team, home team</code> (add <code>, neutral</code> if needed). Team name or abbreviation.</label><textarea id="bulk" rows="4" placeholder="0, Liberty, Kennesaw State&#10;1, KENN, Ohio"></textarea><button class="ghost sm" data-act="bulkSched" style="margin-top:6px">Add these games</button> <span id="bulkMsg" class="muted"></span>
         <div class="tablewrap" style="margin-top:10px"><table>${sg.map(g => `<tr><td>${wkShort(g.week, g.season)}</td><td class="wrap">${esc(team(g.away).name)} ${g.neutral ? 'vs' : '@'} ${esc(team(g.home).name)}${!isUserTeam(team(g.home)) || !isUserTeam(team(g.away)) ? ' <span class="h2h cputag">CPU GAME</span>' : ''}</td><td class="num">${played(g) ? g.awayScore + '-' + g.homeScore : ''}</td><td class="num"><button class="sm danger" data-delgame="${esc(g.id)}">✕</button></td></tr>`).join('')}</table></div></details>
@@ -627,11 +637,14 @@ const views = {
         ${pollEditor(sg.length ? Math.min(...sg.map(g => g.week)) : 0, null, next)}
         <div class="row"><button data-act="savePrePoll">Save preseason Top 25</button></div></details>
       ${deskBlock()}
-      <div class="card"><button class="gold" data-act="publish">Publish ${next} season → open Week ${sg.length ? Math.min(...sg.map(g => g.week)) : 0}</button>
+      <div class="card"><button class="gold" data-act="publish">Publish ${SN(next)} → open Week ${sg.length ? Math.min(...sg.map(g => g.week)) : 0}</button>
         <p class="muted small">Publishing sets the current season and week, posts preseason odds and Week ${sg.length ? Math.min(...sg.map(g => g.week)) : 0} lines, opens betting (every coach starts with 1,000 Crackers) and starts a fresh odds chart. Save teams first.</p></div>`;
   },
 
   games() {
+    return (tiered(L().season) || (L().tiers && L().tiers.from != null) ? `<div class="card row"><b>Builders</b><button class="ghost sm" data-tab="sched">Schedule builder</button><button class="ghost sm" data-tab="clash">Cracker Clash builder</button></div>` : '') + views.gamesBody();
+  },
+  gamesBody() {
     const s = L().season, weeks = [...new Set(seasonGames().map(g => g.week))].sort((a, b) => a - b);
     const wk = ST.gamesWeek ?? L().week, games = D.games.filter(g => g.season === s && g.week === wk);
     return `<div class="card"><div class="row"><b>Week</b><select id="gwSel">${[...new Set([...weeks, wk])].sort((a, b) => a - b).map(w => `<option value="${w}" ${w === wk ? 'selected' : ''}>${esc(wkName(w))}</option>`).join('')}</select><input id="gwNew" type="number" placeholder="Other week" style="width:110px"><span class="muted small">Fix any score here; bets on it are re-graded automatically.</span></div></div>
@@ -691,7 +704,7 @@ const views = {
       ${us.length ? `<div class="acctlist"><div class="acchd"><span>Name</span><span>Team</span><span>Role</span></div>${us.map(u => `<div class="acctrow" data-user="${esc(u.id)}"><input data-k="name" value="${esc(u.name)}" aria-label="Name">
         <select data-k="teamId" aria-label="Team">${acctTeamOpts(u)}</select><select data-k="role" aria-label="Role"><option value="coach" ${u.role !== 'commish' ? 'selected' : ''}>Coach</option><option value="commish" ${u.role === 'commish' ? 'selected' : ''}>Commish</option></select></div>`).join('')}</div>
         <div style="margin-top:10px"><button data-act="saveUsers">Save accounts</button></div>` : '<p class="muted">No one has signed up yet.</p>'}</details>
-      ${us.length ? `<details class="card" data-keepopen="outside" ${kOpen('outside')}><summary><b>Add a coach from outside the ${esc(L().conference)}</b> <span class="muted small">(mid-season joiner)</span></summary>
+      ${us.length && !tiered(L().season) ? `<details class="card" data-keepopen="outside" ${kOpen('outside')}><summary><b>Add a coach from outside the ${esc(L().conference)}</b> <span class="muted small">(mid-season joiner)</span></summary>
         <p class="muted small">For a coach who joined mid-season and plays outside the ${esc(L().conference)} this year. Their team is added as non-conference, so they can bet, vote and show on the betting leaderboard, but they won't appear in the standings, odds or power rankings. When they join the ${esc(L().conference)}, open the New Season tab, change the team's Conf to ${esc(L().conference)}, pick a division and save.</p>
         <div class="row"><div><label>Their team</label>${programSelect('id="ocTeam" style="width:180px"', '', new Set(D.teams.filter(t => t.conf === L().conference).map(t => t.name.toLowerCase())))}</div>
           <div><label>Abbreviation</label><input id="ocAbbr" placeholder="ORST" maxlength="5" style="width:90px"></div>
@@ -789,7 +802,7 @@ const views = {
     return `<div class="card"><h2>Sportsbook Controls</h2><div class="row">
       <button class="ghost" data-act="repost">Re-post lines for ${esc(weekLabel())}</button></div><p class="muted small">Re-posting recalculates lines for this week's unplayed games (use after adding games mid-week or fixing ratings). Existing wagers keep the line they were placed at.</p></div>
       ${views.books()}
-      <div class="card"><h3 style="margin-top:0">${s} wagers (${wk.length})</h3>${(() => { const grp = w => w.status === 'void' ? 'push' : w.status, FL = [['open', 'Open'], ['all', 'All'], ['won', 'Won'], ['lost', 'Lost'], ['cashed', 'Cashed out'], ['push', 'Push / void']], cnt = k => k === 'all' ? wk.length : wk.filter(w => grp(w) === k).length, cur = ST.wf || 'open';
+      <div class="card"><h3 style="margin-top:0">${SN(s)} wagers (${wk.length})</h3>${(() => { const grp = w => w.status === 'void' ? 'push' : w.status, FL = [['open', 'Open'], ['all', 'All'], ['won', 'Won'], ['lost', 'Lost'], ['cashed', 'Cashed out'], ['push', 'Push / void']], cnt = k => k === 'all' ? wk.length : wk.filter(w => grp(w) === k).length, cur = ST.wf || 'open';
           ST.wfList = cur === 'all' ? wk : wk.filter(w => grp(w) === cur);
           return `<div class="bfilters">${FL.filter(([k]) => k === 'open' || k === 'all' || cnt(k)).map(([k, l]) => `<button class="bfilter${k === cur ? ' on' : ''}" data-act="wfilter" data-f="${k}">${l} <span>${cnt(k)}</span></button>`).join('')}</div>`; })()}${ST.wfList.length ? `<div class="tablewrap"><table><tr><th>Wk</th><th>Coach</th><th>Bet</th><th>Placed</th><th class="num">Stake</th><th class="num">Status</th><th></th></tr>
         ${ST.wfList.map(w => `<tr><td>${esc(wkShort(w.week, w.season))}</td><td>${esc(w.coach)}</td><td style="white-space:normal">${esc(wagerLabel(w))}${legsHtml(w)}</td><td class="muted small">${fmtTime(w.ts)}</td><td class="num">${w.stake}</td><td class="num"><span class="pill ${w.status}">${w.status}${w.payout ? ' ' + (w.payout > 0 ? '+' : '') + w.payout : ''}</span></td><td>${w.status !== 'void' ? `<button class="sm danger" data-void="${esc(w.id)}">Void</button>` : ''}</td></tr>`).join('')}</table></div>` : `<p class="muted">${wk.length ? 'No bets in this group.' : 'No wagers yet.'}</p>`}</div>`;
@@ -835,7 +848,7 @@ const views = {
       <details class="card"><summary><b>League History</b> <span class="muted small">fills in automatically each season</span></summary><p class="muted small">Seasons are added automatically when you finalize a season. Use this to back-fill past seasons or fix one. Champion line shows as "Coach over Coach — Team 41, Team 27".</p>
         <div class="row"><input id="hSeason" type="number" placeholder="Season" style="width:90px"><select id="hCT">${teamOpts('', 'Champion team')}</select><input id="hCC" placeholder="Champ coach" style="width:120px"><input id="hCS" type="number" placeholder="Pts" style="width:70px"></div>
         <div class="row" style="margin-top:6px"><span style="width:90px"></span><select id="hRT">${teamOpts('', 'Runner-up team')}</select><input id="hRC" placeholder="Runner-up coach" style="width:120px"><input id="hRS" type="number" placeholder="Pts" style="width:70px"><button class="ghost" data-act="addHist">Add / replace season</button></div>
-        ${H.map(h => `<details style="margin-top:10px"><summary><b>${h.season}</b> — ${esc(h.champCoach || '')} over ${esc(h.runnerCoach || '')}</summary>${gotyPicker(h)}<textarea data-hist="${esc(h.id)}" rows="10">${esc(JSON.stringify((({ id, ...r }) => r)(h), null, 2))}</textarea><div class="row"><button class="sm" data-savehist="${esc(h.id)}">Save</button><button class="sm danger" data-delhist="${esc(h.id)}">Delete season</button></div></details>`).join('')}
+        ${H.map(h => `<details style="margin-top:10px"><summary><b>${SN(h.season)}</b> — ${esc(h.champCoach || '')} over ${esc(h.runnerCoach || '')}</summary>${gotyPicker(h)}<textarea data-hist="${esc(h.id)}" rows="10">${esc(JSON.stringify((({ id, ...r }) => r)(h), null, 2))}</textarea><div class="row"><button class="sm" data-savehist="${esc(h.id)}">Save</button><button class="sm danger" data-delhist="${esc(h.id)}">Delete season</button></div></details>`).join('')}
         <div style="margin-top:12px" class="row"><button class="ghost sm" data-act="importSeed">Load league-data.json (league history + current season)</button><button class="ghost sm" data-act="importLegacy">Import old history.json / awards.json</button></div></details>`;
   }
 };
@@ -844,7 +857,7 @@ const views = {
 function gotyPicker(h) {
   const i = (h.awards || []).findIndex(a => /game of the year/i.test(a.award || '')); if (i < 0) return '';
   const a = h.awards[i], cur = awardGame(h, a), games = D.games.filter(g => g.season === h.season && played(g)).sort((x, y) => (x.type === 'ccg') - (y.type === 'ccg') || x.week - y.week);
-  const lbl = g => `${g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkShort(g.week, g.season)} · ${team(g.away).abbr || team(g.away).name} ${g.awayScore} @ ${team(g.home).abbr || team(g.home).name} ${g.homeScore} (${coachOf(g, 'away')} vs ${coachOf(g, 'home')})`;
+  const lbl = g => `${g.type === 'ccg' ? 'League Title' : g.type === 'cct' ? `${g.conf || 'Conference'} Title` : g.type === 'cfp' ? (CFP_ROUNDS[+g.round] || 'Playoff') : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkShort(g.week, g.season)} · ${team(g.away).abbr || team(g.away).name} ${g.awayScore} @ ${team(g.home).abbr || team(g.home).name} ${g.homeScore} (${coachOf(g, 'away')} vs ${coachOf(g, 'home')})`;
   return `<div class="row" style="margin:8px 0"><label style="margin:0">Game of the Year (“${esc(a.winner || '')}”)</label>
     <select data-goty="${esc(h.id)}" data-i="${i}" style="max-width:100%;min-width:0"><option value="">${cur ? 'Not linked' : 'Not linked: pick the game'}</option>${games.map(g => `<option value="${esc(g.id)}" ${cur && cur.id === g.id ? 'selected' : ''}>${esc(lbl(g))}</option>`).join('')}</select>
     <button class="sm" data-savegoty="${esc(h.id)}">Save link</button>${cur && !a.gameId ? '<span class="muted small">Matched automatically</span>' : ''}</div>`;
@@ -859,7 +872,7 @@ const usedNames = () => new Set(D.teams.map(t => t.name.toLowerCase()));
 function teamRow(t) {
   const lg = L();
   return `<tr data-team="${esc(t.id)}"><td data-l="Team">${programSelect('data-k="name" style="width:160px"', t.name, usedNames())}</td><td data-l="Abbr"><input data-k="abbr" value="${esc(t.abbr || '')}" style="width:70px"></td>
-    <td data-l="Conf"><select data-k="conf"><option ${t.conf === lg.conference ? 'selected' : ''}>${esc(lg.conference)}</option><option value="Non-Conf" ${t.conf !== lg.conference ? 'selected' : ''}>Non-Conf</option></select></td>
+    <td data-l="Conf"><select data-k="conf">${lg.tiers && t.conf !== lg.conference ? '' : `<option value="__league" ${t.conf === lg.conference ? 'selected' : ''}>${esc(lg.conference)}</option>`}${lg.tiers ? tierCfg().map(x => `<option value="${esc(x.conf)}" ${t.conf === x.conf ? 'selected' : ''}>${esc(x.conf)} (Tier ${x.t})</option>`).join('') : ''}<option value="Non-Conf" ${t.conf !== lg.conference && !tierOfConf(t.conf) ? 'selected' : ''}>Non-Conf</option></select></td>
     <td data-l="Div"><input data-k="div" value="${esc(t.div || '')}" style="width:70px"></td><td data-l="Coach"><input data-k="coach" value="${esc(t.coach || '')}" placeholder="CPU" style="width:110px"></td>
     <td data-l="Account"><select data-k="uid"><option value="">—</option>${D.users.map(u => `<option value="${esc(u.id)}" ${u.id === t.uid ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></td>
     <td data-l="Colors"><input data-k="color" type="color" value="${esc(teamColor(t))}" style="width:46px;padding:2px" title="Main color"><input data-k="color2" type="color" value="${esc(teamColor2(t))}" style="width:46px;padding:2px;margin-left:4px" title="Second color (lettering and stripe)"></td>
@@ -939,6 +952,7 @@ async function syncWinLocks() {
 // the button covers the case where that hasn't happened yet on this device.
 function titleCard() {
   const lg = L(), s = lg.season, c = D.games.find(g => g.season === s && g.type === 'ccg');
+  if (tiered(s)) return '';   // tiered seasons have no single title game: conference titles are set when the regular season ends
   const nm = id => esc(team(id).name);
   if (c) return `<div class="card"><b>🏆 League Title game is posted:</b> ${nm(c.away)} vs ${nm(c.home)}. Betting on it is open; League Champion futures are closed.</div>`;
   const e = earlyCcg();
@@ -1008,8 +1022,8 @@ const ACT = {
     const r = await saveScoresAndSettle(games); flash(`Saved ${r.saved} score${r.saved === 1 ? '' : 's'}; those games are locked and their wagers graded.`);
   },
   async savePrePoll() {
-    const s = +$('#psSeason').value, sg = D.games.filter(g => g.season === s), first = sg.length ? Math.min(...sg.map(g => g.week)) : 0, arr = readPoll();
-    await put('meta', 'league', { polls: { [pollKey(first, s)]: arr } }); flash(`Preseason Top 25 saved for ${s} (${arr.length} ranked teams).`);
+    const s = psKey(), sg = D.games.filter(g => g.season === s), first = sg.length ? Math.min(...sg.map(g => g.week)) : 0, arr = readPoll();
+    await put('meta', 'league', { polls: { [pollKey(first, s)]: arr } }); flash(`Preseason Top 25 saved for ${SN(s)} (${arr.length} ranked teams).`);
   },
   async savePoll() { const arr = readPoll(); await put('meta', 'league', { polls: { [pollKey(pollWk())]: arr } }); flash(`Top 25 saved for ${wkName(pollWk())} (${arr.length} ranked teams).`); },
   async clearPoll() { if (!confirm('Clear every ranking for this week?')) return; await put('meta', 'league', { polls: { [pollKey(pollWk())]: [] } }); flash(`Top 25 cleared for ${wkName(pollWk())}.`); },
@@ -1046,7 +1060,7 @@ const ACT = {
     await finalizeChecked(lg.season);
     if (last) {
       // If the title game was posted early, championship week goes live now: betting stays open and voting opens.
-      await put('meta', 'league', { week: W + 1, advancedAt: Date.now(), advExt: 0, phase: PHASES.CCG, bettingOpen: !!early, desk, futures: { ...(lg.futures || {}), open: false }, winTotals: { season: 0, odds: {} }, awards: early ? { open: true, season: lg.season, categories: [], results: [] } : { open: false, season: lg.season, categories: lg.awards?.season === lg.season ? (lg.awards.categories || []) : [] } });
+      await put('meta', 'league', { week: W + 1, advancedAt: Date.now(), advExt: 0, phase: PHASES.CCG, bettingOpen: !!early, desk, futures: { ...(lg.futures || {}), open: false }, tierFutures: { ...(lg.tierFutures || {}), open: false }, winTotals: { season: 0, odds: {} }, awards: early ? { open: true, season: lg.season, categories: [], results: [] } : { open: false, season: lg.season, categories: lg.awards?.season === lg.season ? (lg.awards.categories || []) : [] } });
       await batch(settleOps([]));
       if (early) { await batch(lineOps(W + 1)); dr.relief = await giveRelief(); }
     } else {
@@ -1085,7 +1099,7 @@ const ACT = {
     if (W >= lg.finalWeek) {
       const early = D.games.find(g => g.season === lg.season && g.type === 'ccg');
       if (poll && pollChanged(poll, W)) await put('meta', 'league', { polls: { [pollKey(W + 1)]: poll } });
-      await put('meta', 'league', { week: W + 1, advancedAt: Date.now(), advExt: 0, phase: PHASES.CCG, bettingOpen: !!early, desk, futures: { ...(lg.futures || {}), open: false }, winTotals: { season: 0, odds: {} }, awards: early ? { open: true, season: lg.season, categories: [], results: [] } : { open: false, season: lg.season, categories: lg.awards?.season === lg.season ? (lg.awards.categories || []) : [] } });
+      await put('meta', 'league', { week: W + 1, advancedAt: Date.now(), advExt: 0, phase: PHASES.CCG, bettingOpen: !!early, desk, futures: { ...(lg.futures || {}), open: false }, tierFutures: { ...(lg.tierFutures || {}), open: false }, winTotals: { season: 0, odds: {} }, awards: early ? { open: true, season: lg.season, categories: [], results: [] } : { open: false, season: lg.season, categories: lg.awards?.season === lg.season ? (lg.awards.categories || []) : [] } });
       await batch(settleOps([]));
       if (early) { await batch(lineOps(W + 1)); const rel = await giveRelief(); ST.desk = 'no'; flash('Regular season complete. Championship week is live: the title game was already posted, betting stays open and awards voting is open.' + (rel ? ' ' + rel : '')); }
       else { ST.desk = 'no'; flash('Regular season complete. Win-total bets are settled. Set up the championship game and awards ballot below.'); }
@@ -1128,7 +1142,7 @@ const ACT = {
   },
   // Postseason betting: price every unplayed postseason game and open the book.
   async postBowlLines() {
-    const lg = L(), post = D.games.filter(g => g.season === lg.season && g.type === 'bowl' && !played(g));
+    const lg = L(), post = D.games.filter(g => g.season === lg.season && (g.type === 'bowl' || g.type === 'cfp') && !played(g));
     if (!post.length) return flash('Add a bowl or playoff game first.');
     const wk = Math.min(...post.map(g => g.week));
     await batch(boardOps(wk));
@@ -1150,7 +1164,7 @@ const ACT = {
   },
   async finalize() {
     const lg = L(), s = lg.season;
-    const post = D.games.filter(g => g.season === s && g.type === 'bowl');
+    const post = D.games.filter(g => g.season === s && (g.type === 'bowl' || g.type === 'cfp'));
     await saveScoresAndSettle(post);
     const ccg = D.games.find(g => g.season === s && g.type === 'ccg' && played(g));
     const aw = readReview(); if (aw === null) return;
@@ -1159,12 +1173,23 @@ const ACT = {
       const hw = +ccg.homeScore > +ccg.awayScore, w = hw ? 'home' : 'away', l = hw ? 'away' : 'home';
       Object.assign(H, { champTeam: ccg[w], champCoach: ccg[w + 'Coach'] || team(ccg[w]).coach || 'CPU', champScore: +ccg[w + 'Score'], runnerTeam: ccg[l], runnerCoach: ccg[l + 'Coach'] || team(ccg[l]).coach || 'CPU', runnerScore: +ccg[l + 'Score'] });
     }
-    if (!confirm(`Finalize ${s}? This closes awards voting, writes ${s} to History (${aw.length} award${aw.length === 1 ? '' : 's'}) and moves the league to the Postseason.`)) return;
+    // Tiered seasons: the league champion and the Tier Champions come from the postseason rules.
+    if (tiered(s)) {
+      const oc = seasonOutcome(s), nat = D.games.find(g => g.season === s && g.type === 'cfp' && +g.round === 4 && played(g));
+      if (oc.champ) Object.assign(H, { champTeam: oc.champ.teamId, champCoach: oc.champ.coach, champHow: oc.champ.how });
+      if (nat) H.natChamp = +nat.homeScore > +nat.awayScore ? nat.home : nat.away;
+      // This season's lineup (team → tier conference), kept for History before promotion and job changes move teams.
+      H.confs = Object.fromEntries(leagueTeams(s).map(t => [t.id, t.conf]));
+      H.tierChamps = oc.tiers.map(x => ({ t: x.t, conf: x.conf, team: x.teamId, coach: x.coach, how: x.how, confWon: !!x.confWon }));
+      H.moves = tierZones(s).map(x => ({ t: x.t, conf: x.conf, up: x.up ? team(x.up).coach : '', down: x.down ? team(x.down).coach : '', upTeam: x.up || '', downTeam: x.down || '' }));
+    }
+    if (!confirm(`Finalize ${SN(s)}? This closes awards voting, writes ${SN(s)} to History (${aw.length} award${aw.length === 1 ? '' : 's'}) and moves the league to the Postseason.`)) return;
     await put('history', String(s), H, false); queueAccSnap();
-    await batch(settleFuturesOps(s, ccg ? H.champTeam : null));
+    await batch(settleFuturesOps(s, H.champTeam || null));
+    if (tiered(s)) await batch(settleTierFuturesOps(s));
     await batch(parlayOps());
     await put('meta', 'league', { phase: PHASES.PRE, pre: false, bettingOpen: false, desk: deskValue(), awards: { ...(lg.awards || {}), open: false, season: s, results: aw } });
-    ST.desk = 'no'; ST.tab = 'preseason'; flash(`${s} is in the books. Set up next season below.`);
+    ST.desk = 'no'; ST.tab = 'preseason'; flash(`${SN(s)} is in the books. Set up next season below.`);
   },
   addTeam() {
     let name = $('#newTeam')?.value || '';
@@ -1187,7 +1212,7 @@ const ACT = {
     for (const tr of $$('[data-team]')) {
       const id = tr.dataset.team, v = k => tr.querySelector(`[data-k="${k}"]`).value;
       const uid = v('uid'), u = D.users.find(x => x.id === uid);
-      const data = { name: v('name').trim(), abbr: v('abbr').trim().toUpperCase(), conf: v('conf') === 'Non-Conf' ? 'Non-Conf' : conf, div: v('div').trim(), coach: v('coach').trim() || (u ? u.name : ''), uid, color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null };
+      const data = { name: v('name').trim(), abbr: v('abbr').trim().toUpperCase(), conf: v('conf') === '__league' ? conf : v('conf'), div: v('div').trim(), coach: v('coach').trim() || (u ? u.name : ''), uid, color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null };
       if (!data.name) return alert('Every team needs a name.');
       const orig = progOfId(id);
       if (orig && data.name !== orig.name && hasPast(id) && !confirm(`Rename ${orig.name} to ${data.name}?\n\nThis renames the team in every past season too, so ${orig.name}'s history would show as ${data.name}.\n\nMoving a coach to a new school? Tap Cancel, put ${orig.name}'s name back, and add ${data.name} as its own team.`)) return;
@@ -1238,18 +1263,18 @@ const ACT = {
     await put('meta', 'league', { prePicks: { ...pp, season: L().season, open, ...(open ? {} : { closedAt: Date.now() }) } }); flash(open ? 'Preseason picks reopened.' : 'Preseason picks closed.');
   },
   async dedupeSched() {
-    const s = +$('#psSeason').value, extra = schedDupes(D.games.filter(g => g.season === s));
+    const s = psKey(), extra = schedDupes(D.games.filter(g => g.season === s));
     if (!extra.length || !confirm(`Remove ${extra.length} duplicate game${extra.length === 1 ? '' : 's'}? One copy of each matchup stays.`)) return;
     await batch(extra.map(g => ({ op: 'del', col: 'games', id: g.id }))); flash(`Removed ${extra.length} duplicate game(s).`);
   },
   async addSched() {
-    const s = +$('#psSeason').value, a = $('#sgA').value, h = $('#sgH').value;
+    const s = psKey(), a = $('#sgA').value, h = $('#sgH').value;
     if (!a || !h || a === h) return alert('Pick two different teams.');
     await put('games', newId(), { season: s, week: +$('#sgW').value, type: 'reg', home: h, away: a, neutral: $('#sgN').checked, homeScore: null, awayScore: null }, false);
     if (s === L().season) await refreshBooks(); render();
   },
   async bulkSched() {
-    const s = +$('#psSeason').value, ops = [], bad = [];
+    const s = psKey(), ops = [], bad = [];
     $('#bulk').value.split('\n').map(x => x.trim()).filter(Boolean).forEach(line => {
       const p = line.split(',').map(x => x.trim()), a = findTeam(p[1]), h = findTeam(p[2]);
       if (p.length < 3 || isNaN(+p[0]) || !a || !h || a === h) { bad.push(line); return; }
@@ -1260,12 +1285,12 @@ const ACT = {
   },
   async publish() {
     syncTeams();   // check the team table as it's shown, saved or not
-    const s = +$('#psSeason').value, fw = +$('#psFinal').value, sg = D.games.filter(g => g.season === s), fmt = $('#psFormat').value;
-    if (!sg.length) return alert(`Add the ${s} schedule first.`);
-    if (fmt === 'div' && leagueTeams().some(t => !t.div)) return alert('Give every conference team a Div (or pick "One conference").');
-    if (fmt === 'div' && new Set(leagueTeams().map(t => t.div)).size < 2) return alert('Divisions need at least two different Div names (or pick "One conference").');
-    if (L().phase !== PHASES.PRE && s !== L().season && !confirm(`The ${L().season} season hasn't been finalized. Publish ${s} anyway?`)) return;
-    if (!confirm(`Publish the ${s} season? This posts preseason odds and opens betting.`)) return;
+    const s = psKey(), fw = +$('#psFinal').value, sg = D.games.filter(g => g.season === s), fmt = $('#psFormat').value;
+    if (!sg.length) return alert(`Add the ${SN(s)} schedule first.`);
+    if (!tiered(s) && fmt === 'div' && leagueTeams().some(t => !t.div)) return alert('Give every conference team a Div (or pick "One conference").');
+    if (!tiered(s) && fmt === 'div' && new Set(leagueTeams().map(t => t.div)).size < 2) return alert('Divisions need at least two different Div names (or pick "One conference").');
+    if (L().phase !== PHASES.PRE && s !== L().season && !confirm(`${SN(L().season)} hasn't been finalized. Publish ${SN(s)} anyway?`)) return;
+    if (!confirm(`Publish ${SN(s)}? This posts preseason odds and opens betting.`)) return;
     // Save the team table as it's shown first: a change marked there but never saved (a team moved into the
     // conference, a new Div or rating) would otherwise be left out of the new season.
     if ($('#teamTbl')) await ACT.saveTeams();
@@ -1280,14 +1305,16 @@ const ACT = {
     if (s > prevS) {
       const P = L().pnames || {}, ops = [];
       if (Object.keys(P).length) ops.push({ op: 'update', col: 'meta', id: 'league', data: { pnames: {}, pnamesBy: { ...(L().pnamesBy || {}), [prevS]: P } } });
-      D.teams.forEach(t => { if (t.roster && Object.keys(t.roster).length || t.rosterRev && Object.keys(t.rosterRev).length)
-        ops.push({ op: 'update', col: 'teams', id: t.id, data: { roster: {}, rosterRev: {}, ...(t.roster && Object.keys(t.roster).length ? { rosterBy: { ...(t.rosterBy || {}), [prevS]: t.roster } } : {}) } }); });
+      // A roster read from screenshots before this season was published (rosterNext) becomes the new season's roster.
+      D.teams.forEach(t => { const nx = t.rosterNextS === s && t.rosterNext && Object.keys(t.rosterNext).length ? t.rosterNext : null;
+        if (t.roster && Object.keys(t.roster).length || t.rosterRev && Object.keys(t.rosterRev).length || nx)
+        ops.push({ op: 'update', col: 'teams', id: t.id, data: { roster: nx || {}, rosterRev: {}, ...(nx ? { rosterNext: {} } : {}), ...(t.roster && Object.keys(t.roster).length ? { rosterBy: { ...(t.rosterBy || {}), [prevS]: t.roster } } : {}) } }); });
       if (ops.length) await batch(ops);
       if (ops.length && D.league.pnames && Object.keys(P).length) { D.league.pnames = {}; D.league.pnamesBy = { ...(L().pnamesBy || {}), [prevS]: P }; }
     }
     await put('meta', 'league', { season: s, finalWeek: fw, week: first, advancedAt: Date.now(), advExt: 0, phase: PHASES.REG, pre: false, bettingOpen: true, desk: deskValue(), awards: { open: false, season: s, categories: [], results: [] }, prePicks: { season: s, open: true, openedAt: Date.now() }, opener: { season: s, gameId: (firstGameOf(s) || {}).id || '' } });
     await batch(lineOps(first, s));
-    ST.desk = 'no'; ST.tab = 'advance'; flash(`${s} season published. ${wkName(first)} lines are posted and preseason odds are live.`);
+    ST.desk = 'no'; ST.tab = 'advance'; flash(`${SN(s)} published. ${wkName(first)} lines are posted and preseason odds are live.`);
   },
   async saveGames() {
     const wk = ST.gamesWeek ?? L().week, games = D.games.filter(g => g.season === L().season && g.week === wk);
@@ -1470,7 +1497,7 @@ const ACT = {
     const s = +$('#hSeason').value; if (!s) return alert('Enter a season.');
     const old = D.history.find(h => h.id === String(s)) || {};
     await put('history', String(s), { ...old, season: s, champTeam: $('#hCT').value, champCoach: $('#hCC').value.trim(), champScore: +$('#hCS').value, runnerTeam: $('#hRT').value, runnerCoach: $('#hRC').value.trim(), runnerScore: +$('#hRS').value, awards: old.awards || [], moments: old.moments || [] }, false);
-    flash(`Saved ${s}.`);
+    flash(`Saved ${SN(s)}.`);
   },
   async saveRatings() {
     const ops = $$('[data-rate]').map(r => { const v = k => +r.querySelector(`[data-k="${k}"]`).value || null; return { op: 'set', col: 'teams', id: r.dataset.rate, data: { ovr: v('ovr'), off: v('off'), def: v('def') } }; });
@@ -1538,9 +1565,11 @@ function syncTeams() {
   $$('[data-team]').forEach(tr => {
     const t = D.teams.find(x => x.id === tr.dataset.team); if (!t) return;
     const v = k => tr.querySelector(`[data-k="${k}"]`).value;
-    Object.assign(t, { name: v('name'), abbr: v('abbr'), conf: v('conf') === 'Non-Conf' ? 'Non-Conf' : L().conference, div: v('div'), coach: v('coach'), uid: v('uid'), color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null });
+    Object.assign(t, { name: v('name'), abbr: v('abbr'), conf: v('conf') === '__league' ? L().conference : v('conf'), div: v('div'), coach: v('coach'), uid: v('uid'), color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null });
   });
 }
+// The New Season form takes a season number; seasons are stored by key (first season + number - 1).
+const psKey = () => (L().firstSeason || 2026) + (+$('#psSeason').value) - 1;
 const KEEP = ['deskText', 'psSeason', 'psFinal', 'psConf', 'sNotes'];
 document.addEventListener('toggle', e => { const k = e.target?.dataset?.keepopen; if (k) { ST.open = ST.open || {}; ST.open[k] = e.target.open; saveView(); } }, true);
 // Give every unlabeled field an accessible name from its nearest caption (see the same helper in app.js).
@@ -1556,12 +1585,577 @@ function nameFields(root) {
     if (cap) el.setAttribute('aria-label', cap.slice(0, 60));
   });
 }
+/* ---------- Season 5 restart and tiered seasons: commissioner tools ----------
+   Restart checklist (league.restart), team draft controls, schedule builder, Cracker Clash builder, tiered postseason. */
+const RS = () => L().restart || {};
+// The season being set up: the restart season while the restart is in progress, otherwise next season once this
+// one is in the books, else this one (schedule edits during the season).
+const nextKey = () => { const lg = L(); if (lg.restart && !lg.restart.done) return lg.tiers && lg.tiers.from != null ? +lg.tiers.from : lg.season + 1; return lg.phase === PHASES.PRE && D.history.some(h => h.season === lg.season) ? lg.season + 1 : lg.season; };
+const tierCfg = () => (L().tiers && L().tiers.list) || TIER_DEFAULT;
+const progName = id => (progById(id) || {}).name || team(id).name;
+// Opponent picker: any FBS program or a coach's team, typed with suggestions.
+const progDL = () => `<datalist id="progDL">${programList().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+// Season 5 conference lineups from the game (Dec 13, 2026); edited in Restart → In-game realignment.
+const FBS_S5 = "ACC: Georgia Tech, Michigan, NC State, North Carolina, Ole Miss, Stanford, Syracuse, Tennessee, USC\nBig 12: Cincinnati, Georgia, Iowa State, Kansas, LSU, Notre Dame, Oklahoma, Texas Tech, West Virginia\nSEC: Arkansas, Indiana, Kentucky, Mississippi State, Missouri, Nebraska, Ohio State, Oregon, Vanderbilt\nBig Ten: Alabama, Illinois, Miami, Minnesota, Northwestern, Purdue, South Carolina, Texas, Texas A&M\nAmerican: App State, Boston College, Charlotte, Clemson, Delaware, Duke, East Carolina, James Madison, Liberty, Marshall, Maryland, Massachusetts, Old Dominion, Penn State, Rutgers, Temple, UConn, Virginia, Virginia Tech, Wake Forest\nCUSA: Auburn, Coastal Carolina, FIU, Florida Atlantic, Florida, Florida State, Georgia Southern, Georgia State, Jacksonville State, Kennesaw State, Middle Tennessee, South Alabama, Troy, UAB, UCF, USF, Western Kentucky\nMAC: Akron, Ball State, Bowling Green, Buffalo, Central Michigan, Eastern Michigan, Iowa, Kansas State, Kent State, Louisville, Miami (OH), Michigan State, North Dakota State, Northern Illinois, Ohio, Pittsburgh, Toledo, Western Michigan, Wisconsin\nMountain West: Air Force, Boise State, Colorado State, Fresno State, Hawaii, Nevada, New Mexico, New Mexico State, Sacramento State, San Diego State, San Jose State, UNLV, Utah State, Wyoming\nPac-12: Arizona, Arizona State, BYU, California, Colorado, Oregon State, UCLA, Utah, Washington, Washington State\nSun Belt: Arkansas State, Baylor, Houston, Louisiana, Louisiana Tech, Memphis, Missouri State, North Texas, Oklahoma State, Rice, SMU, Sam Houston, Southern Miss, TCU, Texas State, Tulane, Tulsa, UL Monroe, UTEP, UTSA\nIndependent: Army, Navy";
+const fbsText = () => { const F = L().fbs; return F && F.confs ? Object.entries(F.confs).map(([c, ids]) => `${c}: ${ids.map(i => team(i).name).join(', ')}`).join('\n') : FBS_S5; };
+const idOfName = v => { const n = String(v || '').trim().toLowerCase(); if (!n) return ''; const t = D.teams.find(x => x.name.toLowerCase() === n || (x.abbr || '').toLowerCase() === n); if (t) return t.id; const p = programList().find(x => x.name.toLowerCase() === n || (x.abbr || '').toLowerCase() === n); return p ? slug(p.name) : ''; };
+const chk = ok => ok ? '<span class="rs-ok">✓</span>' : '<span class="rs-no">○</span>';
+// Teams of the restart season: the coaches' drafted teams (before they're applied) or the tier teams (after).
+function rsTeams() {
+  const s = nextKey();
+  if (tiered(s) && leagueTeams(s).length) return leagueTeams(s);
+  const ds = draftState(); if (!ds) return [];
+  return ds.made.map(p => ({ ...team(p.team), id: p.team, coach: p.coach, conf: (restartSeeds().find(x => x.coach.toLowerCase() === p.coach.toLowerCase()) || {}).tier?.conf || '' }));
+}
+function restartSteps() {
+  const R = RS(), s0 = L().season, ds = draftState(), seeds = restartSeeds(), next = nextKey(), checks = R.checks || {};
+  const ended = D.history.some(h => h.season === s0 && (h.endedEarly || h.champCoach)) || s0 >= next;
+  const users = name => D.users.find(u => String(u.name).toLowerCase() === String(name).toLowerCase());
+  const coaches = (R.coaches || []);
+  const ts = rsTeams(), applied = tiered(next) && leagueTeams(next).length >= Math.min(16, coaches.length || 16);
+  const sg = D.games.filter(g => g.season === next && (g.type || 'reg') === 'reg');
+  const perCoach = id => sg.filter(g => g.home === id || g.away === id);
+  return [
+    { k: 'end', t: `End ${SN(s0 < next ? s0 : next - 1)} early`, ok: ended, d: 'Refund open bets and futures, clear the unplayed schedule and record where the season stopped in History. Played games stay in records and stats.' },
+    { k: 'coaches', t: 'Coaches & accounts', ok: coaches.length >= 16 && coaches.every(users), d: `${coaches.length} coaches listed · ${coaches.filter(users).length} have accounts.` },
+    { k: 'seeds', t: 'Seeding & tiers', ok: !!R.seeded, d: 'Career win % against users sets the tiers and the draft order (ties: more wins). New coaches go last in the order they joined.' },
+    { k: 'draft', t: 'Team draft', ok: !!(ds && ds.done && !ds.needsAdmin.length), d: ds ? (ds.done ? `Done: ${ds.made.length} picks.` : ds.status === 'live' ? `Live: ${ds.made.length} of ${ds.order.length} picked.` : 'Set a start time, then start it.') : 'Not set up yet.' },
+    { k: 'realign', t: 'In-game realignment (CFB 27)', ok: !!checks.realign, manual: true, d: "In each P4 conference, replace the top 4 teams by overall with that tier's 4 drafted teams, then remove the highest-rated teams left until 9 remain. Set 8 conference games. Move every displaced team to a G5 conference that fits by location or rivals." },
+    { k: 'apply', t: 'Teams & tiers on the site', ok: applied, d: 'Gives each drafted team its coach and tier conference, turns on tiered conferences from ' + SN(next) + ' and clears the old teams’ coaches.' },
+    { k: 'ratings', t: 'Team ratings & playbooks', ok: applied && leagueTeams(next).every(t => +t.ovr > 0), d: 'OVR / OFF / DEF for every drafted team (they price the betting lines), plus each coach’s playbooks.' },
+    { k: 'sched', t: 'Schedules', ok: applied && leagueTeams(next).every(t => perCoach(t.id).length >= 12), d: applied ? `${leagueTeams(next).filter(t => perCoach(t.id).length >= 12).length} of ${leagueTeams(next).length} coaches have all 12 games.` : 'After teams are on the site.' },
+    { k: 'clash', t: 'Cracker Clash Series', ok: applied && leagueTeams(next).every(t => perCoach(t.id).filter(g => g.ccs).length >= 3), d: `${sg.filter(g => g.ccs).length} of 24 series games scheduled.` },
+    { k: 'rules', t: 'Rules page', ok: Array.isArray(L().rulebook) && L().rulebook.length > 0, d: 'Publish the new rulebook (starts from the Season 5 rules; edit anything first).' },
+    { k: 'publish', t: `Publish ${SN(next)}`, ok: L().season === next && L().phase !== PHASES.PRE, d: 'Opens betting, gives everyone 1,000 Crackers, posts preseason odds and starts rosters fresh.' },
+  ];
+}
+function restartStepBody(k) {
+  const R = RS(), next = nextKey();
+  if (k === 'end') {
+    const s0 = L().season, open = D.wagers.filter(w => w.season === s0 && w.status === 'open' && !w.deleted).length, left = D.games.filter(g => g.season === s0 && !played(g)).length;
+    return `<p class="small">${open} open bet${open === 1 ? '' : 's'} will be refunded and ${left} unplayed game${left === 1 ? '' : 's'} removed. History gets "${SN(s0)} ended early after ${esc(wkName(Math.max(0, L().week - 1)))}" with no champion or awards.</p><button class="danger" data-act="endEarly">End ${SN(s0)} early</button>`;
+  }
+  if (k === 'coaches') return `<p class="small muted">One coach per line, every coach of ${SN(next)}. New coaches (no games yet) go in the second box in the order they joined.</p><div class="grid2"><div><label>Coaches</label><textarea id="rsCoaches" rows="8">${esc((R.coaches || []).join('\n'))}</textarea></div><div><label>New coaches, in join order</label><textarea id="rsNew" rows="8">${esc((R.newOrder || []).join('\n'))}</textarea></div></div>
+    <p class="small">${(R.coaches || []).map(c => D.users.some(u => String(u.name).toLowerCase() === c.toLowerCase()) ? `<span class="rs-tag ok">${esc(c)}</span>` : `<span class="rs-tag no" title="No account with this name yet">${esc(c)} · no account</span>`).join(' ')}</p><button data-act="rsSaveCoaches">Save coaches</button>`;
+  if (k === 'seeds') {
+    const seeds = restartSeeds();
+    return `<table class="rs-seeds">${seeds.map((x, i) => `<tr><td class="rank">${x.seed}</td><td><b>${esc(x.coach)}</b>${x.isNew ? ' <span class="muted small">new</span>' : ''}</td><td class="num small">${x.isNew ? '–' : `${x.w}-${x.l} (${(x.pct * 1000 | 0) / 1000})`}</td><td><span class="crt-t t${x.tier.t}">T${x.tier.t}</span> <span class="small">${esc(x.tier.conf)}</span></td><td class="nowrap"><button class="sm ghost" data-act="rsMove" data-i="${i}" data-d="-1" ${i ? '' : 'disabled'}>▲</button><button class="sm ghost" data-act="rsMove" data-i="${i}" data-d="1" ${i < seeds.length - 1 ? '' : 'disabled'}>▼</button></td></tr>`).join('')}</table>
+      <p class="small muted">Columns: seed · coach · record vs users before the restart (win %) · tier. Ties go to more wins; use ▲▼ to fix one by hand.</p><div class="row"><button data-act="rsSeeded">${R.seeded ? 'Seeding confirmed ✓ (confirm again)' : 'Confirm seeding & tiers'}</button>${R.order ? '<button class="ghost sm" data-act="rsSeedReset">Back to the automatic order</button>' : ''}</div>`;
+  }
+  if (k === 'draft') {
+    const ds = draftState(), Dr = L().draft || {}, startV = Dr.start ? new Date(Dr.start - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    const nt = Dr.night || { on: true, from: '00:00', to: '09:00' }, openP = (Dr.pauses || []).find(p => p && p.to == null);
+    let h = `<div class="row"><div><label>Start</label><input id="drStart" type="datetime-local" value="${startV}"></div><div><label>Minutes per pick</label><input id="drClock" type="number" value="${Math.round((+Dr.clock || DRAFT_CLOCK) / 60000)}" style="width:80px"></div></div>
+      <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap;align-items:flex-end"><label class="row" style="margin:0"><input type="checkbox" id="drNightOn" ${nt.on !== false ? 'checked' : ''} style="width:auto"> Overnight pause (Central)</label>
+        <div><label>From</label><input id="drNightFrom" type="time" value="${esc(nt.from || '00:00')}" style="width:110px"></div><div><label>To</label><input id="drNightTo" type="time" value="${esc(nt.to || '09:00')}" style="width:110px"></div></div>
+      ${ds && ds.paused ? `<div class="notice" style="margin-top:8px">⏸️ Paused${ds.resumeAt === Infinity ? ' until you resume it' : ` until ${esc(new Date(ds.resumeAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}`}. Coaches can still pick; the clock isn't running.</div>` : ''}
+      <div class="row" style="margin-top:8px">${!ds ? '<button data-act="drSetup">Set up the draft</button>' : `<button data-act="drSave">Save</button>${ds.status !== 'live' ? '<button class="gold" data-act="drLive">Start the draft</button>' : openP ? '<button class="gold" data-act="drResume">Resume the clock</button>' : '<button class="ghost" data-act="drPause">Pause the clock</button>'}${ds.done && Dr.status !== 'done' ? '<button class="gold" data-act="drDone">Close the draft</button>' : ''}`}</div>
+      ${!ds || ds.status !== 'done' ? `<details class="fold-sec" style="margin-top:10px"><summary><b>Draft already done outside the site?</b> <span class="muted small">paste the results</span></summary>
+        <p class="small muted" style="margin:0 0 6px">One pick per line in draft order, like <code>1. Tyler — South Carolina</code>. Every pick is saved, each coach is linked to his team and conference (from the seeding), and the draft is closed. The bot posts the results and the Draft Recap image instead of running a draft.</p>
+        <textarea id="drBulk" rows="8" placeholder="1. Tyler — South Carolina&#10;2. Gravy — Miami (FL)"></textarea><button class="gold" data-act="drBulk" style="margin-top:6px">Check and save the results</button></details>` : ''}
+      <p class="small muted">Order = the reverse of the confirmed seeding. Three ways to pick: coaches on the site, coaches in the Discord Team Draft thread (the bot checks every 5 minutes; a commissioner can type "Coach: Team" there), or a commissioner with the box next to each coach below. Miss the clock: moved to the end; miss again: needs a commissioner. The clock doesn't run during the overnight pause or while you've paused it.</p>`;
+    if (ds) h += `<table class="rs-seeds">${ds.order.map((c, i) => { const p = ds.made.find(m => m.coach.toLowerCase() === c.toLowerCase()), na = ds.needsAdmin.includes(c), now = ds.onClock && ds.onClock.coach === c;
+      return `<tr><td class="rank">${i + 1}</td><td><b>${esc(c)}</b><div class="muted small">${p ? `Pick ${p.n} · ${esc(progName(p.team))}${p.by === 'admin' ? ' (admin)' : ''}` : na ? 'Needs a commissioner' : now ? `On the clock · ${Math.round((ds.onClock.left ?? 0) / 60000)} min left${ds.paused ? ' (paused)' : ''}` : ds.skipped.includes(c) ? 'Skipped' : 'Waiting'}</div></td><td class="nowrap">${p ? `<button class="sm ghost" data-act="drUndo" data-id="${esc(p.id)}">Undo</button>` : `<input class="drAssign" data-coach="${esc(c)}" list="progDL" placeholder="Assign team" style="width:130px"><button class="sm ghost" data-act="drAssign" data-coach="${esc(c)}">Assign</button>`}</td></tr>`; }).join('')}</table>${progDL()}`;
+    return h;
+  }
+  if (k === 'realign') return `<label class="row" style="margin:0"><input type="checkbox" data-act="rsCheck" data-k="realign" ${(R.checks || {}).realign ? 'checked' : ''} style="width:auto"> Done in the game</label>
+    ${(() => { const ts = rsTeams(); return tierCfg().map(x => `<p class="small"><span class="crt-t t${x.t}">T${x.t}</span> <b>${esc(x.conf)}</b>: ${ts.filter(t => t.conf === x.conf).map(t => esc(t.name)).join(', ') || '<span class="muted">teams come from the draft</span>'}</p>`).join(''); })()}
+    <p class="small muted">Check afterwards that every P4 conference has 9 teams and 8 conference games, and sim one week into the next season to be sure the schedules hold.</p>
+    <details class="fold-sec" style="margin-top:10px" ${L().fbs ? '' : 'open'}><summary><b>Every team's conference</b> <span class="muted small">${L().fbs ? `saved for ${esc(SN(L().fbs.season))} ✓` : 'not saved yet'}</span></summary>
+      <p class="small muted" style="margin:0 0 6px">One conference per line, as it is in the game after realignment: <code>ACC: Georgia Tech, Michigan, …</code>. The site uses it to mark coach vs CPU conference games on the schedules and to show each CPU team's conference.</p>
+      <textarea id="fbsText" rows="10" style="width:100%">${esc(fbsText())}</textarea><button class="gold" data-act="fbsSave" style="margin-top:6px">Check and save the conferences</button></details>`;
+  if (k === 'apply') {
+    const ds = draftState(), ok = ds && ds.done;
+    return `<p class="small">${ok ? `${ds.made.length} drafted teams are ready to apply.` : 'Finish the draft first.'} Old teams keep their history; their coach is cleared so they show as CPU teams.</p><button data-act="rsApply" ${ok ? '' : 'disabled'}>Apply teams & turn on tiers</button>`;
+  }
+  if (k === 'ratings') {
+    const ts = leagueTeams(next);
+    if (!ts.length) return '<p class="small muted">After the teams are applied.</p>';
+    return `<table class="rs-seeds" id="rsRate">${ts.map(t => `<tr data-rteam="${esc(t.id)}"><td><b>${esc(t.name)}</b><div class="muted small">${esc(t.coach)} · ${esc(t.conf)}</div></td>${['ovr', 'off', 'def'].map(k2 => `<td><input type="number" data-k="${k2}" value="${t[k2] ?? ''}" placeholder="${k2.toUpperCase()}" style="width:62px"></td>`).join('')}</tr>`).join('')}</table><div class="row"><button data-act="rsSaveRatings">Save ratings</button><button class="ghost sm" data-tab="teams">Playbooks (Teams & Coaches) →</button></div>`;
+  }
+  if (k === 'sched') return `<p class="small">Build each coach's 12 games week by week. Games between two coaches are entered once and show on both schedules.</p><button data-tab="sched">Open the schedule builder →</button>`;
+  if (k === 'clash') return `<p class="small">Tier 1 vs Tier 2 and Tier 3 vs Tier 4, 3 games per coach, placed in weeks both coaches have open.</p><button data-tab="clash">Open the Cracker Clash builder →</button>`;
+  if (k === 'rules') return `<p class="small">The Rules page shows these sections. One section per <code>## Heading</code>; one rule per line under it.</p><textarea id="rbText" rows="14" style="width:100%">${esc(rulebookText())}</textarea><div class="row"><button data-act="rbSave">Publish rules</button><button class="ghost sm" data-act="rbDefault">Start over from the Season 5 rules</button></div>`;
+  if (k === 'publish') return `<p class="small">Publishing uses the New Season tab: set the season to ${SN(next)}, check the final week, then publish.</p><button data-tab="preseason">Open New Season →</button>`;
+  return '';
+}
+const rulebookText = (rb = Array.isArray(L().rulebook) && L().rulebook.length ? L().rulebook : RULEBOOK_S5) => rb.map(s => `## ${s.h}\n` + (s.items || []).join('\n')).join('\n\n');
+function rulebookParse(txt) { const out = []; let cur = null; String(txt).split('\n').forEach(line => { const l = line.trim(); if (!l) return; if (l.startsWith('##')) { cur = { h: l.replace(/^#+\s*/, ''), items: [] }; out.push(cur); } else { if (!cur) { cur = { h: 'League Rules', items: [] }; out.push(cur); } cur.items.push(l.replace(/^[-*•]\s*/, '')); } }); return out; }
+views.restart = function () {
+  if (!L().restart) return `<div class="card"><h2>Season ${seasonNum(L().season) + 1} Restart</h2><p>Sets up the tiered restart: end this season early, seed the coaches, run the team draft, apply teams and tiers, build schedules and the Cracker Clash Series, publish the new rules, then publish the season. It starts with every coach who has a team, plus anyone with an account but no team as a new coach.</p><button class="gold" data-act="rsStart">Start the restart setup</button></div>`;
+  const steps = restartSteps(), done = steps.filter(x => x.ok).length, open = ST.rsOpen ?? (steps.find(x => !x.ok) || {}).k;
+  return `<div class="card"><h2>${SN(nextKey())} Restart</h2><p class="muted small" style="margin:0">Work down the list. Each step ticks itself off once the site sees it's done (the in-game step you tick yourself). Your place is saved.</p><div class="rs-bar"><i style="width:${Math.round(done / steps.length * 100)}%"></i></div><p class="small" style="margin:4px 0 0">${done} of ${steps.length} done</p></div>`
+    + (steps.every(x => x.ok) ? '<div class="card"><button class="gold" data-act="rsFinish">Finish the restart</button></div>' : '')
+    + steps.map((x, i) => `<details class="card rs-step${x.ok ? ' done' : ''}" ${open === x.k ? 'open' : ''} data-rsk="${x.k}"><summary>${chk(x.ok)}<b>${i + 1}. ${esc(x.t)}</b></summary><p class="small muted">${esc(x.d)}</p>${open === x.k ? restartStepBody(x.k) : ''}</details>`).join('');
+};
+// Schedule builder: one coach at a time, week by week.
+const schedTeams = s => { const ts = leagueTeams(s).length ? leagueTeams(s) : rsTeams(), tO = t => tierOfConf(t.conf)?.t ?? 9; return ts.slice().sort((a, b) => tO(a) - tO(b) || String(a.coach).localeCompare(String(b.coach))); };
+views.sched = function () {
+  const s = ST.schedS || nextKey(), ts = schedTeams(s), fw = L().finalWeek || 13;
+  if (!ts.length) return '<div class="card">No coaches\' teams for this season yet. Apply the draft first (Restart → step 6).</div>';
+  const cur = ts.find(t => t.id === ST.schedT) || ts[0], gs = D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && (g.home === cur.id || g.away === cur.id));
+  const cnt = t => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && (g.home === t.id || g.away === t.id)).length;
+  const weeks = []; for (let w = 0; w <= fw; w++) weeks.push(w);
+  return `<div class="card"><h2>Schedule Builder · ${SN(s)}</h2><p class="muted small" style="margin:0">Copy each coach's schedule from the game. Tick <b>Conf</b> on conference games against CPU teams; games between coaches in the same conference are marked for you.</p>
+    <div class="sb-coaches">${ts.map(t => `<button class="sm ${t.id === cur.id ? 'gold' : 'ghost'}" data-act="sbPick" data-t="${esc(t.id)}">${esc(t.coach)} · ${esc(t.abbr || t.name)} <span class="sb-n${cnt(t) >= 12 ? ' ok' : ''}">${cnt(t)}/12</span></button>`).join('')}</div></div>
+    <div class="card"><h3 style="margin-top:0">${esc(cur.name)} <span class="muted small">${esc(cur.coach)} · ${esc(cur.conf)}</span></h3><table class="sb-grid">${weeks.map(w => {
+      const g = gs.find(x => x.week === w);
+      if (g) { const home = g.home === cur.id, opp = home ? g.away : g.home, ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf);
+        return `<tr><td class="rank">${w}</td><td><b>${home ? 'vs' : '@'} ${esc(ot.name)}</b> <span class="muted small">${coachOpp ? esc(ot.coach) : 'CPU'}</span>${g.ccs ? ' <span class="h2h ccstag">CLASH</span>' : ''}${isConfGame(g) ? ' <span class="h2h divtag">CONF</span>' : ''}${played(g) ? (() => { const my = +g[home ? 'homeScore' : 'awayScore'], th = +g[home ? 'awayScore' : 'homeScore']; return ` <span class="small ${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</span>`; })() : ''}</td><td class="nowrap">${!coachOpp && !played(g) ? `<button class="sm ghost" data-act="sbConf" data-id="${esc(g.id)}">${g.cg ? 'Not conf' : 'Conf'}</button>` : ''}${!played(g) ? `<button class="sm danger" data-act="sbDel" data-id="${esc(g.id)}">✕</button>` : ''}</td></tr>`; }
+      return `<tr class="sb-open"><td class="rank">${w}</td><td><input class="sbOpp" data-w="${w}" list="progDL" placeholder="Open week: type an opponent"></td><td class="nowrap"><select class="sbHA" data-w="${w}"><option value="h">Home</option><option value="a">Away</option><option value="n">Neutral</option></select><label class="sbC"><input type="checkbox" class="sbCf" data-w="${w}"> Conf</label><button class="sm" data-act="sbAdd" data-w="${w}">Add</button></td></tr>`;
+    }).join('')}</table>${progDL()}<p class="small muted" style="margin:8px 0 0">Empty weeks are open weeks: the Cracker Clash builder places series games there.</p></div>`;
+};
+// Cracker Clash builder.
+function clashSeeds(s) {
+  if (s === (L().tiers && L().tiers.from) && L().restart) { const seeds = restartSeeds(); return tierCfg().map(x => seeds.filter(y => y.tier.t === x.t).map(y => leagueTeams(s).find(t => t.coach.toLowerCase() === y.coach.toLowerCase())).filter(Boolean)); }
+  // Later seasons: seed each tier by last season's record against users, then career win % against users.
+  const last = {}; D.games.filter(g => g.season === s - 1 && played(g) && !g.forfeit && isUU(g)).forEach(g => { const hw = +g.homeScore > +g.awayScore; [[coachOf(g, 'home'), hw], [coachOf(g, 'away'), !hw]].forEach(([c, w]) => { const k = String(c).toLowerCase(), r = last[k] || (last[k] = { w: 0, l: 0 }); w ? r.w++ : r.l++; }); });
+  const lp = c => { const r = last[String(c).toLowerCase()]; return r && r.w + r.l ? r.w / (r.w + r.l) : 0.5; };
+  return tierCfg().map(x => leagueTeams(s).filter(t => t.conf === x.conf).sort((a, b) => lp(b.coach) - lp(a.coach) || coachPct(b.coach) - coachPct(a.coach) || a.name.localeCompare(b.name)));
+}
+const CLASH_T = [['A', [[1, 3], [2, 4], [3, 1], [4, 2]], 'L'], ['B', [[1, 1], [2, 2], [3, 3], [4, 4]], 'U'], ['C', [[1, 2], [2, 3], [3, 4], [4, 1]], 'L']];
+function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra)); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); return o; }
+function clashDraft(s) {
+  const seeds = clashSeeds(s), out = [], flip = (s - (L().tiers?.from || s)) % 2 === 1;
+  // The template generalized to any tier size n (n = 4 gives exactly CLASH_T): seed a meets seed a+2, a and a+1 of the
+  // paired tier (mod n), so with 5 coaches a tier everyone still plays 3 series games.
+  const tmpl = n => n === 4 ? CLASH_T : [['A', 2, 'L'], ['B', 0, 'U'], ['C', 1, 'L']].map(([sl, off, h]) => [sl, Array.from({ length: n }, (_, i) => [i + 1, ((i + off) % n) + 1]), h]);
+  [[0, 1], [2, 3]].forEach(([u, l]) => { const U = seeds[u] || [], Lw = seeds[l] || []; tmpl(Math.max(U.length, Lw.length)).forEach(([slot, pairs, host]) => pairs.forEach(([a, b]) => { const ut = U[a - 1], lt = Lw[b - 1]; if (!ut || !lt) return; const lowerHosts = (host === 'L') !== flip; out.push({ slot, home: lowerHosts ? lt.id : ut.id, away: lowerHosts ? ut.id : lt.id, week: null }); })); });
+  // Place each game in a week both coaches have open, keeping A before B before C where it can.
+  const taken = {}, last = {};
+  ['A', 'B', 'C'].forEach(slot => out.filter(g => g.slot === slot).forEach(g => {
+    const busy = id => taken[id] || [], minW = Math.max(last[g.home] || 0, last[g.away] || 0);
+    const both = openWeeks(s, g.home, busy(g.home)).filter(w => openWeeks(s, g.away, busy(g.away)).includes(w));
+    const w = both.find(x => x > minW) ?? both[0] ?? null;
+    g.week = w; if (w != null) { [g.home, g.away].forEach(id => { (taken[id] ||= []).push(w); last[id] = Math.max(last[id] || 0, w); }); }
+  }));
+  return out;
+}
+views.clash = function () {
+  const s = nextKey(), seeds = clashSeeds(s);
+  if (!seeds.some(x => x.length)) return '<div class="card">No tier teams yet. Apply the draft first (Restart → step 6).</div>';
+  const existing = D.games.filter(g => g.season === s && g.ccs);
+  if (!ST.clash) ST.clash = existing.length ? existing.map(g => ({ id: g.id, home: g.home, away: g.away, week: g.week, saved: true })) : clashDraft(s);
+  const C = ST.clash, cnt = {}; C.forEach(g => [g.home, g.away].forEach(id => cnt[id] = (cnt[id] || 0) + 1));
+  const warn = [], seen = {}, other = (id, g) => D.games.filter(x => x.season === s && (x.type || 'reg') === 'reg' && !x.ccs && (x.home === id || x.away === id)).map(x => x.week).concat(C.filter(x => x !== g && (x.home === id || x.away === id)).map(x => x.week));
+  C.forEach(g => { const k = [g.home, g.away].sort().join('|'); if (seen[k]) warn.push(`${team(g.home).coach} and ${team(g.away).coach} play twice.`); seen[k] = 1;
+    if (g.week == null) warn.push(`${team(g.away).coach} @ ${team(g.home).coach}: no open week in common. Pick one or swap opponents.`);
+    else [g.home, g.away].forEach(id => { if (other(id, g).includes(g.week)) warn.push(`${team(id).coach} already has a game in Week ${g.week}.`); }); });
+  Object.entries(cnt).forEach(([id, n]) => { if (n !== 3) warn.push(`${team(id).coach} has ${n} series games (3 expected).`); });
+  const pairOpts = (g, side) => { const me = team(g[side]), tierI = tierCfg().findIndex(x => x.conf === me.conf), pairI = tierI ^ 1; return (seeds[pairI] || []).concat(seeds[tierI] || []).filter(t => t.id !== g[side === 'home' ? 'away' : 'home']).map(t => `<option value="${esc(t.id)}" ${t.id === g[side] ? 'selected' : ''}>${esc(t.coach)} · ${esc(t.abbr || t.name)}</option>`).join(''); };
+  const fw = L().finalWeek || 13, wkOpts = w => Array.from({ length: fw }, (_, i) => i + 1).map(x => `<option value="${x}" ${x === w ? 'selected' : ''}>Week ${x}</option>`).join('');
+  return `<div class="card"><h2>Cracker Clash Builder · ${SN(s)}</h2><p class="muted small" style="margin:0">Seeds: ${tierCfg().map((x, i) => `<b>${esc(x.conf)}</b> ${(seeds[i] || []).map((t, j) => `${j + 1}. ${esc(t.coach)}`).join(', ')}`).join(' · ')}</p>
+    <p class="small muted">The template skips the biggest mismatches (U1–L4, U2–L1, U3–L2, U4–L3) and ends with the bubble game, U4 vs L1. Edit anything below; nothing is saved until you publish.</p>
+    ${warn.length ? `<div class="notice">${warn.map(esc).join('<br>')}</div>` : '<p class="small rs-okline">✓ Every coach has 3 series games, no repeats and no week clashes.</p>'}</div>
+    <div class="card">${C.map((g, i) => `<div class="cl-row"><select class="cl-w" data-cl="${i}" data-f="week">${g.week == null ? '<option selected value="">No week</option>' : ''}${wkOpts(g.week)}</select><div class="cl-t"><select data-cl="${i}" data-f="away">${pairOpts(g, 'away')}</select><span class="muted">@</span><select data-cl="${i}" data-f="home">${pairOpts(g, 'home')}</select></div><div class="cl-b"><button class="sm ghost" data-act="clFlip" data-i="${i}" title="Swap home and away">⇄</button><button class="sm danger" data-act="clDel" data-i="${i}" title="Remove">✕</button></div></div>`).join('')}
+    <div class="row" style="margin-top:10px"><button class="ghost sm" data-act="clAdd">+ Add a game</button><button class="ghost sm" data-act="clReset">Rebuild from the template</button><button class="gold" data-act="clPublish">Publish ${C.length} series games</button></div>
+    <details style="margin-top:8px"><summary class="small"><b>List to copy into the game</b></summary><p class="small">${C.filter(g => g.week != null).sort((a, b) => a.week - b.week).map(g => `Week ${g.week}: ${esc(team(g.away).name)} @ ${esc(team(g.home).name)}`).join('<br>')}</p></details></div>`;
+};
+// Tiered postseason (This Week tab).
+function tieredCcgView() {
+  const lg = L(), s = lg.season, cts = D.games.filter(g => g.season === s && g.type === 'cct');
+  if (!cts.length) {
+    const z = seasonOutcome(s);
+    return `<div class="card"><h2>Conference Title Games</h2><p class="muted small">Add each conference title game that has a coach in it (the top two teams in the conference play it). If two CPU teams play it, leave that conference blank: the best-finishing coach is its Tier Champion. Submitting posts lines on games between coaches and opens season awards voting.</p>
+      ${tierCfg().map(x => { const ids = leagueTeams(s).filter(t => t.conf === x.conf).map(t => t.id), top = orderGroup(ids, s); return `<div class="row ccrow" data-conf="${esc(x.conf)}"><span class="crt-t t${x.t}">T${x.t}</span><b style="min-width:64px">${esc(x.conf)}</b><select class="ccU">${['<option value="">No coach in it</option>'].concat(top.map((id, i) => `<option value="${esc(id)}" ${i === 0 ? 'selected' : ''}>${esc(team(id).coach)} · ${esc(team(id).name)}</option>`)).join('')}</select> vs <input class="ccO" list="ccDL" placeholder="Opponent (CPU or coach)" style="width:170px"></div>`; }).join('')}
+      <datalist id="ccDL">${programList().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+      <div class="row" style="margin-top:8px"><label style="margin:0">Week</label><input id="ccW" type="number" value="${(lg.finalWeek || 13) + 1}" style="width:80px"></div></div>
+      ${deskBlock()}<div class="card"><button data-act="openCct">Post conference title games & open awards voting</button></div>`;
+  }
+  return `<div class="card"><h2>Conference Title Results</h2><p class="muted">Enter the scores. Submitting settles bets, crowns the Tier Champions and moves the league to the playoff and bowls.</p></div>${scoreRows(cts)}${deskBlock()}<div class="card"><button data-act="finishCct">Submit conference title results</button></div>`;
+}
+function tieredPostView() {
+  const lg = L(), s = lg.season, post = D.games.filter(g => g.season === s && (g.type === 'cfp' || g.type === 'bowl')), oc = seasonOutcome(s), z = tierZones(s);
+  // Three parts in order: the games (as they're set and played), the awards, then finalize. Parts 2-3 fold away
+  // until they're needed, so the screen stays short.
+  const left = post.filter(g => !played(g)).length, allIn = post.length && !left;
+  return `<div class="stepper"><div class="st ${allIn ? 'done' : 'on'}"><b>${allIn ? '✓' : 1}</b><span>Games</span></div><i></i><div class="st ${allIn ? 'on' : ''}"><b>2</b><span>Awards</span></div><i></i><div class="st"><b>3</b><span>Finalize</span></div></div>
+    <datalist id="ccDL">${programList().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+    <div class="card"><h2>Playoff & Bowls</h2><p class="muted small">Add every playoff or bowl game a coach plays in (against a CPU team too). Lines are posted only on games between two coaches. Enter scores as games finish.${post.length ? ` <b>${left ? `${left} still to play.` : 'All games are in.'}</b>` : ''}</p>
+    ${post.length ? scoreRows(post) : '<p class="muted">None added.</p>'}
+    <div class="row"><input id="pW" type="number" value="${Math.max(curWeek(lg), ...post.map(g => g.week))}" style="width:70px" title="Week"><select id="pType"><option value="cfp1">CFP First Round</option><option value="cfp2">CFP Quarterfinal</option><option value="cfp3">CFP Semifinal</option><option value="cfp4">National Championship</option><option value="bowl">Bowl game</option></select>
+      <select id="pA">${teamOpts('', 'Coach team', t => !!tierOfTeam(t))}</select> vs <input id="pO" list="ccDL" placeholder="Opponent" style="width:150px"><input id="pSA" type="number" min="1" max="12" placeholder="Seed" title="Coach team's playoff seed (1-12)" style="width:64px"><input id="pSO" type="number" min="1" max="12" placeholder="Opp. seed" title="Opponent's playoff seed (1-12)" style="width:84px"><input id="pNote" placeholder="Bowl name" style="width:130px"><button class="ghost" data-act="addPostT">Add</button></div><datalist id="ccDL">${programList().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+    ${post.length ? `<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="gold" data-act="postBowlLines">Post lines & open betting</button><button class="ghost" data-act="toggleBet">${lg.bettingOpen ? 'Lock betting' : 'Unlock betting'}</button><button data-act="saveBowls">Save scores & settle bets</button></div>` : ''}</div>
+    <div class="card"><h3 style="margin-top:0">Titles</h3>${oc.tiers.map(x => `<p class="small"><span class="crt-t t${x.t}">T${x.t}</span> <b>${esc(x.conf)}</b>: ${x.coach ? `${esc(x.coach)} (${esc(team(x.teamId).name)}) · ${esc(x.how)}` : '—'}${x.final ? ' ✓' : ''}</p>`).join('')}<p class="small"><b>League champion:</b> ${oc.champ ? `${esc(oc.champ.coach)} · ${esc(oc.champ.how)}${oc.champ.final ? ' ✓' : ' (so far)'}` : '—'}</p>
+      <h3>Promotion & relegation</h3>${z.map(x => `<p class="small"><span class="crt-t t${x.t}">T${x.t}</span> <b>${esc(x.conf)}</b>: ${x.up ? `▲ ${esc(team(x.up).coach)}` : ''}${x.up && x.down ? ' · ' : ''}${x.down ? `▼ ${esc(team(x.down).coach)}` : ''}</p>`).join('')}<p class="small muted">By finish in each tier as of now (top finisher up, last place down). Make the moves at the in-game realignment stage, then update teams on the New Season tab.</p></div>
+    <details class="fold-sec" data-keepopen="tpAwards" ${kOpen('tpAwards', allIn)}><summary><b>2 · Awards</b> <span class="muted small">check the winners before you finalize</span></summary>${votingLine()}${awardsReview(true)}</details>
+    <details class="fold-sec" data-keepopen="tpFinal" ${kOpen('tpFinal', allIn)}><summary><b>3 · Finalize ${SN(s)}</b> <span class="muted small">writes the champions, moves and awards to History</span></summary>
+      <div class="card"><label>Season notes for History (optional)</label><textarea id="sNotes" rows="2"></textarea></div>
+      ${deskBlock()}<div class="card"><button data-act="finalize">Finalize ${SN(s)} & update History</button></div></details>`;
+}
+// New season, tiered: apply last season's promotion and relegation in one tap (the top finisher in each tier swaps
+// conferences with the last-place coach of the tier above), and move a coach who took another job. Both only change
+// the site: make the same moves at the game's realignment stage.
+function promoMoves(lg = L()) {
+  const prev = D.history.find(h => h.season === lg.season && tiered(h.season)); if (!prev || !Array.isArray(prev.moves)) return null;
+  const L0 = tierCfg(), out = [];
+  prev.moves.forEach(m => { const i = L0.findIndex(x => x.conf === m.conf);
+    if (m.upTeam && i > 0) out.push({ team: m.upTeam, coach: m.up, from: m.conf, to: L0[i - 1].conf, dir: 'up' });
+    if (m.downTeam && i >= 0 && i < L0.length - 1) out.push({ team: m.downTeam, coach: m.down, from: m.conf, to: L0[i + 1].conf, dir: 'down' }); });
+  return { season: prev.season, moves: out };
+}
+function promoCard(lg) {
+  if (!lg.tiers || lg.phase !== PHASES.PRE) return '';
+  const pm = promoMoves(lg), done = pm && (lg.promoApplied === pm.season);
+  const coachOpts = userTeams().slice().sort((a, b) => a.coach.localeCompare(b.coach)).map(t => `<option value="${esc(t.id)}">${esc(t.coach)} (${esc(t.name)})</option>`).join('');
+  return `<div class="card"><h2>Promotion, relegation & job changes</h2>
+    ${!pm ? '<p class="muted small">Finalize the season first: the moves come from its final standings.</p>' : !pm.moves.length ? '<p class="muted small">No moves from last season.</p>' : `
+    <p class="muted small" style="margin-top:0">From ${SN(pm.season)}'s final standings. Make the same moves at the game's realignment stage.</p>
+    <ul class="small">${pm.moves.map(m => `<li>${m.dir === 'up' ? '▲' : '▼'} <b>${esc(m.coach)}</b> (${esc(team(m.team).name)}): ${esc(m.from)} → ${esc(m.to)}</li>`).join('')}</ul>
+    ${done ? '<p class="small">✓ Applied.</p>' : '<button class="gold" data-act="applyPromo">Apply promotion & relegation</button>'}`}
+    <h3>A coach took another job</h3><p class="muted small" style="margin-top:0">His new team takes his old team's place in his conference; the old team goes back to the CPU.</p>
+    <div class="row"><select id="jobFrom"><option value="">Coach…</option>${coachOpts}</select>${programSelect('id="jobTo" style="max-width:190px"', '')}<button class="ghost" data-act="jobChange">Move coach</button></div></div>`;
+}
+const drNight = () => ({ on: !!$('#drNightOn')?.checked, from: $('#drNightFrom')?.value || '00:00', to: $('#drNightTo')?.value || '09:00' });
+// A drafted coach with an account is linked to his team right away (the bot does the same for picks it records).
+async function linkPick(coach, teamId) {
+  const u = D.users.find(x => String(x.name).toLowerCase() === String(coach).toLowerCase()), sd = restartSeeds().find(x => x.coach.toLowerCase() === String(coach).toLowerCase()), pr = progById(teamId) || {}, ex = D.teams.find(t => t.id === teamId);
+  const ops = [{ op: 'set', col: 'teams', id: teamId, data: { ...(ex ? {} : { name: pr.name || teamId, abbr: lookupAbbr(pr.name || '') || pr.abbr || '', color: lookupColor(pr.name || '') || '', ovr: null, off: null, def: null, div: '' }), conf: sd ? sd.tier.conf : (ex && ex.conf) || '', coach, uid: u ? u.id : '' } }];
+  if (u) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId } });
+  await batch(ops);
+}
+Object.assign(ACT, {
+  async applyPromo() {
+    const lg = L(), pm = promoMoves(lg); if (!pm || !pm.moves.length || lg.promoApplied === pm.season) return;
+    if (!confirm(`Move ${pm.moves.length} coaches between conferences?\n` + pm.moves.map(m => `${m.coach}: ${m.from} → ${m.to}`).join('\n'))) return;
+    await batch([...pm.moves.map(m => ({ op: 'set', col: 'teams', id: m.team, data: { conf: m.to } })), { op: 'set', col: 'meta', id: 'league', data: { promoApplied: pm.season } }]);
+    flash('Promotion and relegation applied. Standings and schedules use the new conferences.');
+  },
+  async jobChange() {
+    const from = $('#jobFrom').value, toName = $('#jobTo').value, to = toName ? slug(toName) : '', old = team(from); if (!from || !to) return flash('Pick the coach and his new team.');
+    if (to === from) return; const ex = D.teams.find(t => t.id === to);
+    if (ex && isUserTeam(ex)) return flash(`${ex.name} already has a coach (${ex.coach}).`);
+    const pr = progById(to) || {}, u = D.users.find(x => x.teamId === from || String(x.name).toLowerCase() === String(old.coach).toLowerCase());
+    if (!confirm(`${old.coach} leaves ${old.name} for ${ex ? ex.name : toName} and keeps his spot in the ${old.conf}?`)) return;
+    const ops = [{ op: 'set', col: 'teams', id: to, data: { ...(ex ? {} : { name: toName, abbr: lookupAbbr(toName) || pr.abbr || '', color: lookupColor(toName) || '#777777', ovr: null, off: null, def: null, div: '' }), conf: old.conf, coach: old.coach, uid: old.uid || (u ? u.id : '') } },
+      { op: 'set', col: 'teams', id: from, data: { coach: '', uid: '', conf: '' } }];
+    if (u) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId: to } });
+    await batch(ops); flash(`${old.coach} moved to ${ex ? ex.name : toName}. Update the new team's ratings and playbooks below.`);
+  },
+  async rsStart() {
+    const withTeam = D.users.filter(u => u.teamId && isUserTeam(team(u.teamId))).map(u => u.name), fresh = D.users.filter(u => !u.teamId).map(u => u.name);
+    await put('meta', 'league', { restart: { coaches: withTeam.concat(fresh), newOrder: fresh, seeded: false, checks: {} } }); render();
+  },
+  async rsFinish() { if (!confirm('Close the restart checklist? The Restart tab goes away.')) return; await put('meta', 'league', { restart: { ...RS(), done: true } }); ST.tab = 'advance'; flash('Restart complete.'); },
+  async endEarly() {
+    const lg = L(), s0 = lg.season, wk = Math.max(0, lg.week - 1);
+    if (!confirm(`End ${SN(s0)} early? Open bets are refunded and the ${D.games.filter(g => g.season === s0 && !played(g)).length} unplayed games are removed. This can't be undone.`)) return;
+    const ops = D.wagers.filter(w => w.season === s0 && w.status === 'open' && !w.deleted).map(w => ({ op: 'set', col: 'wagers', id: w.id, data: { status: 'void', payout: 0, settledAt: Date.now(), note: 'Season ended early' } }));
+    D.games.filter(g => g.season === s0 && !played(g)).forEach(g => ops.push({ op: 'del', col: 'games', id: g.id }));
+    D.invites.filter(i => i.season === s0).forEach(i => ops.push({ op: 'del', col: 'invites', id: i.id }));
+    await batch(ops);
+    await put('history', String(s0), { season: s0, endedEarly: true, endedWeek: wk, notes: `Ended early after ${wkName(wk, s0)} for the Season ${seasonNum(s0) + 1} restart.`, awards: [], moments: [] }, false);
+    await put('meta', 'league', { phase: PHASES.PRE, pre: false, bettingOpen: false, futures: { ...(lg.futures || {}), open: false }, tierFutures: { ...(lg.tierFutures || {}), open: false }, awards: { ...(lg.awards || {}), open: false } });
+    ST.rsOpen = 'coaches'; flash(`${SN(s0)} ended early. Open bets refunded and the unplayed schedule cleared.`);
+  },
+  async rsSaveCoaches() {
+    const lines = id => $(id).value.split('\n').map(x => x.trim()).filter(Boolean);
+    await put('meta', 'league', { restart: { ...RS(), coaches: lines('#rsCoaches'), newOrder: lines('#rsNew'), order: null, seeded: false } });
+    flash('Coaches saved.');
+  },
+  async rsMove(t) { const seeds = restartSeeds().map(x => x.coach), i = +t.dataset.i, j = i + +t.dataset.d; [seeds[i], seeds[j]] = [seeds[j], seeds[i]]; await put('meta', 'league', { restart: { ...RS(), order: seeds, seeded: false } }); render(); },
+  async rsSeedReset() { await put('meta', 'league', { restart: { ...RS(), order: null, seeded: false } }); render(); },
+  async rsSeeded() { await put('meta', 'league', { restart: { ...RS(), seeded: true, order: restartSeeds().map(x => x.coach) } }); ST.rsOpen = 'draft'; flash('Seeding and tiers confirmed. They set the draft order.'); },
+  async rsCheck(t) { await put('meta', 'league', { restart: { ...RS(), checks: { ...(RS().checks || {}), [t.dataset.k]: t.checked } } }); render(); },
+  async drSetup() { const st = $('#drStart').value; await put('meta', 'league', { draft: { season: nextKey(), status: 'setup', order: draftOrderFromSeeds(), start: st ? new Date(st).getTime() : 0, clock: Math.max(5, +$('#drClock').value || 60) * 60000, night: drNight(), pauses: [] } }); render(); },
+  async drSave() { const st = $('#drStart').value; await put('meta', 'league', { draft: { ...L().draft, start: st ? new Date(st).getTime() : 0, clock: Math.max(5, +$('#drClock').value || 60) * 60000, night: drNight() } }); flash('Draft saved.'); },
+  async drLive() { const Dr = L().draft; await put('meta', 'league', { draft: { ...Dr, status: 'live', start: Dr.start && Dr.start > Date.now() - 864e5 ? Dr.start : Date.now() } }); flash('The draft is live. The first coach is on the clock.'); },
+  // Pause / resume stop and start the pick clock without stopping the draft: coaches can still pick while it's paused.
+  async drPause() { const Dr = L().draft; await put('meta', 'league', { draft: { ...Dr, pauses: [...(Dr.pauses || []).filter(p => p && p.to != null), { from: Date.now(), to: null }] } }); flash('Clock paused. Tap Resume the clock to start it again.'); },
+  async drResume() { const Dr = L().draft, now = Date.now(); await put('meta', 'league', { draft: { ...Dr, pauses: (Dr.pauses || []).map(p => p && p.to == null ? { ...p, to: now } : p) } }); flash('Clock running again.'); },
+  async drDone() { await put('meta', 'league', { draft: { ...L().draft, status: 'done' } }); ST.rsOpen = 'realign'; flash('Draft closed.'); },
+  async drUndo(t) { if (!confirm('Undo this pick? The coach goes back to waiting.')) return; await batch([{ op: 'del', col: 'draft', id: t.dataset.id }]); render(); },
+  // Results of a draft run outside the site (e.g. done in Discord before the update went live): save every pick,
+  // link each coach to his team and tier conference, and close the draft. league.draft.offline tells the bot to post
+  // the results and recap instead of running the draft.
+  async fbsSave() {
+    const s = nextKey(), confs = {}, bad = [], seen = {};
+    ($('#fbsText').value || '').split('\n').map(l => l.trim()).filter(Boolean).forEach(l => {
+      const i = l.indexOf(':'); if (i < 1) return bad.push(`${l}: not "Conference: team, team"`);
+      const c = l.slice(0, i).trim(), ids = confs[c] || (confs[c] = []);
+      l.slice(i + 1).split(',').map(x => x.trim()).filter(Boolean).forEach(x => { const id = matchSchool(x);
+        if (!id) return bad.push(`${c}: can't find "${x}"`); if (seen[id]) return bad.push(`${team(id).name} is in ${seen[id]} and ${c}`); seen[id] = c; ids.push(id); }); });
+    if (!Object.keys(confs).length) return flash('Paste the conferences first.');
+    rsTeams().forEach(t => { const c = seen[t.id]; if (t.conf && tierOfConf(t.conf) && c !== t.conf) bad.push(`${t.name} (${t.coach}) should be in the ${t.conf}${c ? `, not the ${c}` : ''}`); });
+    if (bad.length) return alert('Fix these first:\n' + bad.join('\n'));
+    const sum = Object.entries(confs).map(([c, ids]) => `${c}: ${ids.length}`).join(' · ');
+    if (!confirm(`Save ${Object.keys(seen).length} teams in ${Object.keys(confs).length} conferences for ${SN(s)}?\n\n${sum}`)) return;
+    await put('meta', 'league', { fbs: { season: s, confs } }); flash(`Conferences saved: ${sum}.`);
+  },
+  async drBulk() {
+    const seeds = restartSeeds(), byName = n => seeds.find(x => x.coach.toLowerCase() === String(n).trim().toLowerCase());
+    const rows = ($('#drBulk').value || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+      const m = l.replace(/^\s*\d+[.)]\s*/, '').match(/^(.+?)\s*(?:—|–|-|:|\|)\s*(.+)$/); if (!m) return { line: l, err: 'not "Coach — Team"' };
+      const sd = byName(m[1]), id = matchSchool(m[2]); return { line: l, coach: sd ? sd.coach : m[1].trim(), team: id, err: !sd ? `${m[1].trim()} isn't in the seeding` : !id ? `can't find the school "${m[2].trim()}"` : '' }; });
+    if (!rows.length) return flash('Paste the picks first.');
+    const dupT = rows.filter((r, i) => r.team && rows.findIndex(x => x.team === r.team) !== i), dupC = rows.filter((r, i) => r.coach && rows.findIndex(x => x.coach === r.coach) !== i);
+    const bad = rows.filter(r => r.err).map(r => `${r.line}: ${r.err}`).concat(dupT.map(r => `${progName(r.team)} is picked twice`), dupC.map(r => `${r.coach} is listed twice`));
+    const missing = seeds.filter(x => !rows.some(r => r.coach === x.coach)).map(x => x.coach);
+    if (bad.length) return alert('Fix these first:\n' + bad.join('\n'));
+    if (!confirm(`Save ${rows.length} picks and close the draft?\n\n` + rows.map((r, i) => `${i + 1}. ${r.coach}: ${progName(r.team)} (${byName(r.coach).tier.conf})`).join('\n') + (missing.length ? `\n\nNot in the list: ${missing.join(', ')}` : ''))) return;
+    const s = nextKey(), t0 = Date.now() - rows.length * 60000, Dr0 = L().draft || {};
+    await put('meta', 'league', { draft: { season: s, status: 'done', offline: true, order: rows.map(r => r.coach), start: t0, clock: +Dr0.clock || DRAFT_CLOCK, night: Dr0.night || null, pauses: [] } });
+    const ids = new Set(), ops = rows.map((r, i) => { const u = D.users.find(x => String(x.name).toLowerCase() === r.coach.toLowerCase());
+      return { op: 'set', col: 'draft', id: `${s}_${u ? u.id : slug(r.coach)}`, merge: false, data: { season: s, coach: r.coach, uid: u ? u.id : '', team: r.team, at: t0 + i * 60000, by: 'admin' } }; });
+    ops.forEach(o => ids.add(o.id)); (D.draft || []).filter(d => d.season === s && !ids.has(d.id)).forEach(d => ops.push({ op: 'del', col: 'draft', id: d.id }));
+    await batch(ops);
+    for (const r of rows) await linkPick(r.coach, r.team);
+    ST.rsOpen = 'realign'; flash(`${rows.length} picks saved and linked. The draft is closed; next is the in-game realignment.`);
+  },
+  async drAssign(t) {
+    const c = t.dataset.coach, v = $(`.drAssign[data-coach="${CSS.escape(c)}"]`).value, id = idOfName(v), ds = draftState();
+    if (!id) return alert('Pick a team from the list.'); if (ds.taken.has(id)) return alert('That team is taken.');
+    const u = D.users.find(x => String(x.name).toLowerCase() === c.toLowerCase());
+    await put('draft', `${ds.season}_${u ? u.id : slug(c)}`, { season: ds.season, coach: c, uid: u ? u.id : '', team: id, at: Date.now(), by: 'admin' }, false);
+    await linkPick(c, id); render();
+  },
+  async rsApply() {
+    const ds = draftState(), next = nextKey(), seeds = restartSeeds(); if (!ds || !ds.done) return alert('Finish the draft first.');
+    if (!confirm(`Apply ${ds.made.length} drafted teams and turn on tiered conferences from ${SN(next)}?`)) return;
+    const ops = [], picked = new Set(ds.made.map(p => p.team));
+    D.teams.filter(t => isUserTeam(t) && !picked.has(t.id)).forEach(t => ops.push({ op: 'set', col: 'teams', id: t.id, data: { coach: '', uid: '' } }));
+    ds.made.forEach(p => {
+      const sd = seeds.find(x => x.coach.toLowerCase() === p.coach.toLowerCase()), u = D.users.find(x => String(x.name).toLowerCase() === p.coach.toLowerCase()), pr = progById(p.team) || {};
+      const ex = D.teams.find(t => t.id === p.team);
+      ops.push({ op: 'set', col: 'teams', id: p.team, data: { ...(ex ? {} : { name: pr.name || p.team, abbr: pr.abbr || '', color: '', ovr: null, off: null, def: null }), conf: sd ? sd.tier.conf : '', div: '', coach: p.coach, uid: u ? u.id : '' } });
+      if (u) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId: p.team } });
+    });
+    ops.push({ op: 'set', col: 'meta', id: 'league', data: { tiers: { from: next, list: tierCfg() } } });
+    await batch(ops); ST.rsOpen = 'ratings'; flash('Teams applied and tiered conferences are on.');
+  },
+  async rsSaveRatings() { const ops = []; $$('#rsRate tr[data-rteam]').forEach(tr => { const d = {}; tr.querySelectorAll('input[data-k]').forEach(i => { d[i.dataset.k] = i.value === '' ? null : +i.value; }); ops.push({ op: 'set', col: 'teams', id: tr.dataset.rteam, data: d }); }); await batch(ops); flash('Ratings saved.'); },
+  async rbSave() { const rb = rulebookParse($('#rbText').value); if (!rb.length) return alert('Add at least one section.'); await put('meta', 'league', { rulebook: rb }); flash('Rules published.'); },
+  async rbDefault() { if (!confirm('Replace the text with the Season 5 rules?')) return; $('#rbText').value = rulebookText(RULEBOOK_S5); },
+  sbPick(t) { ST.schedT = t.dataset.t; render(); },
+  async sbAdd(t) {
+    const w = +t.dataset.w, s = ST.schedS || nextKey(), ts = schedTeams(s), cur = ts.find(x => x.id === ST.schedT) || ts[0];
+    const opp = idOfName($(`.sbOpp[data-w="${w}"]`).value), ha = $(`.sbHA[data-w="${w}"]`).value, cf = $(`.sbCf[data-w="${w}"]`).checked;
+    if (!opp) return alert('Type an opponent from the list.'); if (opp === cur.id) return alert('Pick a different team.');
+    if (D.games.some(g => g.season === s && g.week === w && (g.home === opp || g.away === opp) && (g.type || 'reg') === 'reg')) return alert(`${team(opp).name} already has a game in Week ${w}.`);
+    const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), sameConf = coachOpp && ot.conf === cur.conf;
+    await put('games', newId(), { season: s, week: w, type: 'reg', home: ha === 'a' ? opp : cur.id, away: ha === 'a' ? cur.id : opp, neutral: ha === 'n', cg: coachOpp ? sameConf : (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
+    render();
+  },
+  async sbDel(t) { await batch([{ op: 'del', col: 'games', id: t.dataset.id }]); render(); },
+  async sbConf(t) { const g = D.games.find(x => x.id === t.dataset.id); await put('games', g.id, { cg: !g.cg }); render(); },
+  clFlip(t) { const g = ST.clash[+t.dataset.i]; [g.home, g.away] = [g.away, g.home]; g.saved = false; render(); },
+  clDel(t) { const g = ST.clash[+t.dataset.i]; if (g.id) (ST.clashDel ||= []).push(g.id); ST.clash.splice(+t.dataset.i, 1); render(); },
+  clAdd() { const s = nextKey(), sd = clashSeeds(s); ST.clash.push({ home: sd[1][0].id, away: sd[0][0].id, week: null }); render(); },
+  clReset() { if (!confirm('Rebuild the series from the template? Your edits are lost.')) return; (ST.clashDel ||= []).push(...ST.clash.filter(g => g.id).map(g => g.id)); ST.clash = clashDraft(nextKey()); render(); },
+  async clPublish() {
+    const s = nextKey(), C = ST.clash.filter(g => g.week != null);
+    if (C.length < ST.clash.length && !confirm(`${ST.clash.length - C.length} game(s) have no week and won't be published. Publish the rest?`)) return;
+    const ops = (ST.clashDel || []).map(id => ({ op: 'del', col: 'games', id }));
+    C.forEach(g => ops.push({ op: 'set', col: 'games', id: g.id || newId(), data: { season: s, week: g.week, type: 'reg', home: g.home, away: g.away, neutral: false, ccs: true, cg: false, ...(g.id ? {} : { homeScore: null, awayScore: null }) } }));
+    await batch(ops); ST.clash = null; ST.clashDel = []; flash(`${C.length} Cracker Clash Series games are on the schedule.`);
+  },
+  async openCct() {
+    const lg = L(), wk = +$('#ccW').value, ops = [];
+    for (const row of $$('.ccrow')) {
+      const u = row.querySelector('.ccU').value, o = idOfName(row.querySelector('.ccO').value);
+      if (!u) continue; if (!o) return alert(`Type the ${row.dataset.conf} title game opponent.`);
+      ops.push({ op: 'set', col: 'games', id: `g${lg.season}_cct_${slug(row.dataset.conf)}`, data: { season: lg.season, week: wk, type: 'cct', conf: row.dataset.conf, home: u, away: o, neutral: true, homeScore: null, awayScore: null } });
+    }
+    if (ops.length) await batch(ops);
+    await batch(lineOps(wk));
+    await put('meta', 'league', { week: wk, bettingOpen: true, desk: deskValue(), awards: { open: true, season: lg.season, categories: [], results: [] } });
+    if (!ops.length) await put('meta', 'league', { phase: PHASES.POST, week: wk + 1, bettingOpen: false });
+    ST.desk = 'no'; flash(ops.length ? `${ops.length} conference title game${ops.length === 1 ? '' : 's'} posted. Awards voting is open.` : 'No coach in a title game: moved on to the playoff and bowls. Awards voting is open.');
+  },
+  async finishCct() {
+    const lg = L(), cts = D.games.filter(g => g.season === lg.season && g.type === 'cct'), { missing } = readScores(cts);
+    if (missing.length) return alert('Enter every conference title score first.');
+    await saveScoresAndSettle(cts);
+    await put('meta', 'league', { phase: PHASES.POST, week: Math.max(...cts.map(g => g.week)) + 1, bettingOpen: false, desk: deskValue() });
+    ST.desk = 'no'; flash('Conference titles are in. Add playoff and bowl games as they\'re set.');
+  },
+  async addPostT() {
+    // Playoff seeds place games in the real bracket; a team's seed from an earlier round is reused when left blank.
+    const seedFor = (tid, v) => { if (+v >= 1 && +v <= 12) return +v; const g = D.games.find(x => x.season === L().season && x.type === 'cfp' && (x.home === tid ? +x.homeSeed : x.away === tid ? +x.awaySeed : 0)); return g ? +(g.home === tid ? g.homeSeed : g.awaySeed) : 0; };
+    const ty = $('#pType').value, a = $('#pA').value, o = idOfName($('#pO').value); if (!a || !o || a === o) return alert('Pick the coach\'s team and type an opponent.');
+    await put('games', newId(), { season: L().season, week: +$('#pW').value, type: ty === 'bowl' ? 'bowl' : 'cfp', ...(ty === 'bowl' ? { note: $('#pNote').value.trim() || 'Bowl game' } : { round: +ty.slice(3), note: CFP_ROUNDS[+ty.slice(3)], ...(seedFor(a, $('#pSA').value) ? { homeSeed: seedFor(a, $('#pSA').value) } : {}), ...(seedFor(o, $('#pSO').value) ? { awaySeed: seedFor(o, $('#pSO').value) } : {}) }), home: a, away: o, neutral: true, homeScore: null, awayScore: null }, false);
+    render();
+  },
+});
+
+// Restart checklist: opening a step shows its tools (only the open step is drawn).
+document.addEventListener('toggle', e => { const d = e.target; if (!d.matches || !d.matches('details[data-rsk]')) return; if (d.open && ST.rsOpen !== d.dataset.rsk) { ST.rsOpen = d.dataset.rsk; render(); } else if (!d.open && ST.rsOpen === d.dataset.rsk) ST.rsOpen = ''; }, true);
+// Cracker Clash builder: edits to a game's week or teams stay in the draft until it's published.
+document.addEventListener('change', e => { const el = e.target.closest('[data-cl]'); if (!el || !ST.clash) return; const g = ST.clash[+el.dataset.cl]; if (!g) return; g[el.dataset.f] = el.dataset.f === 'week' ? (el.value ? +el.value : null) : el.value; g.saved = false; render(); });
+// ---- Screenshots: upload pictures from the game, the bot reads them, you check and apply ----------------------------
+// Each picture is shrunk on the phone and saved to the `imports` collection (only the commissioner can read it). The
+// notification bot reads new ones with Google Gemini within about 5 minutes and saves what it found. Nothing touches
+// the league until the commissioner checks the rows here (every cell can be fixed) and taps Apply.
+const IMP_KINDS = {
+  schedule: { n: 'Team schedule', team: true, hint: "One team's in-game Schedule screen. Take two pictures if it scrolls; each goes in on its own." },
+  roster: { n: 'Top players', team: true, hint: "A team's roster sorted by overall (OVR). The top 5 show as Players to Watch until the broadcasts are rated." },
+  ratings: { n: 'Team ratings', hint: 'Any screen that lists teams with OVR, OFF and DEF. Only the coaches\' teams are updated.' },
+  results: { n: 'Scores', week: true, hint: "The game's scores screen for a week. Coaches' games go to This Week as reported finals for you to confirm." },
+  leaders: { n: 'Stat leaders', week: true, hint: 'Stat leader screens. The latest set shows on the Stats page.' }
+};
+const impOut = x => { try { return JSON.parse(x.out || 'null'); } catch (e) { return null; } };
+// What the bot read, as flat editable rows (one shape per kind).
+function impRowsOf(x) {
+  if (ST.impRows && ST.impRows[x.id]) return ST.impRows[x.id];
+  const o = impOut(x) || {}, num = v => (v === '' || v == null || isNaN(+String(v).replace(/[^0-9.-]/g, ''))) ? '' : +String(v).replace(/[^0-9.-]/g, '');
+  let rows = [];
+  if (x.kind === 'schedule') rows = (o.games || []).map(g => ({ week: num(g.week), opp: g.opp || '', where: ['home', 'away', 'neutral'].includes(g.where) ? g.where : 'home', conf: !!g.conf }));
+  else if (x.kind === 'roster') rows = (o.players || []).map(p => ({ name: p.name || '', pos: p.pos || '', ovr: num(p.ovr), yr: p.yr || '' })).sort((a, b) => (+b.ovr || 0) - (+a.ovr || 0));
+  else if (x.kind === 'ratings') rows = (o.teams || []).map(t => ({ team: t.team || '', ovr: num(t.ovr), off: num(t.off), def: num(t.def) }));
+  else if (x.kind === 'results') rows = (o.games || []).map(g => ({ away: g.away || '', as: num(g.awayScore), home: g.home || '', hs: num(g.homeScore) }));
+  else if (x.kind === 'leaders') (o.categories || []).forEach(c => (c.leaders || []).forEach(l => rows.push({ stat: c.stat || '', name: l.name || '', team: l.team || '', value: String(l.value ?? '') })));
+  (ST.impRows ||= {})[x.id] = rows;
+  return rows;
+}
+// School names off a screenshot: full names, abbreviations ("OSU", "TEX") and the game's short names.
+const matchSchool = v => { const n = String(v || '').trim(); if (!n) return ''; const id = idOfName(n); if (id) return id;
+  const p = lookupProgram(n) || lookupProgram(n.replace(/\./g, '')) || lookupProgram(n.replace(/\s+(st|st\.)$/i, ' state'));
+  if (p) return slug(p.name);
+  const ab = programList().filter(q => (q.abbr || '').toLowerCase() === n.toLowerCase()); return ab.length === 1 ? slug(ab[0].name) : ''; };
+const impTeamOpts = cur => D.teams.filter(isUserTeam).sort((a, b) => a.name.localeCompare(b.name)).map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} (${esc(t.coach)})</option>`).join('');
+const impCell = (id, i, f, v, w = 70, type = 'text') => `<input data-ir="${esc(id)}|${i}|${f}" type="${type}" value="${esc(v ?? '')}" style="width:${w}px">`;
+function impReview(x) {
+  const rows = impRowsOf(x), K = IMP_KINDS[x.kind] || { n: x.kind }, id = x.id;
+  const ok = s => s ? '<span class="rs-ok" title="Matched">✓</span>' : '<span class="rs-no" title="Not matched: fix the spelling">⚠</span>';
+  let head = '', body = '';
+  if (x.kind === 'schedule') {
+    const T = ST.impTeam?.[id] ?? x.team ?? matchSchool(impOut(x)?.team);
+    head = `<div class="row"><label class="small">Team</label><select data-it="${esc(id)}"><option value="">Pick the team</option>${impTeamOpts(T)}</select></div>`;
+    body = `<tr><th>Wk</th><th>Opponent</th><th></th><th>Where</th><th>Conf</th><th></th></tr>` + rows.map((r, i) => `<tr><td>${impCell(id, i, 'week', r.week, 52, 'number')}</td><td>${impCell(id, i, 'opp', r.opp, 150)}</td><td>${ok(matchSchool(r.opp))}</td>
+      <td><select data-ir="${esc(id)}|${i}|where">${['home', 'away', 'neutral'].map(w => `<option ${r.where === w ? 'selected' : ''}>${w}</option>`).join('')}</select></td><td><input type="checkbox" data-ir="${esc(id)}|${i}|conf" ${r.conf ? 'checked' : ''} title="Conference game (games between coaches set this by themselves)"></td><td><button class="sm ghost" data-act="impRowDel" data-ir="${esc(id)}|${i}">✕</button></td></tr>`).join('');
+  } else if (x.kind === 'roster') {
+    const T = ST.impTeam?.[id] ?? x.team ?? matchSchool(impOut(x)?.team);
+    head = `<div class="row"><label class="small">Team</label><select data-it="${esc(id)}"><option value="">Pick the team</option>${impTeamOpts(T)}</select></div>`;
+    body = `<tr><th>#</th><th>Name</th><th>Pos</th><th>OVR</th><th>Yr</th><th></th></tr>` + rows.map((r, i) => `<tr${i < 5 ? ' class="imp-top"' : ''}><td class="small">${i + 1}</td><td>${impCell(id, i, 'name', r.name, 150)}</td><td>${impCell(id, i, 'pos', r.pos, 52)}</td><td>${impCell(id, i, 'ovr', r.ovr, 52, 'number')}</td><td>${impCell(id, i, 'yr', r.yr, 52)}</td><td><button class="sm ghost" data-act="impRowDel" data-ir="${esc(id)}|${i}">✕</button></td></tr>`).join('');
+  } else if (x.kind === 'ratings') {
+    body = `<tr><th>Team</th><th></th><th>OVR</th><th>OFF</th><th>DEF</th><th></th></tr>` + rows.map((r, i) => { const m = matchSchool(r.team), t = m && D.teams.find(q => q.id === m && isUserTeam(q));
+      return `<tr><td>${impCell(id, i, 'team', r.team, 140)}</td><td>${t ? ok(1) : m ? '<span class="muted small" title="Not a coach\'s team: skipped">CPU</span>' : ok(0)}</td><td>${impCell(id, i, 'ovr', r.ovr, 52, 'number')}</td><td>${impCell(id, i, 'off', r.off, 52, 'number')}</td><td>${impCell(id, i, 'def', r.def, 52, 'number')}</td><td><button class="sm ghost" data-act="impRowDel" data-ir="${esc(id)}|${i}">✕</button></td></tr>`; }).join('');
+  } else if (x.kind === 'results') {
+    body = `<tr><th>Away</th><th></th><th>Home</th><th></th><th>League game</th><th></th></tr>` + rows.map((r, i) => { const g = impGame(r);
+      return `<tr><td>${impCell(id, i, 'away', r.away, 110)}</td><td>${impCell(id, i, 'as', r.as, 48, 'number')}</td><td>${impCell(id, i, 'home', r.home, 110)}</td><td>${impCell(id, i, 'hs', r.hs, 48, 'number')}</td><td class="small">${g ? `✓ ${esc(SN(g.season))} ${esc(wkShort(g.week, g.season))}` : '<span class="muted">not a league game: skipped</span>'}</td><td><button class="sm ghost" data-act="impRowDel" data-ir="${esc(id)}|${i}">✕</button></td></tr>`; }).join('');
+  } else if (x.kind === 'leaders') {
+    body = `<tr><th>Stat</th><th>Player</th><th>Team</th><th>Value</th><th></th></tr>` + rows.map((r, i) => `<tr><td>${impCell(id, i, 'stat', r.stat, 120)}</td><td>${impCell(id, i, 'name', r.name, 130)}</td><td>${impCell(id, i, 'team', r.team, 90)}</td><td>${impCell(id, i, 'value', r.value, 70)}</td><td><button class="sm ghost" data-act="impRowDel" data-ir="${esc(id)}|${i}">✕</button></td></tr>`).join('');
+  }
+  return `<div class="card imp-card"><div class="imp-top-row">${x.img ? `<a href="${esc(x.img)}" target="_blank" rel="noopener"><img class="imp-thumb" src="${esc(x.img)}" alt="Uploaded picture"></a>` : ''}<div><h3 style="margin:0">${esc(K.n)}${x.week != null && K.week ? ` · ${esc(wkName(+x.week))}` : ''}</h3>
+    <p class="muted small" style="margin:2px 0 0">${rows.length} row${rows.length === 1 ? '' : 's'} read. Check them against the picture, fix anything wrong, then Apply.${x.sample ? ' <b>Sample for the preview.</b>' : ''}</p></div></div>
+    ${head}<div class="tablewrap"><table class="imp-tbl">${body}</table></div>
+    <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><button class="ghost sm" data-act="impRowAdd" data-id="${esc(id)}">+ Row</button><button class="gold" data-act="impApply" data-id="${esc(id)}">Apply</button><button class="ghost" data-act="impDel" data-id="${esc(id)}">Discard</button></div></div>`;
+}
+// A scores row → this season's unplayed league game between those two teams (either way round).
+const impGame = r => { const a = matchSchool(r.away), h = matchSchool(r.home), s = L().season; if (!a || !h) return null;
+  return D.games.find(g => g.season === s && !played(g) && ((g.home === h && g.away === a) || (g.home === a && g.away === h))) || null; };
+views.import = function () {
+  const lg = L();
+  if (!ST.impWatch) { ST.impWatch = true; watchImports(list => { const sig = list.map(x => x.id + x.status).join(); if (sig !== ST.impSig) { ST.impSig = sig; if (ST.tab === 'import') render(); } }); }
+  const all = (D.imports || []).slice().sort((a, b) => (b.ts || 0) - (a.ts || 0)), by = st => all.filter(x => x.status === st);
+  const k = $('#impKind')?.value || ST.impKind || 'schedule', K = IMP_KINDS[k];
+  const form = `<div class="card"><h2>Screenshots</h2><p class="muted small" style="margin-top:0">Upload pictures from the game and the site reads them for you: schedules and top players before the season, team ratings, and scores or stat leaders any week. The bot reads new pictures within about 5 minutes; nothing changes until you check the rows and tap Apply.</p>
+    <div class="row imp-form" style="gap:8px;flex-wrap:wrap"><div><label>What's in the pictures</label><select id="impKind" data-act-change="impKind">${Object.entries(IMP_KINDS).map(([v, x]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${esc(x.n)}</option>`).join('')}</select></div>
+      ${K.team ? `<div><label>Team</label><select id="impTeam"><option value="">Pick the team</option>${impTeamOpts($('#impTeam')?.value || '')}</select></div>` : ''}
+      ${K.week ? `<div><label>Week</label><input id="impWeek" type="number" value="${esc(String($('#impWeek')?.value || curWeek(lg)))}" style="width:80px"></div>` : ''}</div>
+    <p class="small muted" style="margin:6px 0">${esc(K.hint)}</p>
+    <div class="row imp-form"><input id="impFiles" type="file" accept="image/*" multiple><button class="gold" data-act="impUpload">Upload</button></div>
+    ${DEMO ? '<p class="small muted" style="margin:6px 0 0">Preview: nothing is read here. On the live site the bot reads each picture and it shows up below to check.</p>' : ''}</div>`;
+  const wait = by('pending'), err = by('error'), done = by('done'), applied = by('applied').slice(0, 12);
+  return form
+    + (wait.length ? `<div class="card"><h3 style="margin-top:0">Being read (${wait.length})</h3><ul class="small">${wait.map(x => `<li>${esc(IMP_KINDS[x.kind]?.n || x.kind)}${x.team ? ' · ' + esc(team(x.team).name) : ''}${x.week != null && IMP_KINDS[x.kind]?.week ? ' · ' + esc(wkName(+x.week)) : ''} <span class="muted">· uploaded ${esc(fmtTime(x.ts))}</span> <button class="sm ghost" data-act="impDel" data-id="${esc(x.id)}">Cancel</button></li>`).join('')}</ul></div>` : '')
+    + err.map(x => `<div class="card"><b>Couldn't read a ${esc(IMP_KINDS[x.kind]?.n || x.kind)} picture.</b> <span class="muted small">${esc(x.error || '')}</span><div class="row" style="margin-top:6px"><button class="sm" data-act="impRetry" data-id="${esc(x.id)}">Try again</button><button class="sm ghost" data-act="impDel" data-id="${esc(x.id)}">Discard</button></div></div>`).join('')
+    + (done.length ? `<h2>Ready to check (${done.length})</h2>` + done.map(impReview).join('') : '')
+    + (applied.length ? `<details class="card"><summary><b>Applied</b> <span class="muted small">(${applied.length})</span></summary><ul class="small">${applied.map(x => `<li>${esc(IMP_KINDS[x.kind]?.n || x.kind)}${x.team ? ' · ' + esc(team(x.team).name) : ''} <span class="muted">· ${esc(x.result || '')}</span> <button class="sm ghost" data-act="impDel" data-id="${esc(x.id)}">Delete</button></li>`).join('')}</ul></details>` : '');
+};
+// Phone pictures are big: shrink each one (longest side 1600px, JPEG) so it fits in a database document (1 MB).
+async function shrinkPic(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    let side = 1600, q = 0.82, out = '';
+    for (let t = 0; t < 6; t++) {
+      const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      out = c.toDataURL('image/jpeg', q); if (out.length < 900000) return out;
+      q = Math.max(0.5, q - 0.12); side = Math.round(side * 0.85);
+    }
+    return out.length < 1000000 ? out : '';
+  } finally { URL.revokeObjectURL(url); }
+}
+Object.assign(ACT, {
+  impKind() { ST.impKind = $('#impKind').value; render(); },
+  async impUpload() {
+    const k = $('#impKind').value, K = IMP_KINDS[k], files = [...($('#impFiles').files || [])], tm = K.team ? $('#impTeam').value : '', wk = K.week ? +$('#impWeek').value : null;
+    if (!files.length) return flash('Pick one or more pictures first.');
+    if (K.team && !tm) return flash('Pick the team these pictures are for.');
+    flash(`Uploading ${files.length} picture${files.length === 1 ? '' : 's'}…`);
+    let n = 0;
+    for (const f of files) { const img = await shrinkPic(f); if (!img) continue;
+      await put('imports', newId(), { kind: k, team: tm || null, week: wk, season: L().season, img, status: 'pending', ts: Date.now(), by: auth.profile?.name || '' }, false); n++; }
+    ST.impKind = k; flash(n ? `${n} picture${n === 1 ? '' : 's'} uploaded. The bot reads them within about 5 minutes; they show up below to check.` : 'Those pictures could not be read on this phone.');
+  },
+  async impRetry(t) { await put('imports', t.dataset.id, { status: 'pending', error: '' }); },
+  async impDel(t) { if (!confirm('Delete this picture and what was read from it?')) return; await batch([{ op: 'del', col: 'imports', id: t.dataset.id }]); if (ST.impRows) delete ST.impRows[t.dataset.id]; render(); },
+  impRowDel(t) { const [id, i] = t.dataset.ir.split('|'); ST.impRows[id].splice(+i, 1); render(); },
+  impRowAdd(t) { const x = D.imports.find(y => y.id === t.dataset.id), r = impRowsOf(x);
+    r.push({ schedule: { week: '', opp: '', where: 'home', conf: false }, roster: { name: '', pos: '', ovr: '', yr: '' }, ratings: { team: '', ovr: '', off: '', def: '' }, results: { away: '', as: '', home: '', hs: '' }, leaders: { stat: '', name: '', team: '', value: '' } }[x.kind] || {}); render(); },
+  async impApply(t) {
+    const x = D.imports.find(y => y.id === t.dataset.id); if (!x) return;
+    const rows = impRowsOf(x), lg = L(), ops = [], skipped = []; let msg = '';
+    if (x.kind === 'schedule') {
+      const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');
+      const s = nextKey(), me = team(T); let made = 0;
+      rows.forEach(r => { const w = +r.week, opp = matchSchool(r.opp);
+        if (!opp || r.week === '' || isNaN(w)) { skipped.push(r.opp || '?'); return; }
+        const clash = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && g.week === w && (g.type || 'reg') === 'reg' && (g.home === T || g.away === T || g.home === opp || g.away === opp));
+        if (clash) { if (!((clash.home === T && clash.away === opp) || (clash.home === opp && clash.away === T))) skipped.push(`${r.opp} (week ${w} already has a game)`); return; }
+        const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf);
+        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' ? opp : T, away: r.where === 'away' ? T : opp, neutral: r.where === 'neutral', cg: coachOpp ? ot.conf === me.conf : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; });
+      msg = `${made} game${made === 1 ? '' : 's'} added to ${me.name}'s ${SN(s)} schedule`;
+    } else if (x.kind === 'roster') {
+      const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');
+      const ro = rows.filter(r => String(r.name).trim()).map(r => ({ n: String(r.name).trim(), pos: String(r.pos || '').trim().toUpperCase(), ovr: +r.ovr || null, yr: String(r.yr || '').trim() })).sort((a, b) => (b.ovr || 0) - (a.ovr || 0)).slice(0, 15);
+      // Two things: the top 5 by overall become Players to Watch (team.topOvr) until the broadcasts are rated, and every
+      // player joins the team's roster (the list coaches keep for the AI), so the AI spells names right from Week 1.
+      // Players already on the roster keep their entry (number, injury); new ones are added as "+name".
+      const lgS = L().season, upS = nextKey(), ahead = upS > lgS;   // before the new season is published: keep it for that season
+      const Tm = D.teams.find(q => q.id === T) || {}, src0 = ahead ? (Tm.rosterNextS === upS ? Tm.rosterNext : null) : Tm.roster, old = src0 && typeof src0 === 'object' ? src0 : {}, nr = { ...old };
+      ro.forEach(p => { const k0 = Object.keys(nr).find(k => String(nr[k]?.n || '').toLowerCase() === p.n.toLowerCase()); if (k0) nr[k0] = { ...nr[k0], ...(p.pos ? { pos: p.pos } : {}) }; else if (Object.keys(nr).length < 80) nr['+' + p.n.toLowerCase()] = { n: p.n, ...(p.pos ? { pos: p.pos } : {}) }; });
+      ops.push({ op: 'update', col: 'teams', id: T, data: { ...(ahead ? { rosterNext: nr, rosterNextS: upS } : { roster: nr }), topOvr: ro.slice(0, 5), topOvrS: upS } });
+      msg = `${ro.length} players added to ${team(T).name}'s roster; the top 5 are its Players to Watch`;
+    } else if (x.kind === 'ratings') {
+      let n = 0;
+      rows.forEach(r => { const id = matchSchool(r.team), tm = id && D.teams.find(q => q.id === id && isUserTeam(q)); if (!tm) { if (r.team) skipped.push(r.team); return; }
+        const d = {}; ['ovr', 'off', 'def'].forEach(f => { if (r[f] !== '' && !isNaN(+r[f])) d[f] = +r[f]; }); if (Object.keys(d).length) { ops.push({ op: 'set', col: 'teams', id: tm.id, data: d }); n++; } });
+      msg = `Ratings updated for ${n} team${n === 1 ? '' : 's'}`;
+    } else if (x.kind === 'results') {
+      let n = 0;
+      rows.forEach(r => { const g = impGame(r); if (!g || r.as === '' || r.hs === '') { if (r.away || r.home) skipped.push(`${r.away} at ${r.home}`); return; }
+        const a = matchSchool(r.away), sc = { [a]: +r.as, [matchSchool(r.home)]: +r.hs };
+        ops.push({ op: 'set', col: 'games', id: g.id, data: { reported: { h: sc[g.home], a: sc[g.away], by: 'Screenshot', src: 'shot', at: Date.now() } } }); n++; });
+      msg = `${n} final${n === 1 ? '' : 's'} sent to This Week to confirm`;
+    } else if (x.kind === 'leaders') {
+      const cats = []; rows.filter(r => r.stat && r.name).forEach(r => { let c = cats.find(q => q.stat === r.stat); if (!c) cats.push(c = { stat: r.stat, rows: [] }); c.rows.push({ name: r.name, team: r.team, value: r.value }); });
+      ops.push({ op: 'set', col: 'meta', id: 'league', data: { leaders: { season: lg.season, week: x.week ?? curWeek(lg), at: Date.now(), cats } } });
+      msg = `${cats.length} stat leader categor${cats.length === 1 ? 'y' : 'ies'} now on the Stats page`;
+    }
+    if (!ops.length) return flash('Nothing to apply.' + (skipped.length ? ` Not matched: ${skipped.join(', ')}.` : ''));
+    ops.push({ op: 'set', col: 'imports', id: x.id, data: { status: 'applied', appliedAt: Date.now(), result: msg, img: null } });
+    await batch(ops); delete ST.impRows[x.id];
+    flash(msg + '.' + (skipped.length ? ` Skipped: ${skipped.join(', ')}.` : ''));
+  },
+});
+// Edits in the check tables are kept until Apply (the bot's updates redraw the page).
+document.addEventListener('change', e => {
+  const c = e.target.closest('[data-ir]'), tsel = e.target.closest('[data-it]');
+  if (c && ST.impRows) { const [id, i, f] = c.dataset.ir.split('|'), r = ST.impRows[id]?.[+i]; if (r) { r[f] = c.type === 'checkbox' ? c.checked : c.value; if (['opp', 'team', 'away', 'home'].includes(f)) render(); } }
+  if (tsel) (ST.impTeam ||= {})[tsel.dataset.it] = tsel.value;
+  if (e.target.id === 'impKind') { ST.impKind = e.target.value; render(); }
+});
+
 function render() {
   syncTeams();
   const kept = {}; KEEP.forEach(id => { const el = document.getElementById(id); if (el) kept[id] = el.value; });
-  const T = TABS(); if (!T.some(([k]) => k === ST.tab) && !['coaches', 'ratings', 'top25'].includes(ST.tab)) ST.tab = 'advance';
+  const T = TABS(); if (!T.some(([k]) => k === ST.tab) && !['coaches', 'ratings', 'top25', 'sched', 'clash'].includes(ST.tab)) ST.tab = 'advance';
   $('#tabs').innerHTML = T.map(([k, l]) => `<a href="#" data-tab="${k}" class="${k === ST.tab ? 'on' : ''}">${l}</a>`).join(''); tabBadge();
-  $('#sub').textContent = `${L().season} · ${weekLabel()}${DEMO ? ' · DEMO (changes are not saved)' : ''}`;
+  $('#sub').textContent = `${SN(L().season)} · ${weekLabel()}${DEMO ? ' · DEMO (changes are not saved)' : ''}`;
   $('#panel').innerHTML = (ST.msg ? `<div class="notice">${esc(ST.msg)}</div>` : '') + (['advance', 'games', 'betting'].includes(ST.tab) ? statusBar() : '') + views[ST.tab]();
   nameFields($('#panel'));
   if (!ST.clear) KEEP.forEach(id => { const el = document.getElementById(id); if (el && kept[id] != null) el.value = kept[id]; });
@@ -1575,7 +2169,8 @@ document.addEventListener('click', async e => {
   if (!t) return;
   e.preventDefault();
   try {
-    if (t.dataset.tab) { ST.tab = t.dataset.tab; ST.msg = ''; render(); if (t.dataset.tab === 'awards') { try { await loadBallots(true); } catch (err) { console.error(err); ST.msg = 'Could not load ballots from Firebase (' + err.message + '). Make sure the latest Firestore rules are published.'; } render(); } }
+    if (t.dataset.tab) { if (ST.tab === 'advance' && ST.step === 1) { try { collectScores(); } catch (err) { } }   // keep typed scores when leaving the wizard
+      if (t.dataset.impkind) ST.impKind = t.dataset.impkind; ST.tab = t.dataset.tab; ST.msg = ''; render(); if (t.dataset.tab === 'awards') { try { await loadBallots(true); } catch (err) { console.error(err); ST.msg = 'Could not load ballots from Firebase (' + err.message + '). Make sure the latest Firestore rules are published.'; } render(); } }
     else if (t.dataset.desk) { ST.desk = t.dataset.desk; const keep = $('#deskText')?.value; $$('[data-desk]').forEach(b => b.classList.toggle('on', b.dataset.desk === ST.desk)); $('#deskText').parentElement.hidden = ST.desk !== 'yes'; if (keep) $('#deskText').value = keep; }
     else if (t.dataset.act) { t.disabled = true; await ACT[t.dataset.act](t); }
     else if (t.dataset.delgame) { if (confirm('Delete this game? Open wagers on it will be voided.')) { await batch([{ op: 'del', col: 'games', id: t.dataset.delgame }, ...D.wagers.filter(w => w.gameId === t.dataset.delgame && w.status === 'open').map(w => ({ op: 'set', col: 'wagers', id: w.id, data: { status: 'void', payout: 0, settledAt: Date.now() } }))]); await batch(parlayOps()); await refreshBooks(); render(); } }

@@ -42,6 +42,17 @@ service cloud.firestore {
           || (r.keys().hasAll(['ff']) && !r.keys().hasAny(['h', 'a']) && r.ff in ['home', 'away']));
     }
     match /history/{id} { allow read: if true; allow write: if isCommish(); }
+    // Team draft (restart): a coach makes his own single pick while the draft is live. One doc per coach
+    // (<season>_<uid>), create only. Whose turn it is and which teams are taken are checked by the site and the bot.
+    match /draft/{id} {
+      allow read: if true;
+      allow write: if isCommish();
+      allow create: if hasProfile() && league().draft.status == 'live' && id == string(league().draft.season) + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['season', 'coach', 'uid', 'team', 'at', 'by', 'upd'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.season == league().draft.season
+        && request.resource.data.team is string && request.resource.data.team.size() > 0 && request.resource.data.team.size() <= 40
+        && request.resource.data.by == 'site';
+    }
 
     // Coach profiles. New sign-ups start unlinked; only the commissioner links teams or grants roles.
     match /users/{uid} {
@@ -101,6 +112,12 @@ service cloud.firestore {
       return g.home != t && g.away != t && g.season == L.season && g.week >= L.week && g.get('homeScore', null) == null && g.get('locked', false) != true
         && ('o' in ln ? fastGame(d, ln) : slowGame(d, ln));
     }
+    // Tier Champion futures (tiered seasons): a pick at the posted odds in that tier's market, never your own team.
+    function validTierFuture(d, L, t) {
+      return d.pick != t && L.phase == 'Regular Season' && L.tierFutures.season == L.season && L.tierFutures.open == true
+        && d.conf is string && d.conf in L.tierFutures.odds && d.pick in L.tierFutures.odds[d.conf]
+        && d.odds is int && d.odds == L.tierFutures.odds[d.conf][d.pick];
+    }
     function validFuture(d, L, t) {
       return d.pick != t && L.phase == 'Regular Season' && L.futures.season == L.season && L.futures.open == true
         && d.pick in L.futures.odds && d.odds is int && d.odds == L.futures.odds[d.pick];
@@ -136,8 +153,12 @@ service cloud.firestore {
     }
     function validBoost(d, L) {
       return !('boost' in d)
-        || (d.boost == 1.1 && L.gotw.season == L.season && L.gotw.week == L.week && allOn(d, L.gotw.gameId))
-        || (d.boost == 1.25 && allOn(d, boostGid(d)) && gameOf(boostGid(d)).get('type', 'reg') == 'ccg')
+        // Game of the Week +15% (+10% before the Season 5 restart).
+        || ((d.boost == 1.15 || d.boost == 1.1) && L.gotw.season == L.season && L.gotw.week == L.week && allOn(d, L.gotw.gameId))
+        // Cracker Clash Series +10%.
+        || (d.boost == 1.1 && allOn(d, boostGid(d)) && gameOf(boostGid(d)).get('ccs', false) == true)
+        // League title, conference title and playoff games +25%.
+        || (d.boost == 1.25 && allOn(d, boostGid(d)) && gameOf(boostGid(d)).get('type', 'reg') in ['ccg', 'cct', 'cfp'])
         // Season Opener +15%: moneyline singles on the game the commissioner set as the opener.
         || (d.boost == 1.15 && d.market == 'ml' && L.get('opener', {}).get('season', 0) == L.season && d.gameId == L.get('opener', {}).get('gameId', ''));
     }
@@ -149,6 +170,7 @@ service cloud.firestore {
       let t = u.teamId;
       // Spectators (signed-up accounts with no team, t == '') bet like everyone else; own-team limits just don't apply.
       return baseWager(d, L) && validBoost(d, L) && ((d.market == 'future' && validFuture(d, L, t))
+        || (d.market == 'tierfut' && validTierFuture(d, L, t))
         || (d.market == 'wins' && validWins(d, L, t))
         || (d.market == 'parlay' && validParlay(d, L, t))
         || (d.market != 'future' && d.market != 'wins' && d.market != 'parlay' && validGameWager(d, t, L)));
@@ -194,8 +216,8 @@ service cloud.firestore {
       allow update: if isCommish() || validCashOut() || validCancel();
       allow delete: if isCommish() || (signedIn() && resource.data.uid == request.auth.uid && resource.data.status == 'open'
         && league().bettingOpen == true
-        && (((resource.data.market == 'future' || resource.data.market == 'wins') && league().phase == 'Regular Season')
-          || (resource.data.market != 'future' && resource.data.market != 'wins' && resource.data.market != 'parlay' && gameOf(resource.data.gameId).get('homeScore', null) == null)));
+        && (((resource.data.market == 'future' || resource.data.market == 'wins' || resource.data.market == 'tierfut') && league().phase == 'Regular Season')
+          || (resource.data.market != 'future' && resource.data.market != 'wins' && resource.data.market != 'tierfut' && resource.data.market != 'parlay' && gameOf(resource.data.gameId).get('homeScore', null) == null)));
     }
 
     // Kickoff invites: a coach in a user game proposes 1-3 future times for a game this week or next;
@@ -215,7 +237,9 @@ service cloud.firestore {
         && (d.times.size() < 3 || (d.times[2] is number && d.times[2] > now))
         && g.season == L.season && g.get('homeScore', null) == null && d.week == g.week && d.season == g.season
         && ((L.phase == 'Regular Season' && (g.week == L.week || g.week == L.week + 1))
-          || (L.phase == 'Conference Championship' && g.get('type', 'reg') == 'ccg' && g.week == L.week))
+          || (L.phase == 'Conference Championship' && g.get('type', 'reg') == 'ccg' && g.week == L.week)
+          || (L.phase == 'Conference Championship' && g.get('type', 'reg') == 'cct')
+          || (L.phase == 'Postseason' && g.get('type', 'reg') in ['cfp', 'bowl']))
         && (me.teamId == g.home || me.teamId == g.away)
         && d.to != '' && d.to == get(/databases/$(database)/documents/teams/$(oppTeam)).data.uid;
     }
@@ -228,6 +252,11 @@ service cloud.firestore {
           && ((n.status == 'accepted' && n.time in o.times) || n.status == 'declined'))
         || (o.status == 'pending' && request.auth.uid == o.from && ch.hasOnly(['status', 'respondedAt', 'upd']) && n.status == 'cancelled')
         || (o.status == 'accepted' && (request.auth.uid == o.to || request.auth.uid == o.from) && ch.hasOnly(['status', 'respondedAt', 'upd']) && n.status == 'cancelled'));
+    }
+    // Screenshot imports: the commissioner's uploaded pictures (schedules, rosters, team ratings, scores, stat leaders)
+    // and what the bot read from them. Only he can see or change them; the bot writes with its service account.
+    match /imports/{id} {
+      allow read, write: if isCommish();
     }
     match /invites/{id} {
       allow read: if true;

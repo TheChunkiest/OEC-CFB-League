@@ -1,7 +1,7 @@
 // Shared data layer + league math for the OEC CFB League Hub.
 import { firebaseConfig } from './firebase-config.js';
 import { lookupColor, lookupColor2 } from './programs.js?v=5';
-import { lookupProgram, lookupAbbr } from './programs.js?v=5';
+import { lookupProgram, lookupAbbr, PROGRAMS } from './programs.js?v=5';
 
 export const $ = s => document.querySelector(s);
 export const $$ = s => [...document.querySelectorAll(s)];
@@ -13,13 +13,15 @@ export const PHASES = { PRE: 'Offseason', REG: 'Regular Season', CCG: 'Conferenc
 // the next season is published.
 export const PHASE_NAME = { [PHASES.PRE]: 'Postseason', [PHASES.REG]: 'Regular Season', [PHASES.CCG]: 'League Title', [PHASES.POST]: 'Bowl Season' };
 // Preseason is cosmetic: the same stored phase as Postseason, flagged by league.pre once the commissioner moves the league on.
-export const phaseName = (L = D.league) => L.phase === PHASES.PRE && L.pre ? 'Preseason' : PHASE_NAME[L.phase] || L.phase;
+// Tiered seasons: conference title games replace the League Title week, then the playoff and bowls.
+export const PHASE_NAME_TIERED = { [PHASES.CCG]: 'Conference Titles', [PHASES.POST]: 'Playoff & Bowls' };
+export const phaseName = (L = D.league) => L.phase === PHASES.PRE && L.pre ? 'Preseason' : (tiered(L.season) && PHASE_NAME_TIERED[L.phase]) || PHASE_NAME[L.phase] || L.phase;
 
 export const DEMO = !firebaseConfig || !firebaseConfig.apiKey || /PASTE|YOUR/i.test(firebaseConfig.apiKey);
 const FBV = '10.12.2';
 let fb = null;
 
-export const D = { league: {}, recruiting: { class: '', rows: [] }, teams: [], games: [], users: [], wagers: [], gotw: [], history: [], ballots: [], invites: [], picks: [], challenges: [] };
+export const D = { league: {}, recruiting: { class: '', rows: [] }, teams: [], games: [], users: [], wagers: [], gotw: [], history: [], ballots: [], invites: [], picks: [], challenges: [], draft: [] };
 const COLS = ['teams', 'games', 'users', 'wagers', 'gotw', 'history', 'invites'];
 
 export function defaultLeague() {
@@ -60,8 +62,16 @@ export async function loadAll() {
   clearCache();
   if (DEMO) {
     if (!demoLoaded) {
-      const saved = sessionStorage.getItem('oecDemo');
-      Object.assign(D, saved ? JSON.parse(saved) : await (await fetch('demo.json?v=' + Date.now())).json());
+      // Demo data sets: the default (demo.json) or another one picked with ?demo=<name> (demo-<name>.json).
+      const want = new URLSearchParams(location.search).get('demo');
+      if (want != null && want !== (sessionStorage.getItem('oecDemoSet') || '')) { sessionStorage.removeItem('oecDemo'); sessionStorage.setItem('oecDemoSet', want); }
+      const set = sessionStorage.getItem('oecDemoSet') || '', saved = sessionStorage.getItem('oecDemo');
+      Object.assign(D, saved ? JSON.parse(saved) : await (await fetch((set ? 'demo-' + set.replace(/[^a-z0-9-]/gi, '') : 'demo') + '.json?v=' + Date.now())).json());
+      if (!D.draft) D.draft = [];
+      // Demo data can give draft times relative to now (minutes), so a preview always shows a live clock.
+      const now = Date.now();
+      if (D.league && D.league.draft && D.league.draft.startRel != null) { D.league.draft.start = now + D.league.draft.startRel * 60e3; delete D.league.draft.startRel; }
+      D.draft.forEach(p => { if (p.atRel != null) { p.at = now + p.atRel * 60e3; delete p.atRel; } });
       if (!D.invites) D.invites = [];
       demoLoaded = true;
     }
@@ -94,7 +104,7 @@ const withMine = (c, list) => {
   m.forEach((v, id) => { if (v.exp < now) m.delete(id); else byId.set(id, v.doc); });
   return [...byId.values()].filter(live1);
 };
-let unsubs = [], liveSeason = null;
+let unsubs = [], liveSeason = null, liveDraft = null;
 // Load diagnostics, shown on the hidden #debug page.
 export const DIAG = { step: 'start', cache: '', snapT: 0, snapSeason: 0, snapCounts: {}, live: {}, errors: [] };
 async function startListeners() {
@@ -123,9 +133,14 @@ async function startListeners() {
   watch(fs.doc(db, 'meta', 'league'), s => {
     D.league = Object.assign(defaultLeague(), s.exists() ? s.data() : {});
     if (liveSeason != null && D.league.season !== liveSeason) { live = startListeners(); }   // new season published: re-subscribe
+    else if (liveSeason != null && (D.league.draft?.season ?? null) !== liveDraft) { live = startListeners(); }   // team draft set up
   }, 'league');
   await first[0];
   const season = liveSeason = D.league.season;
+  liveDraft = D.league.draft?.season ?? null;
+  // Team draft picks (restart only): read only while a draft is set up.
+  if (liveDraft != null) watch(fs.query(fs.collection(db, 'draft'), fs.where('season', '==', liveDraft)), s => { D.draft = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(live1); }, 'draft');
+  else D.draft = [];
   watch(fs.doc(db, 'meta', 'recruiting'), s => { D.recruiting = s.exists() ? s.data() : { class: '', rows: [] }; }, 'recruiting');
   let snap = null;
   DIAG.step = 'season.json';
@@ -296,6 +311,16 @@ export function pickFacts(id, season = D.league.season) {
   }
   return out;
 }
+// Screenshot imports (Commissioner Tools): the commissioner's uploaded pictures and what the bot read from them.
+// Only he can read them (firestore.rules); they never go into season.json. Calls back with the list on every change.
+let _impUnsub = null;
+export async function watchImports(cb) {
+  if (DEMO) { D.imports = D.imports || []; cb(D.imports); return () => {}; }
+  const { fs, db } = await fbInit();
+  if (_impUnsub) _impUnsub();
+  _impUnsub = fs.onSnapshot(fs.collection(db, 'imports'), snap => { D.imports = snap.docs.map(d => ({ ...d.data(), id: d.id })); cb(D.imports); }, err => console.error('imports', err));
+  return _impUnsub;
+}
 export async function loadBallots(all) {
   if (DEMO) return D.ballots;
   const { fs, db } = await fbInit();
@@ -357,8 +382,13 @@ export function refreshProfile() { setProfile(); }
 export const team = id => {
   const t = D.teams.find(x => x.id === id);
   if (t) { if (!t.abbr) t.abbr = lookupAbbr(t.name) || t.name; return t; }   // missing abbreviation: use the common one
+  const p = progById(id);
+  if (p) return { id, name: p.name, abbr: p.abbr || p.name, conf: fbsConf(id), div: '', coach: '', color: p.color || '', cpu: true };
   return { id, name: id || '?', abbr: id, conf: '', div: '', coach: '', color: '' };
 };
+// CPU opponents don't need a team doc: a game can name any FBS program by its id (the slug of its name).
+let _progIds = null;
+export const progById = id => { if (!id) return null; if (!_progIds) { _progIds = {}; Object.values(PROGRAMS).forEach(p => { if (!p.alias) _progIds[String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')] = p; }); } return _progIds[id] || null; };
 export const mascotOf = t => (t && (t.mascot || lookupProgram(t.name)?.mascot)) || '';
 // Variety for generated text: after a team's first mention, some later mentions become its mascot
 // ("beat Purdue" → "beat the Boilermakers", "Purdue's defense" → "the Boilermakers' defense").
@@ -393,11 +423,37 @@ export const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.m
 export function plateColors(t) { const c = teamColor(t), c2 = teamColor2(t); return { bg: c, ink: contrast(c, c2) >= 2.4 ? c2 : plateInk(c), stripe: c2 }; }
 export function plateCss(t) { const p = plateColors(t); return `background-color:${esc(p.bg)};color:${esc(p.ink)};--p2:${esc(p.stripe)}`; }
 export const isUserTeam = t => !!(t && t.coach && t.coach.trim() && t.coach.trim().toUpperCase() !== 'CPU');
-export const leagueTeams = () => D.teams.filter(t => t.conf === D.league.conference);
+/* ---------- Tiered conferences (Season 5 restart) ----------
+   league.tiers = { from: <season key>, list: [{ t: 1, conf: 'ACC' }, …] } in tier order. From that season on the league is
+   four conferences of four coaches, one per tier (promotion and relegation between them each season). Earlier seasons
+   stay one conference (league.conference). Only coaches' teams are listed in standings; their CPU games still count
+   toward records. */
+export const TIER_DEFAULT = [{ t: 1, conf: 'ACC' }, { t: 2, conf: 'Big 12' }, { t: 3, conf: 'SEC' }, { t: 4, conf: 'Big Ten' }];
+export const tiered = (s = D.league.season) => !!(D.league.tiers && D.league.tiers.from != null && +s >= +D.league.tiers.from);
+export const tierList = () => (D.league.tiers && Array.isArray(D.league.tiers.list) && D.league.tiers.list.length ? D.league.tiers.list : TIER_DEFAULT);
+export const tierOfConf = c => tierList().find(x => x.conf === c) || null;
+export const tierOfTeam = t => (t && isUserTeam(t) ? tierOfConf(t.conf) : null);
+// A finalized tiered season keeps its own lineup (History confs: team id → tier conference), because promotion,
+// relegation and job changes move teams between conferences afterwards.
+export const pastConfs = s => s !== D.league.season ? (D.history.find(h => h.season === s)?.confs || null) : null;
+export const leagueTeams = (s = D.league.season) => {
+  if (!tiered(s)) return D.teams.filter(t => t.conf === D.league.conference);
+  const pc = pastConfs(s); if (pc) return Object.entries(pc).map(([id, conf]) => ({ ...team(id), id, conf }));
+  return D.teams.filter(t => isUserTeam(t) && tierOfConf(t.conf));
+};
 export const userTeams = () => leagueTeams().filter(isUserTeam);
 export const played = g => g.homeScore != null && g.awayScore != null && g.homeScore !== '' && g.awayScore !== '';
 export const seasonGames = (s = D.league.season) => D.games.filter(g => g.season === s);
-export const isConfGame = g => team(g.home).conf === D.league.conference && team(g.away).conf === D.league.conference;
+// Every FBS team's conference from the in-game realignment: league.fbs = { season, confs: { ACC: [ids], ... } }.
+// It holds from that season on, until the next one is saved. s = null: the latest lineup.
+export const fbsConf = (id, s = null) => {
+  const F = D.league && D.league.fbs; if (!F || !F.confs || !id || (s != null && F.season != null && s < F.season)) return '';
+  for (const c in F.confs) if ((F.confs[c] || []).includes(id)) return c; return '';
+};
+export const isConfGame = g => {
+  if (tiered(g.season)) { if (g.cg != null) return !!g.cg; const h = team(g.home).conf; if (h && tierOfConf(h) && h === team(g.away).conf) return true; const f = fbsConf(g.home, g.season); return !!f && f === fbsConf(g.away, g.season); }
+  return team(g.home).conf === D.league.conference && team(g.away).conf === D.league.conference;
+};
 // One spelling per coach: "chunky", "Chunky " and "Chunky" are the same person everywhere (records, head-to-head,
 // pages). The account name wins, then the name on a team.
 let _cKey = '', _cMap = {};
@@ -408,6 +464,12 @@ export const canonCoach = n => {
   return _cMap[raw.toLowerCase()] || raw;
 };
 export const coachOf = (g, side) => canonCoach(g[side + 'Coach'] || team(g[side]).coach || 'CPU');
+// A game between two coaches (no CPU team on either side). Only these get betting lines and accolades.
+export const isUU = g => !!g && coachOf(g, 'home') !== 'CPU' && coachOf(g, 'away') !== 'CPU';
+// Postseason game types in tiered seasons: 'cct' conference title game, 'cfp' playoff game (round 1-4), 'bowl'.
+export const CFP_ROUNDS = ['', 'CFP First Round', 'CFP Quarterfinal', 'CFP Semifinal', 'National Championship'];
+export const isPost = g => !!g && (g.type || 'reg') !== 'reg';
+export const postName = g => g.type === 'cct' ? 'Conference Title' : g.type === 'cfp' ? (CFP_ROUNDS[+g.round] || 'College Football Playoff') : g.type === 'bowl' ? (g.note || 'Bowl Game') : g.type === 'ccg' ? 'League Title' : '';
 /* ---------- Playbooks ---------- */
 // team.pb = { "<season>": { off, def, coach } }. A playbook carries into later seasons until it's changed,
 // as long as the same coach still runs the team. Changes are only allowed in the Postseason or Offseason
@@ -447,6 +509,16 @@ export const seasonNum = (y = D.league.season) => y - (D.league.firstSeason || 2
 // The week after the regular season is "League Title" and anything after it is "Bowl Season": never "Week 14/15".
 export function wkName(w, season = D.league.season) {
   w = +w; const gs = D.games.filter(g => g.season === season && g.week === w);
+  if (tiered(season)) {
+    if (gs.some(g => g.type === 'cct')) return 'Conference Titles';
+    const cfp = gs.filter(g => g.type === 'cfp');
+    if (cfp.length && gs.every(g => g.type === 'cfp' || g.type === 'bowl')) return CFP_ROUNDS[Math.max(...cfp.map(g => +g.round || 1))] || 'Playoff';
+    if (gs.length && gs.every(g => g.type === 'bowl')) return 'Bowl Season';
+    const ct = D.games.find(g => g.season === season && g.type === 'cct'), tw = ct ? ct.week : season === D.league.season && D.league.finalWeek ? D.league.finalWeek + 1 : null;
+    if (tw != null && w === tw) return 'Conference Titles';
+    if (tw != null && w > tw) return 'Playoff & Bowls';
+    return 'Week ' + w;
+  }
   if (gs.some(g => g.type === 'ccg')) return 'League Title';
   if (gs.length && gs.every(g => g.type === 'bowl')) return 'Bowl Season';
   const c = D.games.find(g => g.season === season && g.type === 'ccg');
@@ -458,16 +530,16 @@ export function wkName(w, season = D.league.season) {
 // Short form for tight spots: "Wk 6", but still "League Title" / "Bowl Season".
 export const wkShort = (w, season) => { const n = wkName(w, season); return n.startsWith('Week ') ? 'Wk ' + w : n; };
 // A game's week: by its type first, so a title game or bowl reads right even in an odd week slot.
-export const wkOf = g => g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? 'Bowl Season' : wkName(g.week, g.season);
+export const wkOf = g => tiered(g.season) && isPost(g) ? postName(g) : g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? 'Bowl Season' : wkName(g.week, g.season);
 // The week the league is in. In the postseason that's bowl season, the week after the title game, even before the
 // commissioner's next load has moved league.week on.
 export function curWeek(L = D.league) {
   if (L.phase !== PHASES.POST) return L.week;
-  const c = D.games.find(g => g.season === L.season && g.type === 'ccg');
+  const c = D.games.find(g => g.season === L.season && (g.type === 'ccg' || g.type === 'cct'));
   return c ? Math.max(L.week, c.week + 1) : L.week;
 }
-export const gWeek = g => g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkName(g.week, g.season);
-export const weekLabel = (L = D.league) => L.phase === PHASES.CCG ? 'League Title' : L.phase === PHASES.POST ? 'Bowl Season' : L.phase === PHASES.PRE ? (L.pre ? 'Preseason' : 'Postseason') : wkName(L.week, L.season);
+export const gWeek = g => tiered(g.season) && isPost(g) ? postName(g) : g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkName(g.week, g.season);
+export const weekLabel = (L = D.league) => tiered(L.season) && PHASE_NAME_TIERED[L.phase] ? PHASE_NAME_TIERED[L.phase] : L.phase === PHASES.CCG ? 'League Title' : L.phase === PHASES.POST ? 'Bowl Season' : L.phase === PHASES.PRE ? (L.pre ? 'Preseason' : 'Postseason') : wkName(L.week, L.season);
 /* ---- Top 25: league.polls = { "2028_10": [{ id, r }, ...] } — the poll in effect entering that week ---- */
 export function pollFor(season = D.league.season, week = curWeek()) {
   const P = D.league.polls || {}; let best = null, bw = -Infinity;
@@ -505,6 +577,8 @@ function american(p) {
   const q = clamp(p + 0.0225, 0.015, 0.985);
   return q >= 0.5 ? -Math.max(100, round5(100 * q / (1 - q))) : Math.max(100, round5(100 * (1 - q) / q));
 }
+// Strength of a CPU opponent in a tiered season (team overall).
+export const CPU_OVR = 78;
 function baseRating(t, season) {
   const ovr = +t.ovr || 72, ce = coachEdge(seasonCoach(t, season), season) / 2;
   return { o: ((+t.off || ovr) - BASE) * SCALE + ce, d: ((+t.def || ovr) - BASE) * SCALE + ce, perf: [], perfT: [] };
@@ -539,10 +613,14 @@ function expect(H, A, neutral) {
 // Team strength after replaying every result in `season` with week < upto.
 export function ratings(season, upto) {
   return cached(`r|${season}|${upto}`, () => {
-    const R = {};
+    const R = {}, tr = tiered(season);
     D.teams.forEach(t => R[t.id] = baseRating(t, season));
+    // Tiered seasons: coaches' teams also learn from their CPU games. Every CPU opponent counts as a fixed-strength
+    // team (CPU_OVR, the weakest teams left in the tier conferences) and is never updated itself.
+    const cpuR = () => ({ o: (CPU_OVR - BASE) * SCALE, d: (CPU_OVR - BASE) * SCALE, perf: [], perfT: [], cpu: true });
+    const rOf = id => { if (!tr) return R[id]; const t = D.teams.find(x => x.id === id); return t && tierOfTeam(t) ? R[id] : (R['cpu:' + id] || (R['cpu:' + id] = cpuR())); };
     D.games.filter(g => g.season === season && played(g) && !g.forfeit && g.week < upto).sort((a, b) => a.week - b.week).forEach(g => {
-      const H = R[g.home], A = R[g.away]; if (!H || !A) return;
+      const H = rOf(g.home), A = rOf(g.away); if (!H || !A) return;
       const e = expect(H, A, g.neutral);
       // Scores as the game was actually played: if the broadcast showed the margin was flattered (garbage time,
       // a fluky return TD...), half of that is taken back. The total stays the same.
@@ -551,7 +629,7 @@ export function ratings(season, upto) {
       const mv = (hs - as) - (e.h - e.a);
       H.perf.push({ week: g.week, v: mv }); A.perf.push({ week: g.week, v: -mv });
       const tv = (+g.homeScore + +g.awayScore) - (e.h + e.a); H.perfT.push({ week: g.week, v: tv }); A.perfT.push({ week: g.week, v: tv });
-      H.o += K * eh; A.d -= K * eh; A.o += K * ea; H.d -= K * ea;
+      if (!H.cpu) { H.o += K * eh; H.d -= K * ea; } if (!A.cpu) { A.d -= K * eh; A.o += K * ea; }
     });
     return R;
   });
@@ -613,23 +691,26 @@ export function calib() {
     const G = D.games.filter(g => played(g) && !g.forfeit && g.lines && g.lines.spread != null && g.lines.pHome != null);
     const X = G.map(g => { const l = g.lines; return { am: +g.homeScore - +g.awayScore, at: +g.homeScore + +g.awayScore,
       mr: l.mr ?? marginOf(l), tr: l.tr ?? (l.total != null ? +l.total : null), hn: g.neutral ? 0 : 1 }; });
-    const n = X.length; if (!n) return { b: 1, h: 0, t: 0, sig: SIG, sigT: SIG_T, n: 0, measured: null };
+    const n0 = X.length; if (!n0) return { b: 1, h: 0, t: 0, sig: SIG, sigT: SIG_T, n: 0, measured: null };
+    // Games since the tiered restart count 3 times: same game and sliders as before, but new teams and coaches.
+    G.forEach((g, i) => { X[i].wt = tiered(g.season) ? 3 : 1; });
+    const n = X.reduce((a, x) => a + x.wt, 0);
     // Least squares am = b*mr + h*hn, then shrink.
     let sxx = 0, sxh = 0, shh = 0, sxy = 0, shy = 0;
-    X.forEach(x => { sxx += x.mr * x.mr; sxh += x.mr * x.hn; shh += x.hn; sxy += x.mr * x.am; shy += x.hn * x.am; });
+    X.forEach(x => { const w0 = x.wt; sxx += w0 * x.mr * x.mr; sxh += w0 * x.mr * x.hn; shh += w0 * x.hn; sxy += w0 * x.mr * x.am; shy += w0 * x.hn * x.am; });
     const det = sxx * shh - sxh * sxh;
     let b = 1, h = 0;
     if (det > 1e-6) { b = (sxy * shh - shy * sxh) / det; h = (sxx * shy - sxh * sxy) / det; } else if (sxx > 0) b = sxy / sxx;
-    const w = n / (n + PRIOR), nh = X.filter(x => x.hn).length;
+    const w = n / (n + PRIOR), nh = X.reduce((a, x) => a + (x.hn ? x.wt : 0), 0);
     b = clamp(1 + (b - 1) * w, 0.85, 1.3); h = clamp(h * nh / (nh + PRIOR), -4, 4);
-    const XT = X.filter(x => x.tr != null), nt = XT.length;
-    const t = nt ? clamp(XT.reduce((a, x) => a + x.at - x.tr, 0) / nt * nt / (nt + PRIOR), -6, 6) : 0;
-    const v = X.reduce((a, x) => a + (x.am - b * x.mr - h * x.hn) ** 2, 0) / n;
+    const XT = X.filter(x => x.tr != null), nt = XT.reduce((a, x) => a + x.wt, 0);
+    const t = nt ? clamp(XT.reduce((a, x) => a + x.wt * (x.at - x.tr), 0) / nt * nt / (nt + PRIOR), -6, 6) : 0;
+    const v = X.reduce((a, x) => a + x.wt * (x.am - b * x.mr - h * x.hn) ** 2, 0) / n;
     const sig = clamp(Math.sqrt((n * v + PRIOR * SIG * SIG) / (n + PRIOR)), 14, 26);
-    const vT = nt ? XT.reduce((a, x) => a + (x.at - x.tr - t) ** 2, 0) / nt : SIG_T * SIG_T;
+    const vT = nt ? XT.reduce((a, x) => a + x.wt * (x.at - x.tr - t) ** 2, 0) / nt : SIG_T * SIG_T;
     const sigT = clamp(Math.sqrt((nt * vT + PRIOR * SIG_T * SIG_T) / (nt + PRIOR)), 11, 22);
     const r1 = x => Math.round(x * 100) / 100;
-    return { b: r1(b), h: r1(h), t: r1(t), sig: r1(sig), sigT: r1(sigT), n, measured: Math.round(Math.sqrt(X.reduce((a, x) => a + (x.am - x.mr) ** 2, 0) / n) * 10) / 10 };
+    return { b: r1(b), h: r1(h), t: r1(t), sig: r1(sig), sigT: r1(sigT), n, measured: Math.round(Math.sqrt(X.reduce((a, x) => a + (x.am - x.mr) ** 2, 0) / n0) * 10) / 10, n: n0 };
   });
 }
 export const marginSwing = () => { const c = calib(); return { sig: Math.round(c.sig * 10) / 10, measured: c.measured, n: c.n }; };
@@ -700,6 +781,7 @@ export const nowUpto = () => D.league.phase === PHASES.REG ? D.league.week + 1 :
 // Ratings used to price a game: for unplayed games in the current season, every result entered so far.
 const priceUpto = g => g.season === D.league.season && !played(g) ? Math.max(g.week, nowUpto() === 999 ? g.week : nowUpto()) : g.week;
 export function lineOf(g) {
+  if (tiered(g.season) && !isUU(g)) return null;   // betting is only on games between two coaches
   if (g.lines && g.lines.spread != null) return { ...g.lines, pHome: g.lines.pHome ?? Phi(-g.lines.spread / SIG), ...(DEMO && !g.lines.alt && !played(g) && altWanted(g, D.league.week) ? { alt: altLadder({ pHome: Phi(-g.lines.spread / SIG), ...g.lines }) } : {}) };
   return lineFrom(ratings(g.season, priceUpto(g)), g);
 }
@@ -708,14 +790,18 @@ export function freshLine(g) { const l = lineFrom(ratings(g.season, priceUpto(g)
 /* ---------------- Records & standings ---------------- */
 export function records(season, upto = Infinity) {
   return cached(`rec|${season}|${upto}`, () => {
-    const rows = {};
-    D.teams.forEach(t => rows[t.id] = { id: t.id, w: 0, l: 0, cw: 0, cl: 0, pf: 0, pa: 0, last: [] });
+    const rows = {}, row = id => rows[id] || (rows[id] = { id, w: 0, l: 0, cw: 0, cl: 0, uw: 0, ul: 0, pf: 0, pa: 0, upf: 0, upa: 0, last: [] });
+    D.teams.forEach(t => row(t.id));
+    // Tiered seasons also count games against CPU opponents that have no team doc. uw/ul = record against coaches.
+    const tr = tiered(season);
     D.games.filter(g => g.season === season && played(g) && g.week < upto).sort((a, b) => a.week - b.week).forEach(g => {
-      const h = rows[g.home], a = rows[g.away]; if (!h || !a) return;
+      if (!tr && (!rows[g.home] || !rows[g.away])) return;
+      const h = row(g.home), a = row(g.away);
       if (!g.forfeit) { h.pf += +g.homeScore; h.pa += +g.awayScore; a.pf += +g.awayScore; a.pa += +g.homeScore; }
       const hw = +g.homeScore > +g.awayScore, win = hw ? h : a, lose = hw ? a : h;
       win.w++; lose.l++; win.last.push('W'); lose.last.push('L');
       if ((g.type || 'reg') === 'reg' && isConfGame(g)) { win.cw++; lose.cl++; }
+      if (isUU(g)) { win.uw++; lose.ul++; if (!g.forfeit) { h.upf += +g.homeScore; h.upa += +g.awayScore; a.upf += +g.awayScore; a.upa += +g.homeScore; } }
     });
     return rows;
   });
@@ -741,12 +827,14 @@ export function orderGroup(ids, season) {
 // = one big conference with no divisions). A season with nothing saved uses the teams' current Div fields.
 export function divOf(t, season = D.league.season) {
   if (!t) return '';
+  if (tiered(season)) return tierOfConf(t.conf) ? t.conf : '';
   const a = (D.league.align || {})[season];
   if (!a) return t.div || '';
   if (a._one) return '';                          // that season was one big conference
   return t.id in a ? (a[t.id] || '') : (t.div || '');   // a team added after the season started uses its Div
 }
 export function divisions(season = D.league.season) {
+  if (tiered(season)) return tierList().map(x => x.conf);
   const divs = [...new Set(leagueTeams().map(t => divOf(t, season)))];
   return divs.length > 1 && divs.every(Boolean) ? divs.sort() : [''];
 }
@@ -759,7 +847,7 @@ export const oneConference = (season = D.league.season) => divisions(season).len
    future games, so a tie that reaches it counts as "could go either way". */
 export function raceSim(d, picks = {}, season = D.league.season) {
   const L = D.league;
-  if (L.phase !== PHASES.REG || season !== L.season) return null;
+  if (L.phase !== PHASES.REG || season !== L.season || tiered(season)) return null;
   const divs = divisions(season), K = divs.length > 1 ? 1 : 2, reg = g => g.season === season && (g.type || 'reg') === 'reg';
   const ids = leagueTeams().filter(t => !d || divOf(t, season) === d).map(t => t.id), m = ids.length, ix = {};
   ids.forEach((id, i) => ix[id] = i);
@@ -872,7 +960,7 @@ export function raceSim(d, picks = {}, season = D.league.season) {
 export function clinchScenarios(season = D.league.season) {
   const L = D.league;
   return cached(`clinch|${season}|${L.week}|${L.phase}`, () => {
-    if (L.phase !== PHASES.REG || season !== L.season) return [];
+    if (L.phase !== PHASES.REG || season !== L.season || tiered(season)) return [];
     const lt = leagueTeams(), divs = divisions(season), K = divs.length > 1 ? 1 : 2;
     const reg = g => g.season === season && (g.type || 'reg') === 'reg';
     return divs.map(d => {
@@ -950,8 +1038,244 @@ export function clinchScenarios(season = D.league.season) {
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 // force: { gameId: true (home wins) | false (away wins) } to ask "what if" for one game.
+/* ---------- Tiered seasons: odds, champions, tier zones, seeding and the team draft ---------- */
+// Chance a coach's team beats a CPU team. The CPU teams left in the tier conferences are their weakest ones, so a
+// coach is usually favored; a better team and a coach with a better career record against users push it up.
+function cpuWinP(t, g) {
+  const ovr = +t.ovr || 80, cp = coachPct(t.coach);
+  return clamp(0.66 + (ovr - 80) * 0.02 + (cp - 0.5) * 0.4 + (g && !g.neutral ? (g.home === t.id ? 0.03 : -0.03) : 0), 0.4, 0.95);
+}
+// A coach's career win % in user vs user games, pulled toward .500 by 3 imaginary wins and 3 losses so a short record
+// doesn't swing it (the odds models' measure of coach skill; coach ratings were retired with the Season 5 restart).
+const coachPctMap = () => cached('cpct|' + D.games.length + '|' + D.games.filter(played).length, () => { const m = {};
+  D.games.filter(g => played(g) && !g.forfeit && isUU(g)).forEach(g => { const hw = +g.homeScore > +g.awayScore;
+    [[coachOf(g, 'home'), hw], [coachOf(g, 'away'), !hw]].forEach(([c, w]) => { const k = String(c).toLowerCase(), r = m[k] || (m[k] = { w: 0, l: 0 }); w ? r.w++ : r.l++; }); });
+  return m; });
+export const coachPct = name => { const r = coachPctMap()[String(name || '').toLowerCase()]; return r ? (r.w + 3) / (r.w + r.l + 6) : 0.5; };
+const cfpRoundP = t => clamp(0.48 + (coachPct(t.coach) - 0.5) * 0.6 + ((+t.ovr || 80) - 84) * 0.015, 0.25, 0.75);
+// Same shape as simulate(): expW, likely record, divPct = reaches its conference title game, ccgPct = Tier Champion
+// (wins the conference title game), cfpPct = makes the playoff, titlePct = league champion (goes furthest).
+function simTiered(season, upto, n, force) {
+  const R = ratings(season, upto), lt = leagueTeams(season), ids = lt.map(t => t.id), set = new Set(ids);
+  const games = D.games.filter(g => g.season === season && (g.type || 'reg') === 'reg' && (set.has(g.home) || set.has(g.away)));
+  const fixed = [], sims = [];
+  games.forEach(g => {
+    if (played(g) && g.week < upto) { fixed.push(g); return; }
+    const uu = set.has(g.home) && set.has(g.away);
+    sims.push({ g, p: uu ? (lineFrom(R, g)?.pHome ?? 0.5) : set.has(g.home) ? cpuWinP(team(g.home), g) : 1 - cpuWinP(team(g.away), g) });
+  });
+  const gp = {}; ids.forEach(id => gp[id] = 0); games.forEach(g => { if (g.home in gp) gp[g.home]++; if (g.away in gp) gp[g.away]++; });
+  const out = {}; ids.forEach(id => out[id] = { w: 0, div: 0, ccg: 0, cfp: 0, title: 0, tier: 0, dist: new Array(30).fill(0) });
+  const rand = rng(season * 1009 + upto * 7 + 29), byConf = tierList().map(x => lt.filter(t => t.conf === x.conf).map(t => t.id));
+  const cpuLossDist = [0.12, 0.33, 0.33, 0.22];
+  for (let s = 0; s < n; s++) {
+    const W = {}, Lo = {}, CW = {}, CL = {}, H = {};
+    ids.forEach(id => { W[id] = 0; Lo[id] = 0; CW[id] = 0; CL[id] = 0; });
+    const apply = (g, homeWon) => {
+      const w = homeWon ? g.home : g.away, l = homeWon ? g.away : g.home, cg = isConfGame(g);
+      if (w in W) { W[w]++; if (cg) CW[w]++; } if (l in W) { Lo[l]++; if (cg) CL[l]++; }
+      if (w in W && l in W) H[w + '|' + l] = (H[w + '|' + l] || 0) + 1;
+    };
+    fixed.forEach(g => apply(g, +g.homeScore > +g.awayScore));
+    sims.forEach(x => apply(x.g, force && x.g.id in force ? force[x.g.id] : rand() < x.p));
+    const tie = {}; ids.forEach(id => tie[id] = rand());
+    const champs = [];
+    byConf.forEach(grp => {
+      if (!grp.length) return;
+      const o = grp.slice().sort((a, b) => pctOf(CW[b], CL[b]) - pctOf(CW[a], CL[a]) || ((H[b + '|' + a] || 0) - (H[a + '|' + b] || 0)) || W[b] - W[a] || tie[b] - tie[a]);
+      // The best CPU team in the conference, as conference losses.
+      let r = rand(), cl = 0; while (cl < cpuLossDist.length - 1 && r > cpuLossDist[cl]) { r -= cpuLossDist[cl]; cl++; }
+      const cpuFirst = rand() < 0.5 ? -1 : 1, lossOf = id => id === 'CPU' ? cl : CL[id];
+      const cand = [o[0], o[1], 'CPU'].filter(Boolean).sort((a, b) => lossOf(a) - lossOf(b) || (a === 'CPU' ? cpuFirst : b === 'CPU' ? -cpuFirst : 0)).slice(0, 2);
+      cand.forEach(id => { if (id !== 'CPU') out[id].div++; });
+      let ch = null;
+      if (cand.length === 2 && cand[0] !== 'CPU' && cand[1] !== 'CPU') ch = rand() < (lineFrom(R, { home: cand[0], away: cand[1], neutral: true })?.pHome ?? 0.5) ? cand[0] : cand[1];
+      else { const u = cand.find(id => id !== 'CPU'); if (u && rand() < cpuWinP(team(u)) - 0.1) ch = u; }
+      if (ch) { out[ch].ccg++; champs.push(ch); }
+      // Tier Champion: the conference champion, else the coach who lost the title game, else the best record.
+      const tw = ch || cand.find(id => id !== 'CPU') || o[0]; if (tw) out[tw].tier++;
+    });
+    // Playoff: conference champions are in; other coaches need an at-large spot (fewer losses, better odds).
+    const lvl = {};
+    ids.forEach(id => {
+      const inCfp = champs.includes(id) || rand() < ([0.95, 0.8, 0.4, 0.1][Lo[id]] || 0);
+      if (inCfp) { out[id].cfp++; let won = 0; while (won < 4 && rand() < cfpRoundP(team(id))) won++; lvl[id] = won === 4 ? 100 : 10 + won * 10; }
+      else lvl[id] = rand() < 0.55 ? 2 : 1;
+    });
+    const best = ids.slice().sort((a, b) => lvl[b] - lvl[a] || pctOf(W[b], Lo[b]) - pctOf(W[a], Lo[a]) || tie[b] - tie[a])[0];
+    if (best) out[best].title++;
+    ids.forEach(id => { out[id].w += W[id]; out[id].dist[W[id]]++; });
+  }
+  const oc = seasonOutcome(season);
+  ids.forEach(id => {
+    const o = out[id], mode = o.dist.indexOf(Math.max(...o.dist));
+    o.expW = o.w / n; o.gp = gp[id]; o.likely = `${mode}-${gp[id] - mode}`;
+    o.divPct = o.div / n; o.ccgPct = o.ccg / n; o.cfpPct = o.cfp / n; o.titlePct = o.title / n; o.tierPct = o.tier / n;
+    const tc = oc.tiers.find(x => x.final && leagueTeams(season).some(t => t.id === id && t.conf === x.conf)); if (tc) o.tierPct = tc.teamId === id ? 1 : 0;
+    if (oc.champ && oc.champ.final) o.titlePct = oc.champ.teamId === id ? 1 : 0;
+  });
+  return out;
+}
+// How far a coach's team went in the postseason: lost/won in each playoff round, or a bowl.
+// 10 lost first round · 15 won it · 20 lost quarterfinal · … · 40 lost the title game · 60 national champion · 2 bowl win · 1 bowl loss.
+const postLevel = (g, id) => {
+  const won = (+g.homeScore > +g.awayScore ? g.home : g.away) === id;
+  if (g.type === 'cfp') { const r = +g.round || 1; return won ? (r === 4 ? 60 : r * 10 + 5) : r * 10; }
+  if (g.type === 'bowl') return won ? 2 : 1;
+  return 0;
+};
+export const LEVEL_NAME = l => l >= 60 ? 'National champion' : l >= 40 ? 'Lost the national title game' : l >= 35 ? 'Won a semifinal' : l >= 30 ? 'Lost in the semifinals' : l >= 25 ? 'Won a quarterfinal' : l >= 20 ? 'Lost in the quarterfinals' : l >= 15 ? 'Won a first-round game' : l >= 10 ? 'Lost in the first round' : l === 2 ? 'Won a bowl' : l === 1 ? 'Lost a bowl' : 'No postseason game yet';
+// Tier Champions and the league champion of a tiered season.
+//  - Tier Champion: the coach who wins his conference title game. If a CPU team wins it (or no coach is in it), the
+//    best-finishing coach in that conference: the one who lost the title game, else conference record, overall
+//    record, then margin of victory in user games.
+//  - League champion: the coach who wins the national title; otherwise the coach who went furthest, then better
+//    record, then bigger margin of victory in user games.
+// `final` says the result can't change any more.
+export function seasonOutcome(season = D.league.season) {
+  const key = `outcome|${season}|${D.league.phase}|${D.league.season}|` + D.games.filter(g => g.season === season && played(g) && isPost(g)).map(g => g.id + g.homeScore + g.awayScore).join(',');
+  return cached(key, () => {
+    if (!tiered(season)) return { tiers: [], champ: null, level: {} };
+    const lt = leagueTeams(season), set = new Set(lt.map(t => t.id)), R = records(season);
+    const over = season < D.league.season || (D.league.phase === PHASES.PRE && D.history.some(h => h.season === season));
+    const post = D.games.filter(g => g.season === season && isPost(g));
+    const level = {}; lt.forEach(t => level[t.id] = 0);
+    post.filter(played).forEach(g => [g.home, g.away].forEach(id => { if (set.has(id)) level[id] = Math.max(level[id], postLevel(g, id)); }));
+    const pct = r => r && r.w + r.l ? r.w / (r.w + r.l) : 0, cpct = r => r && r.cw + r.cl ? r.cw / (r.cw + r.cl) : 0, mov = r => r ? r.upf - r.upa : 0;
+    const tiers = tierList().map(x => {
+      const ids = lt.filter(t => t.conf === x.conf).map(t => t.id);
+      const ct = post.find(g => g.type === 'cct' && (g.conf === x.conf || ids.includes(g.home) || ids.includes(g.away)));
+      let teamId = null, how = '', final = false, confWon = false;
+      if (ct && played(ct)) {
+        const w = +ct.homeScore > +ct.awayScore ? ct.home : ct.away;
+        if (ids.includes(w)) { teamId = w; confWon = true; how = 'Won the conference title game'; }
+        else { const l = w === ct.home ? ct.away : ct.home; if (ids.includes(l)) { teamId = l; how = 'Lost the title game to a CPU team'; } }
+        final = true;
+      }
+      if (!teamId && ids.length) {
+        teamId = ids.slice().sort((a, b) => cpct(R[b]) - cpct(R[a]) || pct(R[b]) - pct(R[a]) || mov(R[b]) - mov(R[a]))[0];
+        how = ct && played(ct) ? 'Best finish (two CPU teams played the title game)' : 'Best conference record so far';
+        final = final || over;
+      }
+      return { ...x, teamId, coach: teamId ? coachOfTeam(teamId, season) : '', how, final, confWon };
+    });
+    const order = lt.map(t => t.id).sort((a, b) => level[b] - level[a] || pct(R[b]) - pct(R[a]) || mov(R[b]) - mov(R[a]));
+    const top = order[0], nat = post.find(g => g.type === 'cfp' && +g.round === 4 && played(g));
+    const champ = top ? { teamId: top, coach: coachOfTeam(top, season), level: level[top], how: level[top] >= 60 ? 'Won the national title' : LEVEL_NAME(level[top]) + (level[top] ? ', the furthest of any coach' : ''), final: !!nat || over } : null;
+    return { tiers, champ, level, order };
+  });
+}
+// The coach a team had in a season (from its games), else its current coach.
+function coachOfTeam(id, season) { const g = D.games.find(x => x.season === season && (x.home === id || x.away === id) && x[(x.home === id ? 'home' : 'away') + 'Coach']); return g ? canonCoach(g[(g.home === id ? 'home' : 'away') + 'Coach']) : team(id).coach || ''; }
+// Promotion and relegation spots (decided Dec 12, 2026): by where each coach finishes in his tier. The top finisher
+// (the Tier Champion once the tier is decided, else the standings leader) moves up a tier, and the last-place coach in
+// the tier's standings moves down. Tier 1 has no promotion spot and the bottom tier no relegation spot. Only those two
+// move. Coach ratings play no part (they only broke ties in the Season 5 seeding).
+export function tierZones(season = D.league.season) {
+  const L = tierList(), oc = seasonOutcome(season);
+  return L.map((x, i) => {
+    const ord = orderGroup(leagueTeams(season).filter(t => t.conf === x.conf).map(t => t.id), season), tc = oc.tiers.find(q => q.conf === x.conf);
+    const top = tc && tc.final && tc.teamId && ord.includes(tc.teamId) ? tc.teamId : ord[0] || null;
+    const rest = ord.filter(id => id !== top), bottom = rest.length ? rest[rest.length - 1] : null;
+    return { ...x, ids: ord, up: i > 0 ? top : null, down: i < L.length - 1 ? bottom : null };
+  });
+}
+// Restart seeding (Season 5): career win % in games against coaches before the restart, ties by more wins; brand-new
+// coaches go last, in the order they joined. league.restart = { coaches: [names], newOrder: [names], order: [names] }.
+export function restartSeeds() {
+  const Rs = D.league.restart || {}, from = D.league.tiers?.from ?? D.league.season + 1;
+  const rec = {};
+  D.games.filter(g => played(g) && g.season < from && isUU(g)).forEach(g => {
+    const hw = +g.homeScore > +g.awayScore;
+    [[coachOf(g, 'home'), hw], [coachOf(g, 'away'), !hw]].forEach(([c, w]) => { const k = c.toLowerCase(), r = rec[k] || (rec[k] = { w: 0, l: 0 }); w ? r.w++ : r.l++; });
+  });
+  const names = (Rs.coaches && Rs.coaches.length ? Rs.coaches : D.users.filter(u => u.teamId || (Rs.newOrder || []).includes(u.name)).map(u => u.name)).map(canonCoach);
+  const newOrder = (Rs.newOrder || []).map(canonCoach);
+  const rows = [...new Set(names)].map(n => { const r = rec[n.toLowerCase()] || { w: 0, l: 0 }; return { coach: n, w: r.w, l: r.l, pct: r.w + r.l ? r.w / (r.w + r.l) : 0, isNew: !(r.w + r.l) || newOrder.includes(n) }; });
+  const old = rows.filter(x => !x.isNew).sort((a, b) => b.pct - a.pct || b.w - a.w || a.coach.localeCompare(b.coach));
+  const fresh = rows.filter(x => x.isNew).sort((a, b) => (newOrder.indexOf(a.coach) + 1 || 99) - (newOrder.indexOf(b.coach) + 1 || 99) || a.coach.localeCompare(b.coach));
+  let out = old.concat(fresh);
+  // A saved order (the commissioner can drag coaches around) wins, as long as it names the same coaches.
+  if (Rs.order && Rs.order.length === out.length && Rs.order.every(n => out.some(x => x.coach.toLowerCase() === String(n).toLowerCase())))
+    out = Rs.order.map(n => out.find(x => x.coach.toLowerCase() === String(n).toLowerCase()));
+  return out.map((x, i) => ({ ...x, seed: i + 1, tier: tierList()[tierIndexOfSeed(i, out.length)] }));
+}
+// Tier sizes stay as even as possible: past an even split, the extra spots go to the lowest tiers first
+// (17 coaches: Tier 4 has 5; 18: Tiers 3 and 4 have 5), so the top of a full tier moves up.
+export function tierSizes(n, k = tierList().length) { const base = Math.floor(n / k), extra = n % k; return Array.from({ length: k }, (_, i) => base + (i >= k - extra ? 1 : 0)); }
+function tierIndexOfSeed(i, n) { const s = tierSizes(n); let acc = 0; for (let t = 0; t < s.length; t++) { acc += s[t]; if (i < acc) return t; } return s.length - 1; }
+// Draft order: the full inverse of the seeding. The lowest seed (the newest coach) picks first, the top seed last.
+export const draftOrderFromSeeds = () => restartSeeds().map(x => x.coach).reverse();
+/* Team draft (restart only). league.draft = { season, start (ms), clock (ms per pick, 1 hour), order: [coach names],
+   status: 'setup' | 'live' | 'done' }. Picks are docs in D.draft: { id: '<season>_<uid>', season, coach, uid, team, at,
+   by } (one per coach; Discord picks are written by the bot). Whose turn it is comes from the picks and the clock:
+   a coach who hasn't picked within the hour is skipped and moved to the end of the order (skipped coaches pick in the
+   order they were skipped); a coach who misses that turn too drops out and must join through an admin. */
+export const DRAFT_CLOCK = 3600e3;
+// ---- Draft pauses: the clock stops overnight (Central time) and whenever an admin pauses it ----
+// league.draft.night = { on, from: 'HH:MM', to: 'HH:MM' } in Central time (e.g. 00:00 → 09:00; a window past midnight
+// is fine); league.draft.pauses = [{ from, to }] in ms, to = null while a commissioner's pause is still on. Coaches can still
+// pick while it's paused; the clock just doesn't run. The bot (league-notifications.yml) works it out the same way.
+const CT_TZ = 'America/Chicago';
+let _ctFmt = null;
+const ctOffset = ms => { _ctFmt = _ctFmt || new Intl.DateTimeFormat('en-US', { timeZone: CT_TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const p = Object.fromEntries(_ctFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000; };
+const ctToMs = (y, m, d, hh, mm) => { let g = Date.UTC(y, m, d, hh, mm); for (let i = 0; i < 3; i++) g = Date.UTC(y, m, d, hh, mm) - ctOffset(g); return g; };
+export function draftPauses(Dr, t, until) {
+  const out = (Dr.pauses || []).filter(p => p && +p.from).map(p => [+p.from, p.to == null ? Infinity : +p.to]).filter(([a, b]) => b > a);
+  const n = Dr.night;
+  if (n && n.on !== false && /^\d\d?:\d\d$/.test(n.from || '') && /^\d\d?:\d\d$/.test(n.to || '') && n.from !== n.to) {
+    const [fh, fm] = n.from.split(':').map(Number), [th, tm] = n.to.split(':').map(Number), wrap = th * 60 + tm <= fh * 60 + fm;
+    const L = new Date(t + ctOffset(t)), days = Math.min(60, Math.ceil((Math.min(until, t + 60 * 864e5) - t) / 864e5) + 1);
+    for (let k = -1; k <= days; k++) { const y = L.getUTCFullYear(), mo = L.getUTCMonth(), d = L.getUTCDate() + k;
+      out.push([ctToMs(y, mo, d, fh, fm), ctToMs(y, mo, d + (wrap ? 1 : 0), th, tm)]); }
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+// t plus ms of running clock (time inside a pause doesn't count).
+export function draftAdd(Dr, t, ms) {
+  let cur = t, left = ms;
+  for (const [a, b] of draftPauses(Dr, t, t + ms + 7 * 864e5)) {
+    if (b <= cur) continue;
+    if (a > cur) { if (cur + left <= a) return cur + left; left -= a - cur; }
+    cur = Math.max(cur, b); if (cur === Infinity) return Infinity;
+  }
+  return cur + left;
+}
+// Running-clock time between two moments.
+const activeBetween = (Dr, a, b) => { let run = 0; let cur = a; for (const [x, y] of draftPauses(Dr, a, b)) { if (y <= cur) continue; if (x >= b) break; if (x > cur) run += x - cur; cur = Math.max(cur, y); if (cur >= b) return run; } return run + Math.max(0, b - cur); };
+// The pause going on at `now` ([from, to]), if any.
+export const draftPausedAt = (Dr, now = Date.now()) => draftPauses(Dr, now - 864e5, now + 2 * 864e5).find(([a, b]) => a <= now && now < b) || null;
+export function draftState(now = Date.now()) {
+  const Dr = D.league.draft; if (!Dr || !Array.isArray(Dr.order) || !Dr.order.length) return null;
+  const clock = +Dr.clock || DRAFT_CLOCK, picks = (D.draft || []).filter(p => p.season === Dr.season && p.team && !p.deleted);
+  const byCoach = {}; picks.forEach(p => { const k = canonCoach(p.coach).toLowerCase(); if (!byCoach[k] || p.at < byCoach[k].at) byCoach[k] = p; });
+  const taken = new Set(), made = [], skipped = [], needsAdmin = [];
+  const queue = Dr.order.map(c => ({ coach: canonCoach(c), turn: 1 }));
+  let t = +Dr.start || 0, clockOn = null;
+  // A closed draft ('done') keeps every pick it had; nobody is on the clock any more.
+  const closed = Dr.status === 'done', live = (Dr.status === 'live' || closed) && t && now >= t;
+  for (let i = 0; i < queue.length; i++) {
+    const q = queue[i], p = byCoach[q.coach.toLowerCase()];
+    if (!live) { clockOn = clockOn || null; break; }
+    const dl = draftAdd(Dr, t, clock);   // the deadline: the pick clock only runs outside pauses
+    if (p && p.at <= dl) { made.push({ ...p, n: made.length + 1, coach: q.coach }); taken.add(p.team); t = Math.max(t, p.at); continue; }
+    if (now < dl && !closed) { clockOn = { coach: q.coach, turn: q.turn, since: t, deadline: dl, n: made.length + 1, left: Math.max(0, clock - activeBetween(Dr, t, now)) }; break; }   // left = running-clock time left
+    t = dl;
+    if (q.turn === 1) { skipped.push(q.coach); queue.push({ coach: q.coach, turn: 2 }); } else needsAdmin.push(q.coach);
+  }
+  // A team the commissioner assigned counts right away (so nobody else can take it), even before or after that
+  // coach's turn; the clock above still runs on the real picks, so earlier skips stay as they happened.
+  picks.filter(p => p.by === 'admin' && !made.some(m => m.coach.toLowerCase() === canonCoach(p.coach).toLowerCase())).forEach(p => { made.push({ ...p, n: made.length + 1, coach: canonCoach(p.coach) }); taken.add(p.team); });
+  const pickedSet = new Set(made.map(m => m.coach.toLowerCase()));
+  const done = Dr.status === 'done' || (live && !clockOn);
+  const pz = live && !done ? draftPausedAt(Dr, now) : null;
+  return { season: Dr.season, start: +Dr.start || 0, clock, status: Dr.status || 'setup', live, paused: !!pz, resumeAt: pz ? pz[1] : null, order: Dr.order.map(canonCoach), made, taken, skipped, needsAdmin: needsAdmin.filter(c => !pickedSet.has(c.toLowerCase())), onClock: clockOn, done };
+}
 export function simulate(season, upto, n = 1500, force = null) {
   return cached(`sim|${season}|${upto}|${n}|${force ? JSON.stringify(force) : ''}`, () => {
+    if (tiered(season)) return simTiered(season, upto, n, force);
     const R = ratings(season, upto), lt = leagueTeams(), ids = lt.map(t => t.id), conf = new Set(ids);
     const divs = divisions(season), byDiv = divs.map(d => lt.filter(t => !d || divOf(t, season) === d).map(t => t.id));
     const games = D.games.filter(g => g.season === season && (g.type || 'reg') === 'reg' && R[g.home] && R[g.away]);
@@ -1016,11 +1340,12 @@ export function lastPlayedWeek(season, before = Infinity) {
 }
 export function powerRankings(season, upto) {
   return cached(`pr|${season}|${upto}`, () => {
-    const R = ratings(season, upto), recs = records(season, upto);
-    return leagueTeams().map(t => {
+    const R = ratings(season, upto), recs = records(season, upto), tr = tiered(season);
+    return leagueTeams(season).map(t => {
       const r = R[t.id], last = r.perf.slice(-3), hot = last.length ? last.reduce((s, x) => s + x.v, 0) / last.length : 0;
-      const c = recs[t.id], wp = c.w + c.l ? c.w / (c.w + c.l) : 0.5;
-      return { id: t.id, net: r.o + r.d, hot, rec: c, score: (r.o + r.d) + 0.3 * hot + 10 * (wp - 0.5) };
+      // Tiered seasons: the record that counts is the one against coaches, plus a small nudge for a tougher tier.
+      const c = recs[t.id], w = tr ? c.uw : c.w, l = tr ? c.ul : c.l, wp = w + l ? w / (w + l) : 0.5, ti = tr ? (tierOfTeam(t)?.t ?? 4) : 0;
+      return { id: t.id, net: r.o + r.d, hot, rec: c, score: (r.o + r.d) + 0.3 * hot + 10 * (wp - 0.5) + (tr ? (2.5 - ti) * 1.5 : 0) };
     }).sort((a, b) => b.score - a.score).map((x, i) => ({ ...x, rank: i + 1 }));
   });
 }
@@ -1032,8 +1357,10 @@ export function currentPower(season = D.league.season) {
 }
 
 /* ---------------- Betting ---------------- */
-/* ---- Game of the Week profit boost: +10% profit on single bets on the GOTW and parlays made only of its lines ---- */
-export const GOTW_BOOST = 1.1;
+/* ---- Game of the Week profit boost: +15% profit on single bets on the GOTW and parlays made only of its lines ---- */
+export const GOTW_BOOST = 1.15;
+// Cracker Clash Series (cross-tier games between coaches): +10% on the same terms.
+export const CCS_BOOST = 1.1;
 const boosted = (p, w) => Math.round(p * (w && w.boost ? w.boost : 1));
 // The decided GOTW for the current week (frozen into the league doc at advance; demo falls back to the vote tally).
 export function gotwGameId() {
@@ -1043,12 +1370,22 @@ export function gotwGameId() {
 }
 // League Championship Game: +25% profit on the same terms (single bets on it, or parlays made only of its lines).
 export const CCG_BOOST = 1.25;
+// Boosts never stack: the highest one that applies is used (title/playoff 25% > Game of the Week 15% > Cracker Clash 10%).
 export function boostRate(gameId) {
   const g = gameId && D.games.find(x => x.id === gameId);
-  if (g && g.type === 'ccg' && !played(g)) return CCG_BOOST;
-  return gameId && gameId === gotwGameId() ? GOTW_BOOST : null;
+  if (g && !played(g) && (g.type === 'ccg' || ((g.type === 'cct' || g.type === 'cfp') && isUU(g)))) return CCG_BOOST;
+  if (gameId && gameId === gotwGameId()) return GOTW_BOOST;
+  if (g && g.ccs && !played(g) && isUU(g)) return CCS_BOOST;
+  return null;
 }
-export const boostName = b => b === CCG_BOOST ? 'Championship' : b === OPENER_BOOST ? 'Season Opener' : 'Game of the Week';
+// What a boost was for. The game tells Game of the Week from the Season Opener (both +15%).
+export const boostName = (b, gameId) => {
+  const g = gameId && D.games.find(x => x.id === gameId);
+  if (b === CCG_BOOST) return g && g.type === 'cfp' ? 'Playoff' : g && g.type === 'cct' ? 'Conference Title' : 'Championship';
+  if (b === CCS_BOOST) return 'Cracker Clash';
+  if (b === OPENER_BOOST && g && g.id === openerId(g.season) && gameId !== gotwGameId()) return 'Season Opener';
+  return 'Game of the Week';
+};
 // Season Opener: +15% profit on moneyline bets (either team) on the season's first game.
 export const OPENER_BOOST = 1.15;
 export function openerId(season = D.league.season) {
@@ -1097,6 +1434,7 @@ export function settleOps(gameIds) {
    mathematically eliminated from its title-game race (exact clinching math, so "very unlikely" never counts). ---- */
 export function titleOut(season = D.league.season) {
   const out = new Set(), ids = leagueTeams().map(t => t.id);
+  if (tiered(season)) return out;   // League Champion bets close when the postseason starts
   const ccg = D.games.find(g => g.season === season && g.type === 'ccg' && g.home && g.away);
   if (ccg) { ids.forEach(id => { if (id !== ccg.home && id !== ccg.away) out.add(id); }); return out; }
   clinchScenarios(season).forEach(d => (d.teams || []).forEach(t => { if (t.status === 'eliminated') out.add(t.id); }));
@@ -1176,8 +1514,9 @@ export const ACCOLADES = [
   { k: 'gotw', i: '⭐', n: 'Game of the Week win', d: 'Won the voted Game of the Week', v: 150, who: 'coach' },
   { k: 'potw', i: '⚡', n: 'Player of the Week', d: 'Your player was voted Player of the Week', v: 100, who: 'coach' },
   { k: 'bowl', i: '🥣', n: 'Bowl win', d: 'Won a bowl game', v: 250, who: 'coach' },
-  { k: 'title', i: '🏟️', n: 'Title game', d: 'Played in the League Title game', v: 400, who: 'coach' },
-  { k: 'champ', i: '🏆', n: 'League Champion', d: 'Won the League Title game', v: 1000, who: 'coach' },
+  { k: 'title', i: '🏟️', n: 'Title game', d: 'Played in a title game against another coach (league or conference title)', v: 400, who: 'coach' }, { k: 'cfpwin', i: '🎟️', n: 'Playoff win', d: 'Won a playoff game against another coach', v: 200, who: 'coach' },
+  { k: 'tierchamp', i: '🥇', n: 'Tier Champion', d: 'Won your tier (conference)', v: 500, who: 'coach' },
+  { k: 'champ', i: '🏆', n: 'League Champion', d: 'Won the league title', v: 1000, who: 'coach' },
   { k: 'coty', i: '🏅', n: 'Coach of the Year', d: 'Voted Coach of the Year', v: 500, who: 'coach' },
   { k: 'teamaward', i: '🎖️', n: 'Team award', d: 'Best offense, defense or special teams', v: 250, who: 'coach' },
   { k: 'mvp', i: '🌟', n: 'MVP', d: 'Your player was voted MVP', v: 400, who: 'coach' },
@@ -1208,11 +1547,12 @@ export function accolades(uid, season = D.league.season) {
   const isMe = n => names.has(String(n || '').toLowerCase());
   // Games: only as a league coach
   if (u && u.teamId) {
-    const order = g => g.week * 10 + (g.type === 'ccg' ? 8 : g.type === 'bowl' ? 9 : 0);
+    const order = g => g.week * 10 + (g.type === 'ccg' || g.type === 'cct' ? 8 : g.type === 'cfp' ? 8.5 + (+g.round || 0) * 0.1 : g.type === 'bowl' ? 9 : 0);
     let run = 0;
-    D.games.filter(g => g.season === season && played(g) && (isMe(coachOf(g, 'home')) || isMe(coachOf(g, 'away')))).sort((a, b) => order(a) - order(b)).forEach(g => {
+    // Only games against another coach earn game accolades.
+    D.games.filter(g => g.season === season && played(g) && isUU(g) && (isMe(coachOf(g, 'home')) || isMe(coachOf(g, 'away')))).sort((a, b) => order(a) - order(b)).forEach(g => {
       const side = isMe(coachOf(g, 'home')) ? 'home' : 'away', op = side === 'home' ? 'away' : 'home', my = +g[side + 'Score'], th = +g[op + 'Score'], at = g.playedAt || 0, wk = g.week;
-      if (g.type === 'ccg') add('title', at, g.id, wk);
+      if (g.type === 'ccg' || g.type === 'cct') add('title', at, g.id, wk);
       if (!(my > th)) { run = 0; return; }
       const oc = coachOf(g, op);
       if (oc && oc !== 'CPU') add('win', at, g.id, wk);
@@ -1225,9 +1565,12 @@ export function accolades(uid, season = D.league.season) {
         const gt = (g.type || 'reg') === 'reg' ? gotwTally(season, g.week).game : null; if (gt && gt.id === g.id) add('gotw', at, g.id, wk);
       }
       if (g.type === 'bowl') add('bowl', at, g.id, wk);
+      if (g.type === 'cfp') add('cfpwin', at, g.id, wk);
       if (g.type === 'ccg') add('champ', at, g.id, wk);
       run++; if (run % 3 === 0) add('streak', at, g.id, wk, `${run} straight`);
     });
+    // Tiered seasons: Tier Champion and League Champion once they're settled (even when the deciding game was vs a CPU team).
+    if (tiered(season)) { const oc = seasonOutcome(season); oc.tiers.forEach(x => { if (x.final && x.coach && isMe(x.coach)) add('tierchamp', 0, null, null, x.conf); }); if (oc.champ && oc.champ.final && isMe(oc.champ.coach)) add('champ', 0, null, null); }
     // Player of the Week: his team's player won the coaches' vote that week
     Object.entries(potwWins(season)).forEach(([wk, p]) => { if (p && p.team && D.games.some(g => g.season === season && g.week === +wk && ((g.home === p.team && isMe(coachOf(g, 'home'))) || (g.away === p.team && isMe(coachOf(g, 'away'))))))
       add('potw', (D.games.find(g => g.season === season && g.week === +wk && (g.home === p.team || g.away === p.team))?.playedAt) || 0, p.gameId || null, +wk, `${wkName(+wk, season)}: ${p.name}`); });
@@ -1347,12 +1690,12 @@ export function lineKeys(l) {
 // Post lines for every unplayed game from `week` on (current + future weeks), plus League Champion futures.
 export function boardOps(week, season = D.league.season) {
   const L = D.league;
-  const ops = D.games.filter(g => g.season === season && g.week >= week && !played(g)).map(g => {
+  const ops = D.games.filter(g => g.season === season && g.week >= week && !played(g) && (!tiered(season) || isUU(g))).map(g => {
     const l = freshLine(g), data = { lines: l && { ...l, ...lineKeys(l), alt: altWanted(g, week) ? altLadder(l) : null } }, h = histPoint(g, l);
     if (h) data.hist = h;
     return { op: 'set', col: 'games', id: g.id, data };
   });
-  if (season === L.season && week === L.week && L.phase === PHASES.REG) ops.push({ op: 'set', col: 'meta', id: 'league', data: { futures: futuresSnapshot(), winTotals: winTotalsSnapshot() } });
+  if (season === L.season && week === L.week && L.phase === PHASES.REG) ops.push({ op: 'set', col: 'meta', id: 'league', data: { futures: futuresSnapshot(), winTotals: winTotalsSnapshot(), ...(tiered() ? { tierFutures: tierFuturesSnapshot() } : {}) } });
   return ops;
 }
 /* ---------- Kickoff times ---------- */
@@ -1366,8 +1709,10 @@ export function kickoffOf(g) {
 export function kickoffInvite(g) { return (D.invites || []).filter(i => i.gameId === g.id && i.status === 'accepted').sort((x, y) => (y.respondedAt || 0) - (x.respondedAt || 0))[0] || null; }
 export function canSchedule(g, L = D.league) {
   // Regular season: this week's and next week's games. Championship week: the title game.
+  // Tiered seasons: conference title games in championship week, playoff and bowl games in the postseason (user vs user).
   const when = (L.phase === PHASES.REG && (g.type || 'reg') === 'reg' && (g.week === L.week || g.week === L.week + 1))
-    || (L.phase === PHASES.CCG && g.type === 'ccg' && g.week === L.week);
+    || (L.phase === PHASES.CCG && (g.type === 'ccg' || g.type === 'cct') && (g.type === 'cct' || g.week === L.week))
+    || (L.phase === PHASES.POST && (g.type === 'cfp' || g.type === 'bowl'));
   return !!g && when && g.season === L.season && !played(g) && isUserTeam(team(g.home)) && isUserTeam(team(g.away));
 }
 export const pendingInvites = g => (D.invites || []).filter(i => i.gameId === g.id && i.status === 'pending').sort((a, b) => b.ts - a.ts);
@@ -1392,13 +1737,38 @@ export function fmtKick(ts, short = false) {
   return `${fmtAdvance(ts)} · ${t} ${tz}`;
 }
 
-/* ---------- Advance clock ---------- */
-// Projected next advance: 3 days after the last one, plus any extension (hours) the commissioner added.
+/* ---------- Advance clock ----------
+   Advances are a firm 3 days apart, no extensions. Each league holiday inside the window adds a day, and a day
+   added that lands on another holiday adds one more (New Year's Eve and Day on a weekend: Friday night → Tuesday night). */
 export const ADVANCE_DAYS = 3;
+export const HOLIDAYS = ["Christmas Eve", "Christmas", "New Year's Eve", "New Year's Day", 'Easter', 'Thanksgiving', 'July 4th', 'Memorial Day', 'Labor Day', 'Super Bowl Sunday'];
+const nthDow = (y, m, dow, n) => { const d = new Date(y, m, 1), off = (dow - d.getDay() + 7) % 7; return new Date(y, m, 1 + off + (n - 1) * 7); };
+const lastDow = (y, m, dow) => { const d = new Date(y, m + 1, 0); d.setDate(d.getDate() - ((d.getDay() - dow + 7) % 7)); return d; };
+function easter(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1; return new Date(y, mo - 1, da); }
+// League holidays of a year as { 'YYYY-M-D': name } in local dates.
+function holidaysOf(y) {
+  const o = {}, put = (d, n) => { o[`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`] = n; };
+  put(new Date(y, 11, 24), "Christmas Eve"); put(new Date(y, 11, 25), 'Christmas'); put(new Date(y, 11, 31), "New Year's Eve"); put(new Date(y, 0, 1), "New Year's Day");
+  put(easter(y), 'Easter'); put(nthDow(y, 10, 4, 4), 'Thanksgiving'); put(new Date(y, 6, 4), 'July 4th'); put(lastDow(y, 4, 1), 'Memorial Day'); put(nthDow(y, 8, 1, 1), 'Labor Day');
+  put(nthDow(y, 1, 0, 2), 'Super Bowl Sunday');   // the second Sunday of February since the 2022 season
+  return o;
+}
+export const holidayOn = ts => { const d = new Date(ts); return holidaysOf(d.getFullYear())[`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`] || null; };
+// The advance due after `from`: 3 days, plus a day for every holiday day inside the window. Returns { at, holidays }.
+export function advanceDue(from) {
+  let at = from + ADVANCE_DAYS * 864e5; const hit = [];
+  for (let day = new Date(from); ; ) {
+    day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+    if (day.getTime() > at) break;
+    const h = holidayOn(day.getTime()); if (h) { hit.push(h); at += 864e5; }
+  }
+  return { at, holidays: hit };
+}
+// Projected next advance (a date the commissioner set for this week wins; it's cleared by the next advance).
 export function projectedAdvance(L = D.league) {
   if (!L || !L.advancedAt || (L.phase !== PHASES.REG && L.phase !== PHASES.CCG)) return null;
-  if (L.advNext && L.advNext > L.advancedAt) return L.advNext;   // a date the commissioner set for this week (cleared by the next advance)
-  return L.advancedAt + ADVANCE_DAYS * 864e5 + (L.advExt || 0) * 36e5;
+  if (L.advNext && L.advNext > L.advancedAt) return L.advNext;
+  return advanceDue(L.advancedAt).at + (L.advExt || 0) * 36e5;
 }
 // e.g. "Mon, Nov. 14th" (date only; advances don't happen at a set time).
 export function fmtAdvance(ts) {
@@ -1462,7 +1832,7 @@ export async function ensureFutures() {
   if (L.phase === PHASES.REG && !(L.gotw && L.gotw.season === L.season && L.gotw.week === L.week)) await put('meta', 'league', { gotw: { season: L.season, week: L.week, gameId: gotwTally(L.season, L.week).game?.id || '' } });
   // Title game first, on its own, so nothing below can hold it up.
   try { await postEarlyCcg(); } catch (e) { console.warn('early title game', e); }
-  const missingLines = D.games.some(g => g.season === L.season && g.week >= L.week && !played(g) && !(g.lines && g.lines.spread != null && g.lines.spreadOddsHome != null));
+  const missingLines = D.games.some(g => g.season === L.season && g.week >= L.week && !played(g) && (!tiered(L.season) || isUU(g)) && !(g.lines && g.lines.spread != null && g.lines.spreadOddsHome != null));
   const outOps = titleOutOps(); if (outOps.length) await batch(outOps.concat(parlayOps()));
   // Lines posted before the quick-check maps existed: add them (same prices and lines, nothing re-priced).
   const keyOps = D.games.filter(g => g.season === L.season && !played(g) && g.lines && g.lines.spread != null && !g.lines.o)
@@ -1515,6 +1885,7 @@ export function regWinsInfo(season, tid) {
 // A team's win total comes off the board while one of its regular-season games is locked (being played).
 export const winsLockedTeam = (id, s = D.league.season) => D.games.some(g => g.season === s && g.locked && !played(g) && (g.type || 'reg') === 'reg' && (g.home === id || g.away === id));
 export function winTotalsSnapshot() {
+  if (tiered()) return { season: D.league.season, week: D.league.week, odds: {} };   // win totals would ride on CPU games
   const L = D.league, sim = simulate(L.season, nowUpto()), odds = {};
   leagueTeams().forEach(t => {
     const o = sim[t.id], info = regWinsInfo(L.season, t.id);
@@ -1531,7 +1902,7 @@ export function winTotalsSnapshot() {
 }
 export function winsPosted() { const L = D.league, W = L.winTotals; return DEMO || !!(W && W.season === L.season && W.odds); }
 export function winsBoard() {
-  const L = D.league; if (L.phase !== PHASES.REG) return [];
+  const L = D.league; if (L.phase !== PHASES.REG || tiered()) return [];
   const sim = simulate(L.season, nowUpto()), W = L.winTotals, posted = W && W.season === L.season && W.odds ? W.odds : null;
   const snap = posted ? null : winTotalsSnapshot().odds;
   return leagueTeams().map(t => ({ id: t.id, proj: sim[t.id]?.expW || 0, ...regWinsInfo(L.season, t.id), o: winsLockedTeam(t.id) ? null : posted ? (posted[t.id] || null) : snap[t.id] }))
@@ -1544,6 +1915,26 @@ export function winsResult(l, season) {
   const over = w > l.line ? true : (w + rem < l.line ? false : (final ? w > l.line : null));
   if (over === null) return 'open';
   return (over === (l.pick === 'over')) ? 'won' : 'lost';
+}
+/* ---- Tier Champion futures (tiered seasons): one market per tier conference, won by the best-finishing coach in
+   that tier (the Tier Champion rule), so a CPU team can never win it. league.tierFutures = { season, week, open,
+   odds: { <conf>: { <teamId>: odds } } }; a bet is market 'tierfut' with conf + pick. */
+export function tierFuturesSnapshot() {
+  const L = D.league, sim = simulate(L.season, nowUpto()), odds = {};
+  tierList().forEach(x => { const ids = leagueTeams().filter(t => t.conf === x.conf).map(t => t.id); odds[x.conf] = {}; const tot = ids.reduce((a, id) => a + (sim[id]?.tierPct || 0), 0) || 1; ids.forEach(id => { odds[x.conf][id] = futuresOdds((sim[id]?.tierPct || 0) / tot); }); });
+  return { season: L.season, week: L.week, open: L.phase === PHASES.REG, odds };
+}
+export function tierFuturesBoard() {
+  const L = D.league; if (L.phase !== PHASES.REG || !tiered()) return [];
+  const sim = simulate(L.season, nowUpto()), F = L.tierFutures, posted = F && F.season === L.season && F.odds ? F.odds : null, snap = posted ? null : tierFuturesSnapshot().odds;
+  return tierList().map(x => ({ ...x, rows: leagueTeams().filter(t => t.conf === x.conf).map(t => ({ id: t.id, p: sim[t.id]?.tierPct || 0, odds: (posted || snap)[x.conf]?.[t.id] ?? null, posted: !!posted })).sort((a, b) => b.p - a.p) }));
+}
+export function settleTierFuturesOps(season) {
+  const oc = seasonOutcome(season);
+  return D.wagers.filter(w => w.market === 'tierfut' && w.season === season && w.status === 'open').map(w => {
+    const t = oc.tiers.find(x => x.conf === w.conf), st = !t || !t.teamId ? 'void' : w.pick === t.teamId ? 'won' : 'lost';
+    return { op: 'set', col: 'wagers', id: w.id, data: { status: st, payout: st === 'won' ? profit(w.stake, w.odds) : st === 'lost' ? -w.stake : 0, settledAt: Date.now() } };
+  });
 }
 export function settleFuturesOps(season, champId) {
   return D.wagers.filter(w => w.market === 'future' && w.season === season && w.status === 'open').map(w => {
@@ -1558,6 +1949,7 @@ const ab = id => team(id).abbr || team(id).name;
 export function legLabel(l) {
   if (l.market === 'wins') return `${ab(l.team)} ${l.pick === 'over' ? 'Over' : 'Under'} ${l.line} wins`;
   if (l.market === 'future') return `${ab(l.pick)} to win title`;
+  if (l.market === 'tierfut') return `${ab(l.pick)} ${l.conf} Tier Champion`;
   const g = D.games.find(x => x.id === l.gameId) || {}, side = l.pick === 'home' ? g.home : g.away;
   if (l.market === 'ml') return `${ab(side)} ML`;
   if (l.market === 'spread') return `${ab(side)} ${fmtLine(l.pick === 'home' ? l.line : -l.line)}${isAlt(l) ? ' (alt)' : ''}`;
@@ -1577,6 +1969,7 @@ export function wagerLabel(w) {
   if (w.market === 'wins') return `${team(w.team).name} ${w.pick === 'over' ? 'Over' : 'Under'} ${w.line} wins (${fmtOdds(w.odds)})`;
   if (w.market === 'parlay') return `${(w.legs || []).length}-leg parlay (${fmtOdds(w.odds)})`;
   if (w.market === 'future') return `${team(w.pick).name} to win Season ${seasonNum(w.season ?? D.league.season)} title (${fmtOdds(w.odds)})`;
+  if (w.market === 'tierfut') return `${team(w.pick).name} to be ${w.conf} Tier Champion (${fmtOdds(w.odds)})`;
   const g = D.games.find(x => x.id === w.gameId) || {}, side = w.pick === 'home' ? g.home : g.away;
   if (w.market === 'ml') return `${team(side).name} ML ${fmtOdds(w.odds)}`;
   if (w.market === 'spread') return `${team(side).name} ${fmtLine(w.pick === 'home' ? w.line : -w.line)}${isAlt(w) ? ' alt' : ''} (${fmtOdds(w.odds)})`;
@@ -1593,8 +1986,9 @@ export function gotwTally(season, week, { includeOpen = false } = {}) {
     return { game: null, counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
   }
   D.gotw.filter(v => !v.kind && v.season === season && v.week === week).forEach(v => counts[v.gameId] = (counts[v.gameId] || 0) + 1);
-  // Only regular-season games can be Game of the Week (the title game is already the featured game that week).
-  const games = D.games.filter(g => g.season === season && g.week === week && counts[g.id] && (g.type || 'reg') === 'reg');
+  // Only regular-season user vs user games can be Game of the Week (never a CPU game; the title game is already the
+  // featured game that week).
+  const games = D.games.filter(g => g.season === season && g.week === week && counts[g.id] && (g.type || 'reg') === 'reg' && isUU(g));
   if (!games.length) return { game: null, counts, total: 0 };
   games.sort((a, b) => counts[b.id] - counts[a.id] || Math.abs(lineOf(a)?.spread ?? 99) - Math.abs(lineOf(b)?.spread ?? 99));
   return { game: games[0], counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
@@ -1608,7 +2002,8 @@ export function gotwTally(season, week, { includeOpen = false } = {}) {
 export const potwKey = (tid, name) => tid + '|' + pkey(fixName(tid, name));
 export function potwCandidates(season, week) {
   const out = [];
-  D.games.filter(g => g.season === season && g.week === week && ['reg', 'ccg'].includes(g.type || 'reg') && played(g) && !g.forfeit && !aiPending(g))
+  // Only user vs user games count, and only once they're streamed and their player ratings are published.
+  D.games.filter(g => g.season === season && g.week === week && ['reg', 'ccg', 'cct'].includes(g.type || 'reg') && isUU(g) && played(g) && !g.forfeit && !aiPending(g))
     .sort((a, b) => (a.playedAt || 0) - (b.playedAt || 0)).forEach(g => ['away', 'home'].forEach(side => {
       const p = ratedOf(g, side)[0], tid = g[side]; if (!p || !tid || !(+p.g > 0)) return;
       const name = fixName(tid, p.n), opp = side === 'home' ? g.away : g.home, won = (side === 'home') === (+g.homeScore > +g.awayScore);
@@ -1654,7 +2049,7 @@ export function potwLast() {
 export function coachStats() {
   const C = {};
   const get = n => C[n] || (C[n] = { name: n, w: 0, l: 0, pf: 0, pa: 0, titles: 0, seasons: new Set(), vs: {} });
-  D.games.filter(played).forEach(g => {
+  D.games.filter(g => played(g) && isUU(g)).forEach(g => {
     const hc = coachOf(g, 'home'), ac = coachOf(g, 'away');
     const hw = +g.homeScore > +g.awayScore;
     [[hc, ac, hw, +g.homeScore, +g.awayScore, g.home], [ac, hc, !hw, +g.awayScore, +g.homeScore, g.away]].forEach(([me, op, won, f, a]) => {
@@ -1666,56 +2061,6 @@ export function coachStats() {
   D.history.forEach(h => { if (h.champCoach && h.champCoach.toUpperCase() !== 'CPU') { const c = get(h.champCoach); c.titles++; c.seasons.add(h.season); } if (h.runnerCoach && h.runnerCoach.toUpperCase() !== 'CPU') get(h.runnerCoach).seasons.add(h.season); });
   return C;
 }
-
-// Coach rating (Elo). Every coach starts at 1500. Each coach-vs-coach game moves both coaches: an upset moves them more
-// than an expected result, a bigger margin moves them more (with diminishing returns, and less for running up the score
-// on a weaker coach), home field counts 25 points, and title games and bowls count 1.5x. Forfeits are skipped (nobody
-// played). Between seasons everyone drifts a tenth of the way back to 1500 (tested against
-// the league's real games: less drift predicted winners better, because a coach's skill carries over), so recent seasons count a bit more. A coach's
-// first 8 rated games move him 1.5x as fast, so a new coach finds his level quickly. Games against the CPU don't count.
-export const RATING_TIERS = [
-  { t: 1, min: 1650, cap: 74 }, { t: 2, min: 1575, cap: 78 }, { t: 3, min: 1475, cap: 82 }, { t: 4, min: -Infinity, cap: 85 }];
-export const RATING_PROV = 8;
-export function coachRatings() {
-  const cpu = c => !c || String(c).toUpperCase() === 'CPU';
-  // Every rated result in order: played, non-forfeit games, plus a league title game that's only in the history
-  // (a season from before the site kept games), the same way the record book counts it.
-  const ev = D.games.filter(g => played(g) && !g.forfeit).map(g => ({ id: g.id, season: +g.season, ord: (g.type === 'ccg' ? 900 : g.type === 'bowl' ? 950 : +g.week || 0),
-    h: coachOf(g, 'home'), a: coachOf(g, 'away'), hs: +g.homeScore, as: +g.awayScore, neutral: !!g.neutral, big: g.type === 'ccg' || g.type === 'bowl' }));
-  D.history.forEach(x => { if (x.champScore == null || x.runnerScore == null || !x.champCoach || !x.runnerCoach || D.games.some(g => g.season === x.season && g.type === 'ccg' && played(g))) return;
-    ev.push({ id: 'h' + x.season, season: +x.season, ord: 900, h: canonCoach(x.champCoach), a: canonCoach(x.runnerCoach), hs: +x.champScore, as: +x.runnerScore, neutral: true, big: true }); });
-  ev.sort((a, b) => a.season - b.season || a.ord - b.ord || String(a.id).localeCompare(String(b.id)));
-  const key = 'crat|' + D.league.season + '|' + ev.map(e => `${e.id}:${e.h}:${e.a}:${e.hs}:${e.as}:${e.neutral ? 1 : 0}${e.big ? 1 : 0}`).join(',');
-  return cached(key, () => {
-    const R = {}, N = {}, start = {}, peak = {}, names = {}, cur = D.league.season;
-    let last = null;
-    ev.forEach(g => {
-      if (last != null && g.season !== last) Object.keys(R).forEach(k => { R[k] = 1500 + (R[k] - 1500) * 0.9; });
-      last = g.season;
-      if (cpu(g.h) || cpu(g.a)) return;
-      const kh = g.h.toLowerCase(), ka = g.a.toLowerCase(); if (kh === ka) return;
-      names[kh] = g.h; names[ka] = g.a;
-      [kh, ka].forEach(k => { if (R[k] == null) R[k] = 1500; N[k] = N[k] || 0; if (g.season === cur && start[k] == null) start[k] = R[k]; });
-      const d = R[kh] + (g.neutral ? 0 : 25) - R[ka];
-      const e = 1 / (1 + 10 ** (-d / 400)), sc = g.hs > g.as ? 1 : g.hs < g.as ? 0 : 0.5;
-      // Margin multiplier (diminishing returns; smaller when the favorite wins big). A tie moves ratings by the plain amount.
-      const mult = sc === 0.5 ? 1 : Math.log(Math.abs(g.hs - g.as) + 1) * 2.2 / (d * (sc ? 1 : -1) * 0.001 + 2.2);
-      const ch = (sc - e) * mult * 32 * (g.big ? 1.5 : 1);
-      R[kh] += ch * (N[kh] < RATING_PROV ? 1.5 : 1); R[ka] -= ch * (N[ka] < RATING_PROV ? 1.5 : 1); N[kh]++; N[ka]++;
-      [kh, ka].forEach(x => { if (peak[x] == null || R[x] > peak[x].r) peak[x] = { r: R[x], season: g.season }; });
-    });
-    const tierOf = r => RATING_TIERS.find(x => r >= x.min);
-    const list = Object.keys(R).map(k => {
-      const r = Math.round(R[k]), prov = N[k] < RATING_PROV;
-      // A new coach stays in the bottom tier until his rating settles, unless he's already rated like a top-two-tier coach.
-      const tier = prov && R[k] < RATING_TIERS[1].min ? RATING_TIERS[3] : tierOf(R[k]);
-      return { n: canonCoach(names[k]), key: k, r, games: N[k], prov, tier, chg: start[k] == null ? null : Math.round(R[k] - start[k]), peak: peak[k] ? { r: Math.round(peak[k].r), season: peak[k].season } : null };
-    }).sort((a, b) => b.r - a.r || a.n.localeCompare(b.n));
-    list.forEach(x => { x.rank = list.filter(y => y.r > x.r).length + 1; });
-    return list;
-  });
-}
-export const coachRating = name => coachRatings().find(x => x.key === String(name || '').toLowerCase()) || null;
 
 // One coach's career, season by season (from the coach recorded on each game, so team changes are tracked).
 export function coachSeasons(name) {
@@ -1812,7 +2157,8 @@ export function recordBook(cut) {
   if (recCache.key !== key) recCache = { key, out: {} };
   const ck = cut ? cut.season + '-' + cut.week : 'all'; if (recCache.out[ck]) return recCache.out[ck];
   const before = (se, wk) => !cut || se < cut.season || (se === cut.season && (+wk || 0) < cut.week);
-  const games = D.games.filter(g => played(g) && before(g.season, g.type === 'reg' ? g.week : 99)).sort((a, b) => gOrder(a) - gOrder(b));
+  // Only games between two coaches make the record book (CPU games count toward standings, not records).
+  const games = D.games.filter(g => played(g) && isUU(g) && before(g.season, g.type === 'reg' ? g.week : 99)).sort((a, b) => gOrder(a) - gOrder(b));
   const R = {}, best = (k, v, rec) => { if (R[k] == null || v > R[k].v) R[k] = { k, v, ...rec }; };
   const when = g => `S${seasonNum(g.season)} · ${gWeek(g)}`, ab = id => team(id).abbr || team(id).name;
   const coachHref = c => c && c !== 'CPU' && D.users.some(u => u.name === c && u.teamId) ? '#coach/' + slug(c) : '';
@@ -2400,9 +2746,10 @@ export function pickAnswers(season) {
   PICK_DEFS.forEach(d => { const a = (h.awards || []).find(x => x.award === d.label); if (a) out[d.key] = d.type === 'coach' ? a.winner : a.team; });
   return out;
 }
-export const awardGames = s => D.games.filter(g => g.season === s && played(g) && (team(g.home).conf === D.league.conference || team(g.away).conf === D.league.conference))
+// Game of the Year candidates: league games (tiered seasons: user vs user games only, postseason included).
+export const awardGames = s => D.games.filter(g => g.season === s && played(g) && (tiered(s) ? isUU(g) && !g.forfeit : (team(g.home).conf === D.league.conference || team(g.away).conf === D.league.conference)))
   .sort((a, b) => b.week - a.week || String(a.id).localeCompare(String(b.id)));
-export const awardGameLabel = g => `${g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkShort(g.week, g.season)} · ${team(g.away).abbr || team(g.away).name} ${g.awayScore} @ ${team(g.home).abbr || team(g.home).name} ${g.homeScore}`;
+export const awardGameLabel = g => `${g.type === 'ccg' ? 'League Title' : g.type === 'cct' ? `${g.conf || 'Conference'} Title` : g.type === 'cfp' ? (g.note || CFP_ROUNDS[+g.round] || 'Playoff') : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkShort(g.week, g.season)} · ${team(g.away).abbr || team(g.away).name} ${g.awayScore} @ ${team(g.home).abbr || team(g.home).name} ${g.homeScore}`;
 export const awardCoaches = () => [...new Set(userTeams().map(t => t.coach.trim()))].sort((a, b) => a.localeCompare(b));
 // Player names: forgive case, punctuation, initials ("A. Carlisle" = "Aaron Carlisle") and small typos.
 const normName = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\b(jr|sr|ii|iii|iv)\b/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -2527,4 +2874,50 @@ export async function postEarlyCcg() {
   const { id, ...data } = g;
   await batch([{ op: 'set', col: 'games', id, data }, { op: 'set', col: 'meta', id: 'league', data: { futures: { ...(D.league.futures || {}), open: false } } }]);
   return g;
+}
+
+// The Season 5 rulebook: the Rules page's sections until the commissioner publishes his own (league.rulebook).
+export const RULEBOOK_S5 = [
+  { h: 'League Basics', items: ['Cloud dynasty with active rosters and cross-play.', '19 coaches in four tiered conferences of four or five (see Tiers & Conferences).', 'Commissioners: Chunky, Clay and Kahuna. They run the league, the site and the draft.', 'Rules committee: Chunky, Clay, Kahuna, Winders, Dayce and Tai.', 'Want a rule changed? Post it in #proposals on Discord. The rules committee votes: a majority decision is posted in #announcements, and a 3-3 tie goes to a league vote in #voting.', 'All league communication happens in the league Discord.', 'The league advances every 3 days, no exceptions. Each holiday inside an advance window adds a day: Christmas Eve, Christmas, New Year\'s Eve, New Year\'s Day, Easter, Thanksgiving, July 4th, Memorial Day, Labor Day and Super Bowl Sunday. (A window that starts Friday night with New Year\'s Eve and New Year\'s Day on the weekend advances Tuesday night.)', 'Scheduling: use #scheduling on Discord for every conversation about game times, so there is a record.', 'Games with no scheduling messages from either coach by the advance are simmed.', 'If only one coach tried to schedule (one-sided messages in #scheduling), the game is a forced win for the coach who reached out.'] },
+  { h: 'Game Settings', items: ["Sliders: Matt10's CFB 27 sliders with league tweaks (details are posted in Discord).", 'Difficulty: All-American', 'Coach firing: Off', 'Coach XP: Simulation', 'Player edit: None', 'Injuries: On', 'Manual progression penalty: 0%', 'Pre-order/membership bonuses: Off', 'Recruit flipping: On', 'Verbal commit influence: 25%', 'Playcall cooldown: 3', 'Playcall limit: Off', 'Quarter length: 10 minutes', 'Accelerated clock: 17 seconds', 'Coach mode: Off', 'Wear and tear: On', 'Max transfers per team: 20', 'Transfer chances: 55', 'Season experience: Full control', 'League advancement: Manual', 'Auto recruiting: Off', 'Auto progress players: On', 'User coach auto-progression: Off', 'CPU team management: Off', 'Team setting overrides: Keep individual'] },
+  { h: 'Tiers & Conferences', items: ['Tier 1: ACC · Tier 2: Big 12 · Tier 3: SEC · Tier 4: Big Ten. The order is reversed on purpose for NIL: the newest and lowest-rated coaches get the richest conference.', 'Each conference has 9 teams: its 4 or 5 coaches plus CPU teams. With 8 conference games every team plays everyone in its conference, so the coaches in a conference meet every season. No protected conference opponents.', 'Conference title game: the top 2 by conference record, played where the real conference plays its title game (ACC: Bank of America Stadium, Big 12: AT&T Stadium, SEC: Mercedes-Benz Stadium, Big Ten: Lucas Oil Stadium).', 'New coaches start in Tier 4. Tiers stay as even as possible: past 16 coaches, the extra spots fill from Tier 4 up, so the top coach of a full tier moves up a tier.'] },
+  { h: 'Schedule & the Cracker Clash Series', items: ['12 games: 8 conference games, a protected rival (if your team has one) and 3 Cracker Clash Series games.', 'Cracker Clash Series: cross-tier games against coaches in the paired tier (Tier 1 vs Tier 2, Tier 3 vs Tier 4). Each coach plays 3 of the 4.', "If your team has no protected rival, the open slot is a game against a CPU team.", 'The commissioner builds every schedule.', 'Report every final, CPU games included, in the Discord results thread or with "Report the final" on the game page.'] },
+  { h: 'Standings, Promotion & Relegation', items: ['Standings show each coach\'s record against coaches and his conference record (CPU conference games included).', "At season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier's standings moves down. Only those two can move, and moving is mandatory. Tier 1 has no promotion spot and Tier 4 no relegation spot.", 'Moves happen at the in-game conference realignment stage.'] },
+  { h: 'Titles', items: ['Tier Champion: the coach who wins his conference title game (the top two teams in the conference play it). If a CPU team wins it, the best-finishing coach in that conference is Tier Champion.', 'League Champion: the national champion. If a CPU team wins the national title, the coach who went furthest is league champion; ties go to the better record, then the bigger margin of victory in user games.'] },
+  { h: 'Coaches & Teams', items: ['Coach firing is off.', 'Coaches may take any job offer. The new team replaces their old one in their tier\'s conference at that offseason\'s realignment.'] },
+  { h: 'Playbooks', items: ["Your offensive playbook must match your OC's offensive scheme, and your defensive playbook your DC's defensive scheme.", "A team-specific playbook is allowed only at that school and only with a coordinator whose scheme matches it. Otherwise run the generic playbook of your coordinator's scheme."] },
+  { h: 'Lag-outs & Restarts', items: ['If a game between coaches lags out, restart it and play only the time that was left, then add the two parts together for the final. Example: 14-10 at halftime, restart and play one half; the final is the first-half score plus the second game.', 'Two-part games may be streamed in two parts.'] },
+  { h: 'Discipline', items: ['All discipline is discussed by the commissioners before a decision is made.', 'Discipline for rule violations ranges from a verbal warning to league expulsion, depending on severity.', 'Quitting a game against a coach on purpose is an automatic forced loss.', 'Quitting a game against a coach because of a technical problem: you may reschedule and retry it 1 more time.', 'If the technical problem happens while you\'re down by more than 4 possessions with 10 minutes or less left, it\'s a forced loss for the losing team.', 'A rage-quit forced loss applies only to the game that was rage quit.', 'Quitting a game against the CPU without proof of a technical problem is an automatic forced loss. With proof, you may retry it 1 more time.'] },
+  { h: 'Streaming & Broadcasts', items: ['We recommend streaming every user vs user game on the OEC YouTube channel. Ask a commissioner in Discord for the account login.', 'Set the stream to Public: the AI player ratings, Players to Watch and the game write-ups can only use public broadcasts.', 'Commentary: the coach who is NOT streaming usually commentates. He needs the stream shared to him in a party (Share Screen) to see the game.', 'Share Screen in a party is a PlayStation feature, and most of the league is on PlayStation. Xbox coaches may not be able to commentate this way.'] },
+  { h: 'Sportsmanship', items: ['The Golden Rule: treat other coaches the way you want to be treated.'] },
+  { h: 'Season 5 Restart (one time)', items: ['Season 5 starts a new dynasty. All coach data and league history from Seasons 1–4 are kept.', 'Seeding for Season 5 is career win % against users (ties: more wins); new coaches go last in the order they joined. From the end of Season 5 on, finishing first or last in your tier decides promotion and relegation.', 'Team draft: coaches pick any FBS team in reverse seeding order (the newest coach first, the top seed last), 1 hour a pick, in the Discord Team Draft thread or on the site. Miss your pick and you move to the end; miss that turn too and you must join through a commissioner. Your account is linked to the team you pick.', "Each conference's top 4 teams by overall are replaced by its coaches' teams, then its highest-rated remaining teams are removed until 9 are left. Displaced teams go to G5 conferences that fit by location or rivals."] },
+];
+
+/* ---------- Preview bar (demo mode only) ----------
+   With no Firebase config the site runs on demo data and saves nothing. This bar lets a preview switch who it's
+   viewed as and which demo data set it shows. It never appears on the live site. */
+if (DEMO && typeof document !== 'undefined') {
+  // Some previews can't show browser pop-ups: there a confirmation counts as yes and a message shows as a banner.
+  try { const t = window.confirm; if (window.self !== window.top) { window.confirm = () => true; window.alert = m => { const n = document.createElement('div'); n.className = 'demotoast'; n.textContent = String(m); document.body.appendChild(n); setTimeout(() => n.remove(), 4000); }; window.prompt = (m, d) => d || ''; } } catch (e) { }
+  const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } };
+  const who = () => ls('oecDemoUid') || '', set = () => { try { return sessionStorage.getItem('oecDemoSet') || ''; } catch (e) { return ''; } };
+  const bar = () => {
+    const w = who(), s = set(), here = location.pathname.endsWith('admin.html');
+    const b = (on, attr, label) => `<button type="button" class="${on ? 'on' : ''}" ${attr}>${label}</button>`;
+    return `<div class="demobar" role="region" aria-label="Preview controls"><b>PREVIEW</b><span>Nothing here saves.</span>
+      <span class="db-grp">View as ${b(w === 'u_commish', 'data-demoas="u_commish"', 'Commissioner')}${b(w === 'u_coach2', 'data-demoas="u_coach2"', 'Coach')}${b(!w, 'data-demoas=""', 'Visitor')}</span>
+      <span class="db-grp">Data ${b(!s, 'data-demoset=""', 'Season 5')}${b(s === 'playoff', 'data-demoset="playoff"', 'Season 5 playoff')}${b(s === 'restart', 'data-demoset="restart"', 'Restart setup')}</span>
+      <span class="db-grp">${here ? '<a href="index.html">Open the site</a>' : w === 'u_commish' ? '<a href="admin.html">Commissioner Tools</a>' : ''}<button type="button" data-demoreset>Reset</button></span></div>`;
+  };
+  const put1 = () => { if (!document.body) return; const old = document.querySelector('.demobar'); if (old) old.remove(); document.body.insertAdjacentHTML('afterbegin', bar()); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', put1); else put1();
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-demoas]'), s = e.target.closest('[data-demoset]'), r = e.target.closest('[data-demoreset]');
+    if (!a && !s && !r) return;
+    e.preventDefault(); e.stopPropagation();
+    if (a) { if (a.dataset.demoas) localStorage.setItem('oecDemoUid', a.dataset.demoas); else localStorage.removeItem('oecDemoUid'); if (!a.dataset.demoas && location.pathname.endsWith('admin.html')) { location.href = 'index.html'; return; } }
+    if (s) { sessionStorage.setItem('oecDemoSet', s.dataset.demoset); sessionStorage.removeItem('oecDemo'); location.href = location.pathname + (s.dataset.demoset ? '?demo=' + s.dataset.demoset : '?demo=') + location.hash; return; }
+    if (r) sessionStorage.removeItem('oecDemo');
+    location.reload();
+  }, true);
 }
