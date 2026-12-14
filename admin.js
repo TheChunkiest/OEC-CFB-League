@@ -2038,7 +2038,7 @@ function impRowsOf(x) {
   if (ST.impRows && ST.impRows[x.id]) return ST.impRows[x.id];
   const o = impOut(x) || {}, num = v => (v === '' || v == null || isNaN(+String(v).replace(/[^0-9.-]/g, ''))) ? '' : +String(v).replace(/[^0-9.-]/g, '');
   let rows = [];
-  if (x.kind === 'schedule') rows = (o.games || []).map(g => ({ week: num(g.week), opp: g.opp || '', where: ['home', 'away', 'neutral'].includes(g.where) ? g.where : 'home', conf: !!g.conf, ccs: '' }));
+  if (x.kind === 'schedule') rows = (o.games || []).map(g => ({ week: num(g.week), opp: g.opp || '', where: ['home', 'away', 'neutral'].includes(g.where) ? g.where : 'home', conf: !!g.conf, ccs: '', keep: '' }));
   else if (x.kind === 'roster') rows = (o.players || []).map(p => ({ name: p.name || '', pos: p.pos || '', ovr: num(p.ovr), yr: p.yr || '' })).sort((a, b) => (+b.ovr || 0) - (+a.ovr || 0));
   else if (x.kind === 'ratings') rows = (o.teams || []).map(t => ({ team: t.team || '', ovr: num(t.ovr), off: num(t.off), def: num(t.def) }));
   else if (x.kind === 'results') rows = (o.games || []).map(g => ({ away: g.away || '', as: num(g.awayScore), home: g.home || '', hs: num(g.homeScore) }));
@@ -2056,6 +2056,12 @@ const matchSchool = v => { const n = String(v || '').trim(); if (!n) return ''; 
 const impKindOf = (T, opp, r) => { const me = team(T), ot = team(opp); if (!opp || !isUserTeam(ot) || !tierOfConf(ot.conf)) return { coach: '' };
   const a = tierOfConf(me.conf)?.t, b = tierOfConf(ot.conf)?.t, paired = a && b && a !== b && Math.ceil(a / 2) === Math.ceil(b / 2);
   return { coach: ot.coach, conf: ot.conf === me.conf, paired, ccs: paired && r.ccs !== false }; };
+// A row is a conference game when the opponent is in the team's conference this season (coach or CPU, from the saved
+// conference lineups), else what the picture said. A prebuilt schedule's non-conference games are placeholders, so only
+// conference games are kept unless a row is ticked (protected rivals).
+const impIsConf = (T, opp, r) => { const me = team(T), ot = team(opp), s = nextKey(); if (!opp) return !!r.conf;
+  if (isUserTeam(ot) && tierOfConf(ot.conf)) return ot.conf === me.conf; const f = fbsConf(opp, s); return f ? f === me.conf : !!r.conf; };
+const impKeep = (T, opp, r) => r.keep === '' || r.keep == null ? impIsConf(T, opp, r) : !!r.keep;
 const impTeamOpts = cur => D.teams.filter(isUserTeam).sort((a, b) => a.name.localeCompare(b.name)).map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} (${esc(t.coach)})</option>`).join('');
 const impCell = (id, i, f, v, w = 70, type = 'text') => `<input data-ir="${esc(id)}|${i}|${f}" type="${type}" value="${esc(v ?? '')}" style="width:${w}px">`;
 function impReview(x) {
@@ -2065,9 +2071,10 @@ function impReview(x) {
   if (x.kind === 'schedule') {
     const T = ST.impTeam?.[id] ?? x.team ?? matchSchool(impOut(x)?.team);
     head = `<div class="row"><label class="small">Team</label><select data-it="${esc(id)}"><option value="">Pick the team</option>${impTeamOpts(T)}</select></div>`;
-    body = `<tr><th>Wk</th><th>Opponent</th><th></th><th>Where</th><th>Conf</th><th></th></tr>` + rows.map((r, i) => { const k = T ? impKindOf(T, matchSchool(r.opp), r) : { coach: '' };
+    head += `<p class="small muted" style="margin:6px 0 0">Prebuilt schedules: only <b>conference games</b> are kept. The game's other non-conference games are placeholders, so tick <b>Keep</b> only on protected rivals. The Cracker Clash builder adds the series games and you fill the rest with CPU games.</p>`;
+    body = `<tr><th>Keep</th><th>Wk</th><th>Opponent</th><th></th><th>Where</th><th>Conf</th><th></th></tr>` + rows.map((r, i) => { const k = T ? impKindOf(T, matchSchool(r.opp), r) : { coach: '' }, kp = T ? impKeep(T, matchSchool(r.opp), r) : true;
       const tag = k.coach ? `<div class="small" style="white-space:nowrap"><b>vs ${esc(k.coach)}</b> · ${k.conf ? 'conference' : k.paired ? `<label style="display:inline"><input type="checkbox" data-ir="${esc(id)}|${i}|ccs" ${k.ccs ? 'checked' : ''} style="width:auto"> Clash</label>` : 'non-conf'}</div>` : '';
-      return `<tr><td>${impCell(id, i, 'week', r.week, 52, 'number')}</td><td>${impCell(id, i, 'opp', r.opp, 150)}${tag}</td><td>${ok(matchSchool(r.opp))}</td>
+      return `<tr${kp ? '' : ' style="opacity:.55"'}><td><input type="checkbox" data-ir="${esc(id)}|${i}|keep" ${kp ? 'checked' : ''} style="width:auto" title="Keep this game"></td><td>${impCell(id, i, 'week', r.week, 52, 'number')}</td><td>${impCell(id, i, 'opp', r.opp, 150)}${tag}</td><td>${ok(matchSchool(r.opp))}</td>
       <td><select data-ir="${esc(id)}|${i}|where">${['home', 'away', 'neutral'].map(w => `<option ${r.where === w ? 'selected' : ''}>${w}</option>`).join('')}</select></td><td><input type="checkbox" data-ir="${esc(id)}|${i}|conf" ${r.conf ? 'checked' : ''} title="Conference game (games between coaches set this by themselves)"></td><td><button class="sm ghost" data-act="impRowDel" data-ir="${esc(id)}|${i}">✕</button></td></tr>`; }).join('');
   } else if (x.kind === 'roster') {
     const T = ST.impTeam?.[id] ?? x.team ?? matchSchool(impOut(x)?.team);
@@ -2148,7 +2155,9 @@ Object.assign(ACT, {
     if (x.kind === 'schedule') {
       const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');
       const s = nextKey(), me = team(T), coachG = []; let made = 0;
+      let left = 0;
       rows.forEach(r => { const w = +r.week, opp = matchSchool(r.opp);
+        if (opp && !impKeep(T, opp, r)) { left++; return; }
         if (!opp || r.week === '' || isNaN(w)) { skipped.push(r.opp || '?'); return; }
         const clash = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && g.week === w && (g.type || 'reg') === 'reg' && (g.home === T || g.away === T || g.home === opp || g.away === opp));
         if (clash) { if (!((clash.home === T && clash.away === opp) || (clash.home === opp && clash.away === T))) skipped.push(`${r.opp} (week ${w} already has a game)`); return; }
@@ -2156,7 +2165,7 @@ Object.assign(ACT, {
         if (twice) { skipped.push(`${r.opp} (already on the schedule in week ${twice.week})`); return; }
         const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), k = impKindOf(T, opp, r);
         ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' ? opp : T, away: r.where === 'away' ? T : opp, neutral: r.where === 'neutral', ...(k.ccs ? { ccs: true } : {}), cg: coachOpp ? ot.conf === me.conf : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
-      msg = `${made} game${made === 1 ? '' : 's'} added to ${me.name}'s ${SN(s)} schedule${coachG.length ? `, ${coachG.length} against coaches: ${coachG.join(', ')}` : ''}. Games already added from the other coach's schedule were skipped`;
+      msg = `${made} game${made === 1 ? '' : 's'} added to ${me.name}'s ${SN(s)} schedule${coachG.length ? `, ${coachG.length} against coaches: ${coachG.join(', ')}` : ''}. Games already added from the other coach's schedule were skipped${left ? `; ${left} non-conference placeholder${left === 1 ? '' : 's'} left out` : ''}`;
     } else if (x.kind === 'roster') {
       const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');
       const ro = rows.filter(r => String(r.name).trim()).map(r => ({ n: String(r.name).trim(), pos: String(r.pos || '').trim().toUpperCase(), ovr: +r.ovr || null, yr: String(r.yr || '').trim() })).sort((a, b) => (b.ovr || 0) - (a.ovr || 0)).slice(0, 15);
@@ -2193,7 +2202,7 @@ Object.assign(ACT, {
 // Edits in the check tables are kept until Apply (the bot's updates redraw the page).
 document.addEventListener('change', e => {
   const c = e.target.closest('[data-ir]'), tsel = e.target.closest('[data-it]');
-  if (c && ST.impRows) { const [id, i, f] = c.dataset.ir.split('|'), r = ST.impRows[id]?.[+i]; if (r) { r[f] = c.type === 'checkbox' ? c.checked : c.value; if (['opp', 'team', 'away', 'home'].includes(f)) render(); } }
+  if (c && ST.impRows) { const [id, i, f] = c.dataset.ir.split('|'), r = ST.impRows[id]?.[+i]; if (r) { r[f] = c.type === 'checkbox' ? c.checked : c.value; if (['opp', 'team', 'away', 'home', 'keep', 'ccs'].includes(f)) render(); } }
   if (tsel) (ST.impTeam ||= {})[tsel.dataset.it] = tsel.value;
   if (e.target.id === 'impKind') { ST.impKind = e.target.value; render(); }
 });
