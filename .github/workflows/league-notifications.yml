@@ -952,7 +952,7 @@ jobs:
                   rs = [r for r in (LG.get('reporters') or []) if isinstance(r, dict) and str(r.get('name') or '').strip()]
                   return {str(r.get('id') or i): r for i, r in enumerate(rs or DEFAULT_REPORTERS)}
               KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog', 'trash'], 'stat': ['stats', 'history'], 'game': ['news', 'hype', 'gossip', 'blog', 'trash'], 'upcoming': ['news', 'gossip', 'betting', 'blog', 'trash'],
-                            'bet': ['betting', 'gossip', 'blog', 'trash'], 'pick': ['betting', 'blog'], 'play': ['news', 'hype', 'blog', 'trash', 'stats', 'gossip'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
+                            'bet': ['betting', 'gossip', 'blog', 'trash'], 'pick': ['betting', 'blog'], 'play': ['news', 'hype', 'blog', 'trash', 'stats', 'gossip'], 'record': ['history', 'stats'], 'draft': ['news', 'hype', 'gossip', 'blog', 'trash', 'history'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
               def colint(c):
                   try: return int(str(c).lstrip('#')[:6], 16)
                   except Exception: return 0xF5B82E
@@ -1217,6 +1217,16 @@ jobs:
                   if acc.get('season') == S and acc.get('u'):
                       u, v = max(acc['u'].items(), key=lambda kv: kv[1].get('p') or 0)
                       if v.get('l'): add(f'pass-{u}-{v.get("l")}', 'record', f"The Cracker Pass leader is at level {v['l']}" + (f", holding {v['a']}." if v.get('a') else '.'))
+                  # The restart's Team Draft: one fact per pick, from the draft until Week 2 of the new season.
+                  Dr_ = LG.get('draft') or {}
+                  if Dr_.get('status') == 'done' and Dr_.get('season') and (S < int(Dr_['season']) or (S == int(Dr_['season']) and WK <= 2)):
+                      dn = int(Dr_['season']) - int(LG.get('firstSeason') or 2026) + 1
+                      pk = sorted([p for p in query('draft', 'season', 'EQUAL', int(Dr_['season'])) if p.get('team') and not p.get('deleted')], key=lambda p: int(p.get('at') or 0))
+                      TT = {t['id']: t for t in docs('teams')}
+                      for i, p in enumerate(pk):
+                          c = TT.get(p['team'], {}).get('conf') or ''
+                          add(f"draft{Dr_['season']}-{p['team']}", 'draft', f"In the Season {dn} Team Draft (the restart), Coach {p.get('coach')} took {nm(p['team'])} with pick #{i + 1} of {len(pk)}" + (f", and plays in the {c} this season" if c in TCONF else '') + ".")
+                      if pk: add(f"draft{Dr_['season']}-first", 'draft', f"Coach {pk[0].get('coach')} had the first pick of the Season {dn} Team Draft and took {nm(pk[0]['team'])}; Coach {pk[-1].get('coach')} picked last and took {nm(pk[-1]['team'])}.")
                   return out
 
               TW_FORMATS = ['a hot take', 'a one-liner', 'a fake poll with 2 or 3 options', 'a mock BREAKING report', 'a quick top-3 list', 'a question to the timeline',
@@ -1241,7 +1251,7 @@ jobs:
                   past = (st.get('tweetHist') or {}).get(pid) or []
                   fmt = random.choice(TW_FORMATS)
                   prompt = (f"You write one short made-up social media post (a 'tweet') for the Discord feed of a friends' online College Football 27 dynasty league called the OEC "
-                            f"(Original Entertaining Crackers). Its play-money currency is Crackers. The coaches are: {coaches}.\n"
+                            f"(Original Entertaining Crackers). Its play-money currency is Crackers. The coaches are: {coaches}.\n{league_ctx()}\n"
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
                             f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
                             + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
@@ -1324,7 +1334,19 @@ jobs:
                       time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id']); tw_remember(rp['who'], rp['text'])
                       st['replyHist'] = (st.get('replyHist', []) + [rp['who']])[-12:]
               def tw_coaches():
-                  return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and (t.get('conf') == LG.get('conference') or (tiered(LG.get('season')) and t.get('conf') in TCONF))}))[:900]
+                  # Coach (Team) for the coaches in the league; in tiered seasons, and while the restart is being set up, with each one's conference.
+                  tr = bool(TIERS.get('from'))
+                  return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')}{', ' + str(t.get('conf')) if tr and t.get('conf') in TCONF else ''})" for t in docs('teams') if str(t.get('coach') or '').strip() and not t.get('deleted') and (t.get('conf') == LG.get('conference') or (tr and t.get('conf') in TCONF))}))[:1100]
+              def league_ctx():
+                  # What every account should know about how the league works right now.
+                  if not TIERS.get('from'): return ''
+                  fs = int(LG.get('firstSeason') or 2026); n0 = int(TIERS['from']) - fs + 1; S = int(LG.get('season') or 0)
+                  tl = ', '.join(f"{x['conf']} (Tier {x['t']}{', the top tier' if x['t'] == 1 else ''})" for x in sorted(TLIST, key=lambda x: x['t']))
+                  how = f"The league plays in four tiered conferences: {tl}. Every season the top finisher in each tier (the Tier Champion) moves up a tier and last place moves down. "
+                  if S <= int(TIERS['from']) or not ((LG.get('restart') or {}).get('done')):
+                      return (f"Big league news: the OEC just restarted as a brand-new dynasty starting with Season {n0}. Every coach drafted a new team in a Team Draft, "
+                              f"so everyone is at a new school this year. {how}Coach records and league history from Seasons 1-{n0 - 1} still count. ")
+                  return how
               def big_result(g, gotw_id=''):
                   # Why a final is worth a live reaction (or None): title game, bowl, Game of the Week, upset, blowout, nail-biter, shootout.
                   T_ = {t['id']: t for t in docs('teams')}
@@ -1515,7 +1537,7 @@ jobs:
                   prompt = (f"You're the writers' room for 'OEC 𝕏', a made-up social media feed in the Discord of a friends' online College Football 27 dynasty league called the OEC "
                             f"(Original Entertaining Crackers; the play-money currency is Crackers). Invent a new running storyline: a funny soap-opera league subplot that plays out over {span}, "
                             f"told through posts from these accounts:\n{story_lineup(R)}\n"
-                            f"The coaches are: {tw_coaches()}. It's Season {season}, Week {wk}; the regular season ends after week {fw}.\n"
+                            f"The coaches are: {tw_coaches()}. {league_ctx()}It's Season {season}, Week {wk}; the regular season ends after week {fw}.\n"
                             + (f"Real league facts you can build on (optional; never invent other scores or records): {' | '.join(facts)}\n" if facts else '')
                             + (f"The commissioner asked for this storyline: {idea}\nIf the idea names coaches, use them; otherwise: {who}\n" if idea else
                                "Ideas: a coach on the hot seat, a recruiting war over a 5-star, a Wi-Fi scandal, a leaked playbook, a sportsbook audit, a feud that builds to a scheduled matchup, "
@@ -1556,7 +1578,7 @@ jobs:
                             f"(Original Entertaining Crackers; play-money currency: Crackers). Continue this running storyline.\n"
                             f"Storyline: {s['title']}. Cast: {', '.join(s.get('cast') or []) or 'see the posts'}{' (earlier cameos: ' + ', '.join(dict.fromkeys(s['cameos'])) + ')' if s.get('cameos') else ''}. So far: {s.get('summary')}\nPlan (private): {s.get('plan')}\n"
                             f"Its recent posts, oldest first: {json.dumps(s.get('recent', [])[-6:], ensure_ascii=False)}\n"
-                            f"The accounts:\n{story_lineup(R)}\nThe coaches are: {tw_coaches()}. It's Season {season}, Week {wk}{'' if LG.get('phase') == 'Regular Season' else ' (' + str(LG.get('phase')) + ')'}.\n"
+                            f"The accounts:\n{story_lineup(R)}\nThe coaches are: {tw_coaches()}. {league_ctx()}It's Season {season}, Week {wk}{'' if LG.get('phase') == 'Regular Season' else ' (' + str(LG.get('phase')) + ')'}.\n"
                             f"{story_cast_news(s, T, G)} If a real result fits the story, react to it; never invent scores or records.\n"
                             + ("THIS IS THE FINALE: resolve the storyline now with a satisfying, funny payoff and close it out for good. " if final else
                                f"{left} Move it forward with something new: a twist, a fresh rumor, an escalation, a denial, or a reaction to a real result. Don't just repeat earlier posts. ")
