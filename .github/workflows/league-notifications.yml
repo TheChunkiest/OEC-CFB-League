@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       card:
-        description: 'Post to the Discord feed now: week (last week''s recap image), preview, season, tweet (one reporter tweet) or story (the next storyline post). Leave empty for a normal run.'
+        description: 'Post to the Discord feed now: week (last week''s recap image), preview, season, draft (the Team Draft recap), tweet (one reporter tweet) or story (the next storyline post). Leave empty for a normal run.'
         required: false
         default: ''
 permissions:
@@ -35,6 +35,10 @@ jobs:
       DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
       DISCORD_FEED: ${{ secrets.DISCORD_FEED }}
       DISCORD_RESULTS: ${{ secrets.DISCORD_RESULTS }}
+      # Optional threads: the Team Draft thread, OEC 𝕏 reporter posts and image recaps (each falls back to the feed).
+      DISCORD_DRAFT: ${{ secrets.DISCORD_DRAFT }}
+      DISCORD_X: ${{ secrets.DISCORD_X }}
+      DISCORD_RECAPS: ${{ secrets.DISCORD_RECAPS }}
       CARD: ${{ github.event.inputs.card }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     timeout-minutes: 8
@@ -121,9 +125,34 @@ jobs:
               cur = kick.get(i['gameId'])
               if not cur or (i.get('respondedAt') or 0) > (cur.get('respondedAt') or 0): kick[i['gameId']] = i
 
+          # FBS programs (programs.js): CPU opponents have no team doc, so their names and abbreviations come from here.
+          try: _prog = open('programs.js').read()
+          except Exception: _prog = ''
+          slugn = lambda n: re.sub(r'^-|-$', '', re.sub(r'[^a-z0-9]+', '-', str(n or '').lower()))
+          PROGN, PALIAS = {}, {}
+          for _k, _body in re.findall(r"'([^']+)': \{ (name: [^}]*)\}", _prog):
+              _n = re.search(r'name: "([^"]+)"', _body); _a = re.search(r"abbr: '([^']*)'", _body)
+              if not _n: continue
+              _id = slugn(_n.group(1)); PALIAS[_k.lower()] = _id
+              if 'alias: true' not in _body:
+                  PROGN[_id] = {'name': _n.group(1), 'abbr': _a.group(1) if _a else _n.group(1)}
+                  PALIAS[_n.group(1).lower()] = _id
+                  if _a: PALIAS.setdefault(_a.group(1).lower(), _id)
           def tname(tid):
               if tid not in teams: teams[tid] = one(f'teams/{tid}')
+              if not teams.get(tid) and tid in PROGN: teams[tid] = dict(PROGN[tid])
               return (teams.get(tid) or {}).get('name') or tid
+          def coach_of(g, side):
+              c = str(g.get(side + 'Coach') or '').strip()
+              if not c: tname(g.get(side)); c = str((teams.get(g.get(side)) or {}).get('coach') or '').strip()
+              return '' if c.upper() == 'CPU' else c
+          is_uu = lambda g: bool(coach_of(g, 'home') and coach_of(g, 'away'))   # a game between two coaches
+          # Tiered conferences (Season 5 restart): league.tiers = {from, list: [{t, conf}]}.
+          TIERS = (LG or {}).get('tiers') or {}
+          TLIST = TIERS.get('list') or [{'t': 1, 'conf': 'ACC'}, {'t': 2, 'conf': 'Big 12'}, {'t': 3, 'conf': 'SEC'}, {'t': 4, 'conf': 'Big Ten'}]
+          TCONF = {x['conf']: x for x in TLIST}
+          def tiered(s): return TIERS.get('from') is not None and int(s or 0) >= int(TIERS['from'])
+          def tier_sizes(n, k=4): b, e = divmod(n, k); return [b + (1 if i >= k - e else 0) for i in range(k)]
           repo = os.environ.get('GITHUB_REPOSITORY', '')
           site = f"https://{repo.split('/')[0].lower()}.github.io/{repo.split('/')[1]}/index.html" if '/' in repo else ''
           gcache = {}
@@ -252,7 +281,7 @@ jobs:
                   if ck: _Q[ck] = out
                   return [dict(x) for x in out] if ck else out
               def query_(col, field, op, value):
-                  v = {'booleanValue': value} if isinstance(value, bool) else {'integerValue': str(value)}
+                  v = {'booleanValue': value} if isinstance(value, bool) else {'stringValue': value} if isinstance(value, str) else {'integerValue': str(value)}
                   rows = call(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': field}, 'op': op, 'value': v}}}})
                   out = []
                   for row in rows:
@@ -330,6 +359,10 @@ jobs:
                       else: print('send failed', e.code, err[:200])
               # ---- Discord: a bot token plus two channel ids (all GitHub secrets; nothing in the repo) ----
               DTOK, DFEED, DRES = (os.environ.get(k, '').strip() for k in ('DISCORD_BOT_TOKEN', 'DISCORD_FEED', 'DISCORD_RESULTS'))
+              # 𝕏 reporter posts and image recaps get their own threads when those secrets are set; the draft has its own thread.
+              DX = os.environ.get('DISCORD_X', '').strip() or DFEED
+              DREC = os.environ.get('DISCORD_RECAPS', '').strip() or DFEED
+              DDRAFT = os.environ.get('DISCORD_DRAFT', '').strip()
               def dcall(path, body=None, method=None, tries=2):
                   rq = urllib.request.Request('https://discord.com/api/v10' + path, data=json.dumps(body).encode() if body is not None else None, method=method,
                       headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
@@ -401,13 +434,16 @@ jobs:
                               except Exception: pass
                       return FC[(kind, size)]
                   clean = lambda x: ''.join(ch for ch in str(x or '') if ord(ch) < 0x2190 or 0x2c00 <= ord(ch) < 0xfe00).strip()
-                  name = lambda tid: str(T.get(tid, {}).get('name') or tid)
-                  abbr = lambda tid: str(T.get(tid, {}).get('abbr') or str(tid)[:4]).upper()
+                  name = lambda tid: str(T.get(tid, {}).get('name') or (PROGN.get(tid) or {}).get('name') or tid)
+                  abbr = lambda tid: str(T.get(tid, {}).get('abbr') or (PROGN.get(tid) or {}).get('abbr') or str(tid)[:4]).upper()
                   coach = lambda tid: clean(T.get(tid, {}).get('coach')) or 'CPU'
                   sgn = lambda n: f"{'+' if n >= 0 else '-'}{abs(int(n)):,}"
                   odds = lambda o: f"{'+' if o > 0 else ''}{int(o)}"
                   conf = LG.get('conference') or ''
                   sn = S - int(LG.get('firstSeason') or 2026) + 1
+                  TR = tiered(S)   # tiered season: four tier conferences of coaches
+                  tconf = lambda tid: (T.get(tid) or {}).get('conf') if TR and (T.get(tid) or {}).get('conf') in TCONF and str((T.get(tid) or {}).get('coach') or '').strip() else None
+                  uu = is_uu
                   Wd, pad = 1080, 48
                   GOLD, RED, WHITE, SOFT, DIM, CARD, EDGE = (245, 184, 46), (225, 29, 42), (255, 255, 255), (205, 195, 197), (150, 140, 142), (26, 20, 22), (60, 48, 50)
 
@@ -420,9 +456,12 @@ jobs:
                           if upto is not None and (typ != 'reg' or int(g.get('week') or 0) > upto): continue
                           hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
                           for tid, won, opp, pf, pa in ((g['home'], hw, g['away'], hs, as_), (g['away'], not hw, g['home'], as_, hs)):
-                              r = R.setdefault(tid, {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''})
+                              r = R.setdefault(tid, {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'uw': 0, 'ul': 0, 'pf': 0, 'pa': 0, 'st': ''})
                               r['w' if won else 'l'] += 1; r['pf'] += pf; r['pa'] += pa
-                              if typ == 'reg' and conf and T.get(tid, {}).get('conf') == conf and T.get(opp, {}).get('conf') == conf: r['cw' if won else 'cl'] += 1
+                              if TR:
+                                  if typ == 'reg' and (g.get('cg') or (tconf(tid) and tconf(tid) == tconf(opp))): r['cw' if won else 'cl'] += 1
+                                  if uu(g): r['uw' if won else 'ul'] += 1
+                              elif typ == 'reg' and conf and T.get(tid, {}).get('conf') == conf and T.get(opp, {}).get('conf') == conf: r['cw' if won else 'cl'] += 1
                               k = 'W' if won else 'L'; r['st'] = k + str(int(r['st'][1:]) + 1) if r['st'][:1] == k else k + '1'
                       return R
 
@@ -491,7 +530,7 @@ jobs:
                           H = c.y + 50; im = c.im.crop((0, 0, Wd, H)); d = ImageDraw.Draw(im)
                           d.text((pad, H - 46), site.replace('https://', '').replace('/index.html', '') if site else 'OEC CFB League Hub', font=font(False, 24), fill=DIM)
                           buf = io.BytesIO(); im.save(buf, 'PNG', optimize=True)
-                          dupload(DFEED, buf.getvalue(), fname, title)
+                          dupload(DREC, buf.getvalue(), fname, title)
 
                   def bettors(ws):
                       # Net Crackers and W-L per bettor over settled wagers.
@@ -508,48 +547,67 @@ jobs:
                       if not S or ph not in ('Regular Season', 'Conference Championship', 'Postseason'): return
                       gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
                       pick = (lambda g: (g.get('type') or 'reg') == 'reg' and int(g.get('week') or -1) == W) if ph == 'Regular Season' else (lambda g: g.get('type') == 'ccg') if ph == 'Conference Championship' else (lambda g: g.get('type') == 'bowl')
+                      if TR and ph == 'Conference Championship': pick = lambda g: g.get('type') == 'cct'
+                      elif TR and ph == 'Postseason': pick = lambda g: g.get('type') in ('cfp', 'bowl')
                       wk = sorted([g for g in gs if pick(g) and g.get('homeScore') is not None and g.get('awayScore') is not None], key=lambda g: str(g.get('id')))
                       if not wk: return
+                      # Tiered seasons: the headline and the rows are games between coaches; CPU games get a small list of their own.
+                      cpu_wk = [g for g in wk if TR and not uu(g)] if TR else []
+                      if TR: wk = [g for g in wk if uu(g)]
                       R = records(gs, W if ph == 'Regular Season' else 99)
-                      CONF = conf.upper()
-                      head = (f'WEEK {W} IN THE {CONF}' if CONF and len(CONF) <= 5 else f'WEEK {W} RESULTS') if ph == 'Regular Season' else 'LEAGUE TITLE' if ph == 'Conference Championship' else 'BOWL SEASON'
-                      c = Card(head, f'SEASON {sn} · {S}'); d = c.d
+                      CONF = '' if TR else conf.upper()
+                      head = (f'WEEK {W} IN THE {CONF}' if CONF and len(CONF) <= 5 else f'WEEK {W} RESULTS') if ph == 'Regular Season' else ('CONFERENCE TITLES' if TR else 'LEAGUE TITLE') if ph == 'Conference Championship' else ('PLAYOFF & BOWLS' if TR else 'BOWL SEASON')
+                      c = Card(head, f'SEASON {sn}'); d = c.d
                       gw = LG.get('gotw') or {}
                       if not (gw.get('season') == S and int(gw.get('week') or -1) == W): gw = st.get('gotwLast') or {}
                       gotw = gw.get('gameId') if gw.get('season') == S and int(gw.get('week') or -1) == W else ''
                       sc_ = lambda g: (int(g['homeScore']), int(g['awayScore']))
-                      hero = next((g for g in wk if g.get('id') == gotw), None) or max(wk, key=lambda g: (abs(sc_(g)[0] - sc_(g)[1]), str(g.get('id'))))
-                      label = ('LEAGUE TITLE GAME' if hero.get('type') == 'ccg' else clean(hero.get('bowl') or hero.get('name') or '').upper() or 'BOWL GAME' if hero.get('type') == 'bowl' else 'GAME OF THE WEEK' if hero.get('id') == gotw else 'BIGGEST WIN') + '  ·  FINAL'
-                      cname = lambda g, side: clean(g.get(side + 'Coach')) or coach(g[side])
-                      poss = lambda n: n + ("'" if n.endswith('s') else "'s")
-                      def dark(col, k=.45): return tuple(int(v * k) for v in col)
-                      # The headline game: both teams' colors side by side, the winner bright.
-                      y = c.y; d.text((pad, y), label, font=font2('b', 22), fill=GOLD); y += 40
-                      hw, bh = (Wd - 2 * pad) // 2, 230
-                      hs, as_ = sc_(hero); hwin = hs > as_
-                      for j, (side, sc, won) in enumerate((('away', as_, not hwin), ('home', hs, hwin))):
-                          tid = hero[side]; x = pad + j * hw; c1, ink, c2 = colors(tid)
-                          d.rectangle([x, y, x + hw, y + bh], fill=c1 if won else dark(c1)); d.rectangle([x, y + bh - 10, x + hw, y + bh], fill=c2 if won else dark(c2))
-                          tc = ink if won else (200, 190, 192); r = R.get(tid) or {}
-                          nm = c.fit(name(tid).upper(), font2('k', 34), hw - 40); f = font2('k', 34); d.text((x + (hw - d.textlength(nm, font=f)) / 2, y + 20), nm, font=f, fill=tc)
-                          f = font2('h', 112); s_ = str(sc); d.text((x + (hw - d.textlength(s_, font=f)) / 2, y + 58), s_, font=f, fill=tc)
-                          cc = cname(hero, side); sub = (f"Coach {cc}" if cc != 'CPU' else 'CPU') + (f" · {r['w']}-{r['l']}" if r else '')
-                          f = font2('m', 22); sub = c.fit(sub, f, hw - 30); d.text((x + (hw - d.textlength(sub, font=f)) / 2, y + 186), sub, font=f, fill=tc)
-                      d.ellipse([Wd / 2 - 34, y + bh / 2 - 34, Wd / 2 + 34, y + bh / 2 + 34], fill=(15, 11, 12), outline=GOLD, width=3)
-                      at = 'vs' if hero.get('neutral') else '@'; f = font2('h', 28); d.text((Wd / 2 - d.textlength(at, font=f) / 2, y + bh / 2 - 18), at, font=f, fill=GOLD)
-                      y += bh + 14
-                      ws, ls = ('home', 'away') if hwin else ('away', 'home'); mg = abs(hs - as_)
-                      who = lambda side: (poss(cname(hero, side)) + ' ' if cname(hero, side) != 'CPU' else '') + name(hero[side])
-                      verb = 'wins by forfeit over' if hero.get('forfeit') else 'rolls' if mg >= 28 else 'handles' if mg >= 14 else 'beats' if mg >= 7 else 'edges'
-                      cap = f"{who(ws)} {verb} {who(ls)}" + ('' if hero.get('forfeit') else f" by {mg}")
-                      f = font2('sb', 26); cap = c.fit(cap, f, Wd - 2 * pad); d.text((Wd / 2 - d.textlength(cap, font=f) / 2, y), cap, font=f, fill=SOFT); y += 60
-                      c.y = y
+                      hero = None
+                      if not wk:
+                          d.text((pad, c.y), 'No user games this week.', font=font2('sb', 26), fill=SOFT); c.y += 50
+                      else:
+                          hero = next((g for g in wk if g.get('id') == gotw), None) or max(wk, key=lambda g: (abs(sc_(g)[0] - sc_(g)[1]), str(g.get('id'))))
+                          label = (f"{clean(hero.get('conf') or 'CONFERENCE').upper()} TITLE GAME" if hero.get('type') == 'cct' else clean(hero.get('note') or 'COLLEGE FOOTBALL PLAYOFF').upper() if hero.get('type') == 'cfp' else 'CRACKER CLASH SERIES' if hero.get('ccs') and hero.get('id') != gotw else 'LEAGUE TITLE GAME' if hero.get('type') == 'ccg' else clean(hero.get('bowl') or hero.get('name') or '').upper() or 'BOWL GAME' if hero.get('type') == 'bowl' else 'GAME OF THE WEEK' if hero.get('id') == gotw else 'BIGGEST WIN') + '  ·  FINAL'
+                          cname = lambda g, side: clean(g.get(side + 'Coach')) or coach(g[side])
+                          poss = lambda n: n + ("'" if n.endswith('s') else "'s")
+                          def dark(col, k=.45): return tuple(int(v * k) for v in col)
+                          # The headline game: both teams' colors side by side, the winner bright.
+                          y = c.y; d.text((pad, y), label, font=font2('b', 22), fill=GOLD); y += 40
+                          hw, bh = (Wd - 2 * pad) // 2, 230
+                          hs, as_ = sc_(hero); hwin = hs > as_
+                          for j, (side, sc, won) in enumerate((('away', as_, not hwin), ('home', hs, hwin))):
+                              tid = hero[side]; x = pad + j * hw; c1, ink, c2 = colors(tid)
+                              d.rectangle([x, y, x + hw, y + bh], fill=c1 if won else dark(c1)); d.rectangle([x, y + bh - 10, x + hw, y + bh], fill=c2 if won else dark(c2))
+                              tc = ink if won else (200, 190, 192); r = R.get(tid) or {}
+                              nm = c.fit(name(tid).upper(), font2('k', 34), hw - 40); f = font2('k', 34); d.text((x + (hw - d.textlength(nm, font=f)) / 2, y + 20), nm, font=f, fill=tc)
+                              f = font2('h', 112); s_ = str(sc); d.text((x + (hw - d.textlength(s_, font=f)) / 2, y + 58), s_, font=f, fill=tc)
+                              cc = cname(hero, side); sub = (f"Coach {cc}" if cc != 'CPU' else 'CPU') + (f" · {r['w']}-{r['l']}" if r else '')
+                              f = font2('m', 22); sub = c.fit(sub, f, hw - 30); d.text((x + (hw - d.textlength(sub, font=f)) / 2, y + 186), sub, font=f, fill=tc)
+                          d.ellipse([Wd / 2 - 34, y + bh / 2 - 34, Wd / 2 + 34, y + bh / 2 + 34], fill=(15, 11, 12), outline=GOLD, width=3)
+                          at = 'vs' if hero.get('neutral') else '@'; f = font2('h', 28); d.text((Wd / 2 - d.textlength(at, font=f) / 2, y + bh / 2 - 18), at, font=f, fill=GOLD)
+                          y += bh + 14
+                          ws, ls = ('home', 'away') if hwin else ('away', 'home'); mg = abs(hs - as_)
+                          who = lambda side: (poss(cname(hero, side)) + ' ' if cname(hero, side) != 'CPU' else '') + name(hero[side])
+                          verb = 'wins by forfeit over' if hero.get('forfeit') else 'rolls' if mg >= 28 else 'handles' if mg >= 14 else 'beats' if mg >= 7 else 'edges'
+                          cap = f"{who(ws)} {verb} {who(ls)}" + ('' if hero.get('forfeit') else f" by {mg}")
+                          f = font2('sb', 26); cap = c.fit(cap, f, Wd - 2 * pad); d.text((Wd / 2 - d.textlength(cap, font=f) / 2, y), cap, font=f, fill=SOFT); y += 60
+                          c.y = y
                       # Everything else that week, one row per game: away on the left, home on the right, the winner bright.
                       rest = [g for g in wk if g is not hero]
+                      def grp(g):
+                          if not TR: return f'AROUND THE {CONF}' if CONF and len(CONF) <= 5 else 'AROUND THE LEAGUE'
+                          if g.get('type') == 'cct': return f"{clean(g.get('conf') or 'CONFERENCE').upper()} TITLE GAME"
+                          if g.get('type') == 'cfp': return clean(g.get('note') or 'COLLEGE FOOTBALL PLAYOFF').upper()
+                          if g.get('type') == 'bowl': return 'BOWL GAMES'
+                          if g.get('ccs'): return 'CRACKER CLASH SERIES'
+                          cf = tconf(g['home']) if tconf(g['home']) and tconf(g['home']) == tconf(g['away']) else None
+                          return cf.upper() if cf else 'AROUND THE LEAGUE'
+                      order_ = ['CRACKER CLASH SERIES'] + [x['conf'].upper() for x in TLIST]
+                      rest.sort(key=lambda g: (order_.index(grp(g)) if grp(g) in order_ else 99, str(g.get('id'))))
                       if rest:
-                          c.chyron(f'AROUND THE {CONF}' if CONF and len(CONF) <= 5 else 'AROUND THE LEAGUE'); c.y += 2
-                          mid = Wd / 2
+                          mid = Wd / 2; last_grp = None
                           for g in rest:
+                              if grp(g) != last_grp: last_grp = grp(g); c.chyron(last_grp); c.y += 2
                               y = c.y; ghs, gas = sc_(g); d.rounded_rectangle([pad, y, Wd - pad, y + 88], radius=14, fill=CARD, outline=EDGE)
                               for j, (side, sc, won) in enumerate((('away', gas, gas > ghs), ('home', ghs, ghs > gas))):
                                   tid = g[side]; nf = font2('x' if won else 'sb', 28); nc = WHITE if won else (150, 140, 142); sf = font2('h', 50); scc = WHITE if won else (110, 100, 102)
@@ -591,8 +649,52 @@ jobs:
                               c.rtext(Wd - pad - 16, y + 7, f"{float(p['g']):.1f}", font2('h', 36), (126, 226, 168) if p['g'] >= 8 else WHITE)
                               c.y += 62
                           c.y += 6
+                      # Tiered seasons: coaches' CPU games, listed plainly.
+                      if cpu_wk:
+                          c.chyron('CPU GAMES'); c.y += 2
+                          cw2 = (Wd - 2 * pad - 24) // 2
+                          for i, g in enumerate(cpu_wk):
+                              col, row = i % 2, i // 2; x = pad + col * (cw2 + 24); ry = c.y + row * 38
+                              hs_, as__ = int(g['homeScore']), int(g['awayScore'])
+                              txt = f"{abbr(g['away'])} {as__}, {abbr(g['home'])} {hs_}"
+                              d.text((x, ry), c.fit(txt, font2('m', 22), cw2), font=font2('m', 22), fill=SOFT)
+                          c.y += ((len(cpu_wk) + 1) // 2) * 38 + 14
+                      if TR:
+                          # The race: each tier conference, record vs coaches and conference record.
+                          tiers_ = [(x, [tid for tid, t in T.items() if tconf(tid) == x['conf']]) for x in TLIST]
+                          tiers_ = [(x, ids) for x, ids in tiers_ if ids]
+                          if tiers_:
+                              c.chyron('THE RACE'); c.y += 2
+                              z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'uw': 0, 'ul': 0, 'pf': 0, 'pa': 0, 'st': ''}
+                              cw = (Wd - 2 * pad - 24) // 2; y0 = c.y; hmax = 0
+                              for k, (x, ids) in enumerate(tiers_):
+                                  ids.sort(key=lambda t: (-(R.get(t, z)['cw'] / max(1, R.get(t, z)['cw'] + R.get(t, z)['cl'])), -R.get(t, z)['cw'], -(R.get(t, z)['uw'] / max(1, R.get(t, z)['uw'] + R.get(t, z)['ul'])), name(t)))
+                                  col, row = k % 2, k // 2; bx = pad + col * (cw + 24)
+                                  by = y0 + row * (64 + 46 * 5)
+                                  d.text((bx, by), x['conf'].upper(), font=font2('x', 26), fill=GOLD)
+                                  c.rtext(bx + cw - 90, by + 6, 'USERS', font2('m', 17), DIM); c.rtext(bx + cw - 12, by + 6, 'CONF', font2('m', 17), DIM)
+                                  for i, tid in enumerate(ids[:6]):
+                                      ry = by + 40 + i * 46; r = R.get(tid, z)
+                                      d.rounded_rectangle([bx, ry, bx + cw, ry + 40], radius=8, fill=(22, 18, 19))
+                                      d.rectangle([bx + 10, ry + 8, bx + 16, ry + 32], fill=colors(tid)[0])
+                                      d.text((bx + 26, ry + 6), c.fit(f"{name(tid)} · {coach(tid)}", font2('sb', 22), cw - 190), font=font2('sb', 22), fill=WHITE)
+                                      c.rtext(bx + cw - 90, ry + 5, f"{r['uw']}-{r['ul']}", font2('h', 26), WHITE)
+                                      c.rtext(bx + cw - 12, ry + 5, f"{r['cw']}-{r['cl']}", font2('h', 26), SOFT)
+                                  hmax = max(hmax, by + 40 + len(ids[:6]) * 46)
+                              c.y = hmax + 16
+                              # The Cracker Clash Series so far: wins for each tier against its paired tier.
+                              cc = {}
+                              for g in gs:
+                                  if not g.get('ccs') or g.get('homeScore') is None or g.get('awayScore') is None: continue
+                                  if ph == 'Regular Season' and int(g.get('week') or 0) > W: continue
+                                  w_ = g['home'] if int(g['homeScore']) > int(g['awayScore']) else g['away']
+                                  if tconf(w_): cc[tconf(w_)] = cc.get(tconf(w_), 0) + 1
+                              if cc:
+                                  pairs = [(TLIST[i]['conf'], TLIST[i + 1]['conf']) for i in range(0, len(TLIST) - 1, 2)]
+                                  t_ = '   ·   '.join(f"{a} {cc.get(a, 0)}, {b} {cc.get(b, 0)}" for a, b in pairs)
+                                  d.text((pad, c.y), c.fit('Cracker Clash Series: ' + t_, font2('m', 23), Wd - 2 * pad), font=font2('m', 23), fill=SOFT); c.y += 40
                       # The conference race: two columns, conference record.
-                      lt = [tid for tid, t in T.items() if t.get('conf') == conf]
+                      lt = [] if TR else [tid for tid, t in T.items() if t.get('conf') == conf]
                       z = {'cw': 0, 'cl': 0, 'w': 0, 'l': 0, 'pf': 0, 'pa': 0, 'st': ''}
                       lt.sort(key=lambda t: (-(R.get(t, z)['cw'] / max(1, R.get(t, z)['cw'] + R.get(t, z)['cl'])), -R.get(t, z)['cw'], -(R.get(t, z)['pf'] - R.get(t, z)['pa']), name(t)))
                       if lt:
@@ -623,7 +725,7 @@ jobs:
                       for t_ in lines:
                           f = font2('m', 23); d.text((pad, c.y), c.fit(t_, f, Wd - 2 * pad), font=f, fill=SOFT); c.y += 36
                       c.y += 16
-                      c.post(f'oec-s{sn}-{head.lower().replace(" ", "-")}.png', f'📸 **{head.title()}** · Season {sn}')
+                      c.post(f'oec-s{sn}-{head.lower().replace(" & ", "-and-").replace(" ", "-")}.png', f'📸 **{head.title()}** · Season {sn}')
 
                   elif kind == 'season':
                       h = one(f'history/{S}') or {}
@@ -631,8 +733,29 @@ jobs:
                       R = records(gs); RR = records(gs, 99)
                       cr = R.get(h.get('champTeam')) if h.get('champTeam') else None
                       tl = ((LG.get('prePicks') or {}).get('tally') or {}) if (LG.get('prePicks') or {}).get('season') == S else {}
-                      c = Card(f'SEASON {sn} IN REVIEW', str(S)); d = c.d
+                      c = Card(f'SEASON {sn} IN REVIEW', 'TIERED CONFERENCES' if TR else (conf.upper() or 'OEC CFB')); d = c.d
                       c.champ(h, 'LEAGUE CHAMPION', f"{cr['w']}-{cr['l']}" if cr else '')
+                      if TR:
+                          if h.get('champHow'): d.text((pad + 24, c.y - 14), c.fit(clean(h['champHow']), font(False, 22), Wd - 2 * pad - 48), font=font(False, 22), fill=DIM); c.y += 30
+                          if h.get('natChamp') and h.get('natChamp') != h.get('champTeam'):
+                              d.text((pad + 24, c.y), c.fit(f"National champion: {name(h['natChamp'])}" + ('' if coach(h['natChamp']) != 'CPU' else ' (CPU)'), font(False, 24), Wd - 2 * pad), font=font(False, 24), fill=SOFT); c.y += 40
+                          tcs = [x for x in (h.get('tierChamps') or []) if isinstance(x, dict) and x.get('team')]
+                          if tcs:
+                              c.chyron('TIER CHAMPIONS')
+                              for x in tcs:
+                                  y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 70], radius=12, fill=CARD, outline=EDGE)
+                                  d.text((pad + 20, y + 8), clean(x.get('conf')).upper(), font=font(True, 30), fill=GOLD)
+                                  d.text((pad + 21, y + 42), 'Conference champion' if x.get('confWon') else 'Best finish (a CPU team won the title)' if x.get('how') else '', font=font(False, 19), fill=SOFT)
+                                  c.plate(Wd - pad - 420, y + 12, x['team'], w=80, h=46, fs=24)
+                                  d.text((Wd - pad - 326, y + 16), c.fit(f"{name(x['team'])} · {clean(x.get('coach'))}", font(True, 30), 310), font=font(True, 30), fill=WHITE)
+                                  c.y += 82
+                          mv = [x for x in (h.get('moves') or []) if isinstance(x, dict) and (x.get('up') or x.get('down'))]
+                          if mv:
+                              c.chyron('MOVING NEXT SEASON')
+                              for x in mv:
+                                  t_ = '   '.join(([f"▲ {clean(x['up'])} up from {x.get('conf')}"] if x.get('up') else []) + ([f"▼ {clean(x['down'])} down from {x.get('conf')}"] if x.get('down') else []))
+                                  d.text((pad, c.y), c.fit(t_, font2('sb', 25), Wd - 2 * pad), font=font2('sb', 25), fill=WHITE); c.y += 42
+                              c.y += 10
                       if h.get('champTeam') and tl.get('n'):
                           k = len((tl.get('champ') or {}).get(h['champTeam']) or [])
                           d.text((pad + 24, c.y - 14), f"Preseason pick of {k} of {tl['n']} coaches" if k else f"Nobody picked them in the preseason", font=font(False, 22), fill=DIM); c.y += 34
@@ -649,7 +772,7 @@ jobs:
                               c.y += 66
                           c.y += 10
                       # By the numbers, over the regular season: best record, best offense, best defense.
-                      lg_t = [t for t in RR if T.get(t, {}).get('conf') == conf and RR[t]['w'] + RR[t]['l']] or list(RR)
+                      lg_t = [t for t in RR if (tconf(t) if TR else T.get(t, {}).get('conf') == conf) and RR[t]['w'] + RR[t]['l']] or list(RR)
                       if lg_t:
                           gp = lambda t: max(1, RR[t]['w'] + RR[t]['l'])
                           br = max(lg_t, key=lambda t: (RR[t]['w'] / gp(t), RR[t]['pf'] - RR[t]['pa']))
@@ -694,14 +817,35 @@ jobs:
                       F = ((LG.get('futures') or {}).get('odds') or {}) if (LG.get('futures') or {}).get('season') == S else {}
                       WT = ((LG.get('winTotals') or {}).get('odds') or {}) if (LG.get('winTotals') or {}).get('season') == S else {}
                       prob = lambda o: (-o / (-o + 100) if o < 0 else 100 / (o + 100)) if isinstance(o, (int, float)) else 0
-                      field = [tid for tid, t in T.items() if t.get('conf') == conf] or list(T)
+                      field = ([tid for tid in T if tconf(tid)] if TR else [tid for tid, t in T.items() if t.get('conf') == conf]) or list(T)
                       field.sort(key=lambda t: (-prob(F.get(t)), -int(T[t].get('ovr') or 0), name(t)))
-                      c = Card(f'SEASON {sn} PREVIEW', f"{S}{' · ' + conf.upper() if conf else ''}"); d = c.d
+                      c = Card(f'SEASON {sn} PREVIEW', 'TIERED CONFERENCES' if TR else conf.upper()); d = c.d
                       c.champ(one(f'history/{S - 1}') or {}, 'DEFENDING CHAMPION')
-                      c.chyron('THE FIELD')
+                      if TR:
+                          TF = ((LG.get('tierFutures') or {}).get('odds') or {}) if (LG.get('tierFutures') or {}).get('season') == S else {}
+                          for x in TLIST:
+                              ids = sorted([t for t in field if tconf(t) == x['conf']], key=lambda t: (-prob((TF.get(x['conf']) or {}).get(t)), -int(T[t].get('ovr') or 0), name(t)))
+                              if not ids: continue
+                              c.chyron(x['conf'].upper())
+                              for lab, xx in (('OVR', 560), ('TITLE', 680), ('TIER', 840)): d.text((pad + xx, c.y - 8), lab, font=font(False, 20), fill=DIM)
+                              c.y += 22
+                              for i, tid in enumerate(ids):
+                                  y = c.y
+                                  if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 60], fill=(22, 18, 19))
+                                  c.plate(pad + 10, y + 2, tid, w=86, h=50, fs=26)
+                                  d.text((pad + 112, y - 2), c.fit(name(tid), font(True, 32), 420), font=font(True, 32), fill=WHITE)
+                                  d.text((pad + 113, y + 34), c.fit(coach(tid), font(False, 21), 300), font=font(False, 21), fill=SOFT)
+                                  d.text((pad + 560, y + 8), str(T[tid].get('ovr') or '-'), font=font(True, 34), fill=WHITE)
+                                  o = F.get(tid); d.text((pad + 680, y + 10), odds(o) if isinstance(o, (int, float)) else '-', font=font(True, 30), fill=WHITE)
+                                  o2 = (TF.get(x['conf']) or {}).get(tid); d.text((pad + 840, y + 10), odds(o2) if isinstance(o2, (int, float)) else '-', font=font(True, 30), fill=GOLD if i == 0 and o2 is not None else WHITE)
+                                  c.y += 70
+                              c.y += 6
+                          field = []
+                      else: c.chyron('THE FIELD')
                       cols = [('OVR', 530), ('LAST YR', 620), ('TITLE', 760), ('WIN O/U', 885)]
-                      for lab, x in cols: d.text((pad + x, c.y - 8), lab, font=font(False, 20), fill=DIM)
-                      c.y += 22
+                      if field:
+                          for lab, x in cols: d.text((pad + x, c.y - 8), lab, font=font(False, 20), fill=DIM)
+                          c.y += 22
                       for i, tid in enumerate(field):
                           t = T[tid]; y = c.y; r = RP.get(tid)
                           if i % 2 == 0: d.rectangle([pad, y - 6, Wd - pad, y + 60], fill=(22, 18, 19))
@@ -725,8 +869,36 @@ jobs:
                           c.plate(pad + 164, y + 44, og['home'], w=86, h=50, fs=26)
                           d.text((pad + 274, y + 50), c.fit(f"{coach(og['away'])} vs {coach(og['home'])}", font(True, 34), 600), font=font(True, 34), fill=WHITE)
                           c.y += 126
-                      d.text((pad, c.y), 'League Champion futures and win totals are open on the hub.', font=font(False, 24), fill=SOFT); c.y += 40
+                      d.text((pad, c.y), 'League Champion and Tier Champion bets are open on the hub.' if TR else 'League Champion futures and win totals are open on the hub.', font=font(False, 24), fill=SOFT); c.y += 40
                       c.post(f'oec-season-{sn}-preview.png', f'🏈 **Season {sn} Preview**')
+
+                  elif kind == 'draft':
+                      # One-time Team Draft recap: every pick, grouped by tier (tiers come from the seeding, not the pick order).
+                      Dr = LG.get('draft') or {}
+                      picks = sorted([p for p in query('draft', 'season', 'EQUAL', S) if p.get('team') and not p.get('deleted')], key=lambda p: int(p.get('at') or 0))
+                      if not picks: return
+                      seeds = [str(x) for x in ((LG.get('restart') or {}).get('order') or list(reversed(Dr.get('order') or [])))]
+                      sizes = tier_sizes(len(seeds)); tier_of = {}
+                      i0 = 0
+                      for ti, sz in enumerate(sizes):
+                          for nm_ in seeds[i0:i0 + sz]: tier_of[nm_.lower()] = TLIST[min(ti, len(TLIST) - 1)]
+                          i0 += sz
+                      pno = {str(p.get('coach')).lower(): i + 1 for i, p in enumerate(picks)}
+                      c = Card('TEAM DRAFT', f'SEASON {sn}'); d = c.d
+                      for x in TLIST:
+                          rows = [p for p in picks if (tier_of.get(str(p.get('coach')).lower()) or {}).get('conf') == x['conf']]
+                          if not rows: continue
+                          c.chyron(x['conf'].upper())
+                          for p in sorted(rows, key=lambda p: pno[str(p.get('coach')).lower()]):
+                              y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 70], radius=12, fill=CARD, outline=EDGE)
+                              d.text((pad + 16, y + 14), f"#{pno[str(p.get('coach')).lower()]}", font=font2('h', 34), fill=GOLD)
+                              c.plate(pad + 100, y + 12, p['team'], w=80, h=46, fs=24)
+                              d.text((pad + 196, y + 8), c.fit(name(p['team']), font(True, 32), 520), font=font(True, 32), fill=WHITE)
+                              d.text((pad + 197, y + 42), c.fit(clean(p.get('coach')), font(False, 21), 520), font=font(False, 21), fill=SOFT)
+                              c.y += 82
+                          c.y += 6
+                      d.text((pad, c.y), 'Picks went in reverse seeding order: the newest coach first, the top seed last.', font=font(False, 22), fill=DIM); c.y += 40
+                      c.post(f'oec-season-{sn}-team-draft.png', f'🏈 **Season {sn} Team Draft**')
 
               def weekly_card(oldkey):
                   parts = oldkey.split('|')
@@ -744,6 +916,7 @@ jobs:
                       if kind == 'week': weekly_card(key)
                       elif kind == 'season': post_card('season', int(key), results=(LG.get('awards') or {}).get('results'))
                       elif kind == 'preview': post_card('preview', int(key))
+                      elif kind == 'draft': post_card('draft', int(key))
                       print(f'{kind} card done ({key})'); st.pop('cardRetry', None); return True
                   except Exception as e:
                       r = st.get('cardRetry') or {}
@@ -766,12 +939,19 @@ jobs:
               TONES = {'straight': "Tone: straight. Report it like a real insider or analyst would: informative and to the point. No roasting, insults or trash talk; the personality comes from the delivery, not from jokes at anyone's expense.",
                        'playful': "Tone: playful. Light jokes and gentle ribbing are fine, but no harsh roasting or real trash talk.",
                        'savage': "Tone: savage. Real trash talk is welcome: roast bad losses, bad defenses and bad bets with sharp jokes."}
+              # How much each kind of account leans on numbers: the stats account lives on them; everyone else makes the point with
+              # attitude and uses a number only when the joke or the news needs it (banter accounts kept stacking stats).
+              NUMBERS = {'stats': 'Numbers are this account\'s thing: build the post around the stat.',
+                         'betting': 'Odds, lines and Crackers are fine; otherwise at most one other number.',
+                         'news': 'Use only the one or two numbers the news needs (a score or a record), no extra stats.',
+                         'history': 'At most one number, and only if it makes the old-days comparison land.'}
+              def numbers(r): return NUMBERS.get(r.get('beat'), "This isn't a stats account: make the point with attitude, not numbers. Usually no numbers at all; at most one (like the final score) and only if the joke needs it. Never list stats, averages or percentages.")
               def tone(r): return r.get('tone') if r.get('tone') in TONES else {'news': 'straight', 'stats': 'straight', 'betting': 'savage', 'blog': 'savage', 'trash': 'savage'}.get(r.get('beat'), 'playful')
               def reporters():
                   # The commissioner's lineup (Commissioner page → Settings → Discord → Reporters), or the starting six.
                   rs = [r for r in (LG.get('reporters') or []) if isinstance(r, dict) and str(r.get('name') or '').strip()]
                   return {str(r.get('id') or i): r for i, r in enumerate(rs or DEFAULT_REPORTERS)}
-              KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog', 'trash'], 'stat': ['stats', 'history', 'trash'], 'game': ['news', 'hype', 'gossip', 'blog', 'trash'], 'upcoming': ['news', 'gossip', 'betting', 'blog', 'trash'],
+              KIND_BEATS = {'streak': ['news', 'hype', 'history', 'blog', 'trash'], 'stat': ['stats', 'history'], 'game': ['news', 'hype', 'gossip', 'blog', 'trash'], 'upcoming': ['news', 'gossip', 'betting', 'blog', 'trash'],
                             'bet': ['betting', 'gossip', 'blog', 'trash'], 'pick': ['betting', 'blog'], 'play': ['news', 'hype', 'blog', 'trash', 'stats', 'gossip'], 'record': ['history', 'stats'], 'flavor': ['gossip', 'hype', 'history', 'news', 'betting', 'stats', 'blog', 'trash']}
               def colint(c):
                   try: return int(str(c).lstrip('#')[:6], 16)
@@ -950,10 +1130,13 @@ jobs:
                       if ou[o_][0] > ou[o_][1]: add(f'over-{o_}-{sum(ou[o_])}', 'bet', f"{nm(o_)} games have gone over the total {ou[o_][0]} of {sum(ou[o_])} times this season.")
                       if ou[u_][1] > ou[u_][0]: add(f'under-{u_}-{sum(ou[u_])}', 'bet', f"{nm(u_)} games have stayed under the total {ou[u_][1]} of {sum(ou[u_])} times this season.")
                   hr = [0, 0]
-                  for g in fin:
+                  for g in [g for g in fin if not tiered(S) or is_uu(g)]:
                       if not g.get('neutral'): hr[0 if int(g['homeScore']) > int(g['awayScore']) else 1] += 1
                   if sum(hr) >= 6: add(f'home-{S}-{sum(hr)}', 'stat', f"Home teams are {hr[0]}-{hr[1]} this season.")
-                  last = [g for g in fin if int(g.get('week') or 0) == max([int(x.get('week') or 0) for x in fin] or [0])]
+                  # Tiered seasons: game takes (blowouts, close games, upsets, shootouts) come only from user vs user games; coach
+                  # vs CPU results stay out of the reporters' feed.
+                  finU = [g for g in fin if not tiered(S) or is_uu(g)]
+                  last = [g for g in finU if int(g.get('week') or 0) == max([int(x.get('week') or 0) for x in finU] or [0])]
                   for g in last:
                       hs, as_ = int(g['homeScore']), int(g['awayScore']); w_, l_ = (g['home'], g['away']) if hs > as_ else (g['away'], g['home']); m = abs(hs - as_)
                       sc = f"{max(hs, as_)}-{min(hs, as_)}"
@@ -1062,13 +1245,13 @@ jobs:
                             f"Write as {r['name']} (@{r['handle']}): {r.get('voice') or 'a league reporter.'}\n{task}\n"
                             f"Format idea for this one (adapt it to the voice, or ignore it if it really doesn't fit): {fmt}.\n"
                             + (f"This account's last posts, for reference only. Don't reuse their jokes, openings, catchphrases or structure: {json.dumps(past[-8:], ensure_ascii=False)}\n" if past else '') +
-                            "Rules: at most 240 characters. Most posts have no hashtag at all; never end with #OEC. " + TONES[tone(r)] + " "
+                            "Rules: at most 240 characters. Most posts have no hashtag at all; never end with #OEC. " + TONES[tone(r)] + " " + numbers(r) + " "
                             "Keep it about football, the league and betting only: nothing about anyone's real life, looks, family, job or intelligence; no slurs, nothing sexual. "
                             + ("This account SWEARS: profanity and crude, vulgar trash talk are welcome and expected. " if r.get('swears') else "No swearing in this post. ")
                             + "A reply follows the replying account's own tone, and only accounts marked [SWEARS] may swear in one. "
                             "Don't mention AI. No quotation marks around the post.\n"
                             + (f"Also write a short reply to the post from {R[rp_by]['name']} (@{R[rp_by].get('handle')}; tone: {tone(R[rp_by])}{'; SWEARS' if R[rp_by].get('swears') else ''}): "
-                               f"{R[rp_by].get('voice') or ''} The reply reacts to the post in that account's own voice.\n"
+                               f"{R[rp_by].get('voice') or ''} The reply reacts to the post in that account's own voice. {numbers(R[rp_by])}\n"
                                'Return JSON only: {"text": "...", "reply": {"who": "' + rp_by + '", "text": "..."}}' if rp_by else
                                'No reply this time. Return JSON only: {"text": "...", "reply": null}'))
                   body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.0},
@@ -1131,7 +1314,7 @@ jobs:
                        'footer': {'text': (f"{tag} · " if tag else '') + tw_counts(r)}, 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
                   pl = {'embeds': [e], 'allowed_mentions': {'parse': [], 'replied_user': False}}
                   if ref: pl['message_reference'] = {'message_id': ref, 'fail_if_not_exists': False}
-                  return dsend(DFEED, pl, [('av.png', avatar_png(r))])
+                  return dsend(DX, pl, [('av.png', avatar_png(r))])
               def tw_remember(pid, text):
                   h = st.setdefault('tweetHist', {}); h[pid] = (h.get(pid, []) + [str(text)[:240]])[-8:]
               def tw_publish(R, pid, j):
@@ -1141,7 +1324,7 @@ jobs:
                       time.sleep(random.uniform(2, 5)); tw_send(R, rp['who'], rp['text'], m['id']); tw_remember(rp['who'], rp['text'])
                       st['replyHist'] = (st.get('replyHist', []) + [rp['who']])[-12:]
               def tw_coaches():
-                  return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and t.get('conf') == LG.get('conference')}))[:900]
+                  return ', '.join(sorted({f"{str(t.get('coach')).strip()} ({t.get('name')})" for t in docs('teams') if str(t.get('coach') or '').strip() and (t.get('conf') == LG.get('conference') or (tiered(LG.get('season')) and t.get('conf') in TCONF))}))[:900]
               def big_result(g, gotw_id=''):
                   # Why a final is worth a live reaction (or None): title game, bowl, Game of the Week, upset, blowout, nail-biter, shootout.
                   T_ = {t['id']: t for t in docs('teams')}
@@ -1151,6 +1334,8 @@ jobs:
                   who = lambda side: nm(g[side]) + (f" (Coach {co(g[side], side)})" if co(g[side], side) not in ('', 'CPU') else '')
                   why = []
                   if g.get('type') == 'ccg': why.append('it was the league title game')
+                  elif g.get('type') == 'cct': why.append(f"it was the {g.get('conf') or 'conference'} title game")
+                  elif g.get('type') == 'cfp': why.append(f"it was a College Football Playoff game ({g.get('note') or 'playoff'})")
                   elif g.get('type') == 'bowl': why.append(f"it was {'the ' + str(g.get('bowl')) if g.get('bowl') else 'a bowl game'}")
                   if gotw_id and g.get('id') == gotw_id: why.append('it was the Game of the Week')
                   ml = (g.get('lines') or {}).get('mlHome' if hw else 'mlAway'); sp = (g.get('lines') or {}).get('spread')
@@ -1254,7 +1439,7 @@ jobs:
               def story_coaches():
                   # The league's human coaches (no CPU teams).
                   return sorted({str(t.get('coach')).strip() for t in docs('teams') if str(t.get('coach') or '').strip() and str(t.get('coach')).strip().upper() != 'CPU'
-                                 and t.get('conf') == LG.get('conference') and not t.get('deleted')})
+                                 and (t.get('conf') == LG.get('conference') or (tiered(LG.get('season')) and t.get('conf') in TCONF)) and not t.get('deleted')})
               def story_pick_coaches(n, skip=()):
                   # Spread the spotlight: coaches who've been in fewer storylines are much more likely to be picked next.
                   feat = story_state().get('feat') or {}
@@ -1673,6 +1858,12 @@ jobs:
                         lines = g.get('lines') or {}
                         dog = lines.get('mlHome' if hw else 'mlAway')
                         if g.get('type') == 'ccg': return f"🏆 {wa} wins the {lg.get('conference') or 'league'} title!", body
+                        if g.get('type') == 'cct': return f"🏆 {wa} wins the {g.get('conf') or 'conference'} title!", body
+                        if g.get('type') == 'cfp':
+                            rd = int(g.get('round') or 1)
+                            if rd == 4: return f"🏆 {wa} wins the National Championship!", body
+                            return f"🏈 {wa} advances in the playoff ({['', 'first round', 'quarterfinal', 'semifinal'][rd]})", body
+                        if g.get('type') == 'bowl': return f"🏈 {wa} wins the {g.get('note') or 'bowl'}", body
                         if isinstance(dog, (int, float)) and dog >= 200: return f'🚨 UPSET ALERT: {wa} stuns {la}', body
                         if mg <= 3: return f'😬 Nail-biter: {wa} edges {la}', body
                         if isinstance(dog, (int, float)) and dog >= 120: return f'😮 Upset: {wa} knocks off {la}', body
@@ -1683,6 +1874,8 @@ jobs:
                     fpost = []
                     for g in finals:
                         if g['id'] in fsent: continue
+                        # Tiered seasons: a coach's regular-season CPU game is only listed in the weekly recap, not sent out.
+                        if tiered(g.get('season')) and (g.get('type') or 'reg') == 'reg' and not is_uu(g): fsent[g['id']] = int(now); continue
                         title, body = headline(g)
                         fpost.append((title, body, f"{link}#game/{g['id']}"))
                         for d in devs():
@@ -1724,6 +1917,252 @@ jobs:
                     if finals: st['final'] = max(int(g.get('playedAt') or 0) for g in finals)
                     elif 'final' not in st: st['final'] = int(now)
                     st['finSent'] = {k: v for k, v in fsent.items() if v > now - 14 * 86400e3}
+                # ---- Team Draft thread (restart): instructions, whose turn it is, 15-minute warnings, skips and picks ----
+                # Coaches type their team in the Team Draft thread; the pick is checked (a real FBS team, not taken, that
+                # coach's turn), saved as a draft doc (by: 'discord') and the coach's account is linked to the team.
+                # Whose turn it is comes from the picks and the clock, exactly as the site works it out.
+                # Draft pauses (same rules as core.js draftPauses): an overnight window in Central time (league.draft.night) and
+                # admin pauses (league.draft.pauses, to = None while on). The pick clock only runs outside them.
+                def draft_pauses(Dr, t, until):
+                    from zoneinfo import ZoneInfo
+                    from datetime import timedelta
+                    CT = ZoneInfo('America/Chicago'); INF = float('inf')
+                    out = [(int(p.get('from') or 0), INF if p.get('to') is None else int(p.get('to'))) for p in (Dr.get('pauses') or []) if isinstance(p, dict) and p.get('from')]
+                    out = [x for x in out if x[1] > x[0]]
+                    n = Dr.get('night') or {}
+                    if n and n.get('on', True) is not False and re.match(r'^\d\d?:\d\d$', str(n.get('from') or '')) and re.match(r'^\d\d?:\d\d$', str(n.get('to') or '')) and n.get('from') != n.get('to'):
+                        fh, fm = map(int, n['from'].split(':')); th, tm = map(int, n['to'].split(':')); wrap = th * 60 + tm <= fh * 60 + fm
+                        d0 = datetime.fromtimestamp(t / 1000, CT).date(); days = min(60, int((min(until, t + 60 * 864e5) - t) // 864e5) + 1)
+                        for k in range(-1, days + 1):
+                            dd = d0 + timedelta(days=k); de = dd + timedelta(days=1) if wrap else dd
+                            out.append((int(datetime(dd.year, dd.month, dd.day, fh, fm, tzinfo=CT).timestamp() * 1000), int(datetime(de.year, de.month, de.day, th, tm, tzinfo=CT).timestamp() * 1000)))
+                    return sorted(out)
+                def draft_add(Dr, t, ms):
+                    cur, left = t, ms
+                    for a, b in draft_pauses(Dr, t, t + ms + 7 * 864e5):
+                        if b <= cur: continue
+                        if a > cur:
+                            if cur + left <= a: return cur + left
+                            left -= a - cur
+                        cur = max(cur, b)
+                        if cur == float('inf'): return cur
+                    return cur + left
+                def draft_paused_at(Dr, now_ms):
+                    return next(((a, b) for a, b in draft_pauses(Dr, now_ms - 864e5, now_ms + 2 * 864e5) if a <= now_ms < b), None)
+                def draft_state(Dr, picks, now_ms):
+                    clock = int(Dr.get('clock') or 3600000); by = {}
+                    for p in picks:
+                        if not p.get('team') or p.get('deleted'): continue
+                        k = str(p.get('coach') or '').strip().lower()
+                        if k not in by or int(p.get('at') or 0) < int(by[k].get('at') or 0): by[k] = p
+                    closed = Dr.get('status') == 'done'; t = int(Dr.get('start') or 0)
+                    live = Dr.get('status') in ('live', 'done') and t and now_ms >= t
+                    queue = [(str(c), 1) for c in (Dr.get('order') or [])]
+                    made, taken, skipped, needs, on = [], set(), [], [], None
+                    i = 0
+                    while live and i < len(queue):
+                        c, turn = queue[i]; i += 1; p = by.get(c.lower())
+                        dl = draft_add(Dr, t, clock)   # the deadline: the clock only runs outside pauses
+                        if p and int(p.get('at') or 0) <= dl:
+                            made.append((c, p)); taken.add(p['team']); t = max(t, int(p.get('at') or 0)); continue
+                        if now_ms < dl and not closed: on = {'coach': c, 'turn': turn, 'deadline': dl, 'n': len(made) + 1}; break
+                        t = dl
+                        if turn == 1: skipped.append(c); queue.append((c, 2))
+                        else: needs.append(c)
+                    for k, p in by.items():
+                        if p.get('by') == 'admin' and not any(m[0].lower() == k for m in made): made.append((str(p.get('coach')), p)); taken.add(p['team'])
+                    picked = {m[0].lower() for m in made}
+                    return {'made': made, 'taken': taken, 'skipped': skipped, 'needs': [c for c in needs if c.lower() not in picked], 'on': on, 'live': live, 'done': closed or bool(live and not on), 'clock': clock}
+                def draft_tick():
+                    Dr = LG.get('draft') or {}
+                    if Dr.get('status') not in ('live', 'done') or not Dr.get('order'): return
+                    se = int(Dr.get('season') or 0); ds_ = st.setdefault('draft', {})
+                    if ds_.get('s') != se: ds_.clear(); ds_['s'] = se
+                    if ds_.get('recap'): return
+                    now_ms = int(now)
+                    def say(text):
+                        try: return dcall(f'/channels/{DDRAFT}/messages', {'content': text[:1990], 'allowed_mentions': {'parse': ['users']}})
+                        except Exception as e: print('draft post failed', repr(e)[:150])
+                    users_ = [u for u in docs_auth('users') if not u.get('deleted')]
+                    U_ = {str(u.get('name') or '').strip().lower(): u for u in users_}
+                    ids_ = ds_.setdefault('ids', {})   # Discord user id per coach, learned from his picks (for @pings)
+                    def tagc(c):
+                        did = (U_.get(c.lower()) or {}).get('discord') or ids_.get(c.lower())
+                        return f'<@{did}>' if did else f'**{c}**'
+                    picks = [p for p in query('draft', 'season', 'EQUAL', se) if not p.get('deleted')]
+                    S0 = draft_state(Dr, picks, now_ms)
+                    seeds = [str(x) for x in ((LG.get('restart') or {}).get('order') or list(reversed(Dr.get('order') or [])))]
+                    def conf_of(c):
+                        sz = tier_sizes(len(seeds)); i0 = 0; idx = next((i for i, x in enumerate(seeds) if x.lower() == c.lower()), None)
+                        if idx is None: return ''
+                        for ti, n_ in enumerate(sz):
+                            if idx < i0 + n_: return TLIST[min(ti, len(TLIST) - 1)]['conf']
+                            i0 += n_
+                        return ''
+                    # A draft run outside the site and entered by a commissioner afterwards (league.draft.offline): no instructions,
+                    # pings or clock. Just post the results here once, and the Draft Recap image in the Recaps thread.
+                    if Dr.get('offline'):
+                        if not ds_.get('done') and S0['made']:
+                            ds_['done'] = ds_['intro'] = 1
+                            sn_ = se - int(LG.get('firstSeason') or 2026) + 1
+                            lines_ = [f"{i + 1}. {c} — {PROGN.get(p['team'], {}).get('name', p['team'])}" + (f" ({conf_of(c)})" if conf_of(c) else '') for i, (c, p) in enumerate(S0['made'])]
+                            say(f"✅ **The Season {sn_} Team Draft is complete.**\n" + '\n'.join(lines_[:30]))
+                            try:
+                                if DTOK and DREC: post_card('draft', se); ds_['recap'] = 1
+                            except Exception as e: print('draft recap failed', repr(e)[:200])
+                        return
+                    hrs = S0['clock'] // 3600000
+                    clock_txt = f"{hrs} hour" if S0['clock'] % 3600000 == 0 and hrs == 1 else f"{S0['clock'] // 60000} minutes"
+                    nt_ = Dr.get('night') or {}
+                    def hm12(v):
+                        h_, m_ = map(int, str(v).split(':')); return f"{(h_ % 12) or 12}{':%02d' % m_ if m_ else ''} {'AM' if h_ < 12 else 'PM'}"
+                    night_txt = f" The clock pauses overnight from {hm12(nt_['from'])} to {hm12(nt_['to'])} Central; you can still pick then." if nt_.get('on', True) is not False and nt_.get('from') and nt_.get('to') else ''
+                    if not ds_.get('intro'):
+                        ds_['intro'] = 1
+                        order_txt = '\n'.join(f"{i + 1}. {c}" for i, c in enumerate(Dr['order']))
+                        start = int(Dr.get('start') or 0)
+                        say(f"🏈 **SEASON {se - int(LG.get('firstSeason') or 2026) + 1} TEAM DRAFT**\n" + (f"Starts <t:{start // 1000}:F> (<t:{start // 1000}:R>)\n" if start > now_ms else '') +
+                            "\n**How to pick**\n• When it's your turn the bot posts **On the clock** here with your name.\n• Type the team you want, just the name (e.g. `Ohio State`; abbreviations like `OSU` work too). Any FBS team that isn't taken.\n"
+                            "• The bot confirms your pick here and puts the next coach on the clock. Give it up to 5 minutes.\n• You can also pick on the site: **League → Team Draft**, or ask a commissioner (Chunky, Clay or Kahuna) to enter your pick.\n• Only the coach on the clock can pick.\n"
+                            f"\n**Draft order**\n{order_txt}\n*Reverse seeding order: the newest coach first, the top seed last. Your conference comes from your seed, not the team you pick.*\n"
+                            f"\n⏱️ **{clock_txt} per pick.**{night_txt} You get a reminder with 15 minutes left. Miss it and you're skipped and moved to the end of the order; skipped coaches pick at the end in the order they were skipped. Miss your turn at the end too and you're out of the draft: talk to a commissioner (Chunky, Clay or Kahuna) to join the league.")
+                    # Read new messages (oldest first) and take the picks.
+                    last = ds_.get('last')
+                    if not last:
+                        m0 = dcall(f'/channels/{DDRAFT}/messages?limit=1') or []; ds_['last'] = m0[0]['id'] if m0 else '0'; raw = []
+                    else:
+                        raw = sorted(dcall(f'/channels/{DDRAFT}/messages?after={last}&limit=50') or [], key=lambda m: int(m['id']))
+                        if raw: ds_['last'] = raw[-1]['id']
+                    admins = [str(x).lower() for x in (LG.get('commissioners') or ['Chunky', 'Clay', 'Kahuna'])]
+                    def find_team(text):
+                        t = re.sub(r"^(i\s*(?:'ll|will)?\s*(?:pick|take|select|choose|go with)|pick(?:ing)?|take|selecting|my pick(?: is)?)[:\s]+", '', text.strip(), flags=re.I).strip(' .!').lower()
+                        if t in PALIAS: return PALIAS[t]
+                        if slugn(t) in PROGN: return slugn(t)
+                        hit = [i for i, p in PROGN.items() if p['name'].lower().startswith(t)] if len(t) >= 4 else []
+                        return hit[0] if len(hit) == 1 else None
+                    def react(m, emo):
+                        try: dcall(f"/channels/{DDRAFT}/messages/{m['id']}/reactions/{urllib.parse.quote(emo)}/@me", method='PUT'); time.sleep(0.4)
+                        except Exception as e: print('draft reaction failed', repr(e)[:120])
+                    def ts_ms(m):
+                        try: return int(datetime.fromisoformat(m['timestamp'].replace('Z', '+00:00')).timestamp() * 1000)
+                        except Exception: return now_ms
+                    stamp = lambda: {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                    for m in raw:
+                        au = m.get('author') or {}
+                        if au.get('bot'): continue
+                        text = (m.get('content') or '').strip()
+                        if not text: continue
+                        at = ts_ms(m); S1 = draft_state(Dr, picks, at)
+                        names_ = [str(x or '').lower() for x in (au.get('global_name'), au.get('username'), (m.get('member') or {}).get('nick')) if x]
+                        # "Matt: Oregon" or "for Matt Oregon" from an admin picks for that coach.
+                        forc = None; mm = re.match(r'^(?:for\s+)?([A-Za-z0-9_ ]{2,20})\s*[:\-]\s*(.+)$', text)
+                        if mm and any(a in n for n in names_ for a in admins) and mm.group(1).strip().lower() in [c.lower() for c in Dr['order']]:
+                            forc, text = mm.group(1).strip(), mm.group(2)
+                        tid = find_team(text)
+                        if not tid:
+                            if len(text) <= 40 and S1['on']: react(m, '❓')
+                            continue
+                        on = S1['on']
+                        if not on: react(m, '❓'); say("No one is on the clock right now."); continue
+                        coach = on['coach']
+                        mine = (forc and forc.lower() == coach.lower()) or any(coach.lower() in n or (len(n) >= 3 and n in coach.lower()) for n in names_)
+                        if not mine: react(m, '❓'); say(f"It's {coach}'s pick right now. Only the coach on the clock can pick."); continue
+                        if tid in S1['taken']: react(m, '❓'); say(f"{PROGN[tid]['name']} is already taken. {tagc(coach)}, pick another team."); continue
+                        u = U_.get(coach.lower()) or {}
+                        pid = f"{se}_{u.get('id') or slugn(coach)}"
+                        call(f"{base}/draft/{pid}", {'fields': {'season': {'integerValue': str(se)}, 'coach': {'stringValue': coach}, 'uid': {'stringValue': u.get('id') or ''}, 'team': {'stringValue': tid},
+                             'at': {'integerValue': str(at)}, 'by': {'stringValue': 'admin' if forc else 'discord'}, 'upd': stamp()}}, method='PATCH')
+                        picks.append({'id': pid, 'season': se, 'coach': coach, 'uid': u.get('id') or '', 'team': tid, 'at': at, 'by': 'admin' if forc else 'discord'})
+                        if not forc: ids_[coach.lower()] = au.get('id')
+                        # Link the coach's account and the team right away.
+                        ex = one(f'teams/{tid}') or {}
+                        tf = {'coach': {'stringValue': coach}, 'uid': {'stringValue': u.get('id') or ''}, 'conf': {'stringValue': conf_of(coach)}, 'upd': stamp()}
+                        if not ex: tf.update({'name': {'stringValue': PROGN[tid]['name']}, 'abbr': {'stringValue': PROGN[tid]['abbr']}, 'div': {'stringValue': ''}})
+                        call(f"{base}/teams/{tid}?" + '&'.join(f'updateMask.fieldPaths={k}' for k in tf), {'fields': tf}, method='PATCH')
+                        if u.get('id'): call(f"{base}/users/{u['id']}?updateMask.fieldPaths=teamId&updateMask.fieldPaths=upd", {'fields': {'teamId': {'stringValue': tid}, 'upd': stamp()}}, method='PATCH')
+                        react(m, '✅'); say(f"✅ **Pick {on['n']}: {coach} takes {PROGN[tid]['name']}.**")
+                    # What changed: skips, people out of the draft, who's on the clock, warnings, the end.
+                    S2 = draft_state(Dr, picks, now_ms)
+                    # Pauses: say when the clock stops (overnight or by an admin) and when it starts again.
+                    pz = draft_paused_at(Dr, now_ms) if S2['on'] else None
+                    if pz and ds_.get('pz') != pz[0]:
+                        ds_['pz'] = pz[0]
+                        say('⏸️ **The draft clock is paused' + (' for the night' if pz[1] != float('inf') and (Dr.get('night') or {}).get('on', True) is not False and pz[1] - pz[0] > 3600000 else '') + '.** ' + (f"It starts again <t:{int(pz[1]) // 1000}:f>. " if pz[1] != float('inf') else 'A commissioner will restart it. ') + f"{S2['on']['coach']} is still on the clock and can pick any time.")
+                    elif not pz and ds_.get('pz'):
+                        ds_['pz'] = 0
+                        if S2['on']: say(f"▶️ **The draft clock is running again.** {tagc(S2['on']['coach'])} is on the clock (Pick {S2['on']['n']}), deadline <t:{int(S2['on']['deadline']) // 1000}:t>.")
+                    for c in S2['skipped']:
+                        if c.lower() not in ds_.setdefault('sk', []): ds_['sk'].append(c.lower()); say(f"⏭️ {c} didn't pick in time and moves to the end of the order.")
+                    for c in S2['needs']:
+                        if c.lower() not in ds_.setdefault('na', []): ds_['na'].append(c.lower()); say(f"🚫 {c} missed his last chance and is out of the draft. {tagc(c)}, talk to a commissioner (Chunky, Clay or Kahuna) to join the league.")
+                    on = S2['on']
+                    if on:
+                        key = f"{on['coach']}|{on['turn']}"
+                        if ds_.get('on') != key:
+                            ds_['on'] = key
+                            dl_ = on['deadline']; dtxt = 'the clock is paused' if dl_ == float('inf') else f"deadline <t:{int(dl_) // 1000}:f> (<t:{int(dl_) // 1000}:R>)"
+                            say(f"⏱️ **On the clock: Pick {on['n']}** · {tagc(on['coach'])}{' (last chance)' if on['turn'] > 1 else ''} · {dtxt}")
+                        elif ds_.get('warn') != key and on['deadline'] != float('inf') and not draft_paused_at(Dr, now_ms) and on['deadline'] - now_ms <= 15 * 60000:
+                            ds_['warn'] = key; say(f"⏳ 15 minutes left for {tagc(on['coach'])} (Pick {on['n']}).")
+                    if S2['done'] and not ds_.get('done'):
+                        ds_['done'] = 1
+                        say('✅ **The Team Draft is complete.** ' + ', '.join(f"{c}: {PROGN.get(p['team'], {}).get('name', p['team'])}" for c, p in S2['made']))
+                        try:
+                            if DTOK and DREC: post_card('draft', se); ds_['recap'] = 1
+                        except Exception as e: print('draft recap failed', repr(e)[:200])
+                if DTOK and DDRAFT:
+                    try: draft_tick()
+                    except urllib.error.HTTPError as e: print('team draft skipped:', e.code, e.read().decode(errors='ignore')[:200])
+                    except Exception as e: print('team draft skipped:', repr(e)[:200])
+                # ---- Screenshot imports: read the commissioner's uploaded pictures with Gemini ----
+                # Commissioner Tools → Screenshots saves each picture (a shrunk JPEG) as an `imports` doc with status
+                # 'pending'. This reads a few per run and saves what it found as JSON text (`out`); the commissioner checks
+                # it on the site and applies it. Nothing in the league changes here.
+                IMP_PROMPTS = {
+                    'schedule': 'This is a College Football 27 (EA Sports) dynasty screenshot of one team\'s season schedule. List every game you can see, in order. For each: week (integer; Week 0 is 0), opp (the opponent school exactly as shown; if only an abbreviation is shown, give the abbreviation), where ("home", "away" if shown with @ or "at", or "neutral"), conf (true only if the game is marked as a conference game, else false). Skip bye weeks. Also give team: the school whose schedule this is, if it is shown anywhere. Answer as JSON: {"team": "...", "games": [{"week": 1, "opp": "...", "where": "home", "conf": false}]}',
+                    'roster': 'This is a College Football 27 (EA Sports) dynasty roster screenshot. List every player you can see with name (as shown), pos (position abbreviation like QB, HB, WR, TE, LT, LG, C, RG, RT, LEDG, REDG, DT, SAM, MIKE, WILL, CB, FS, SS, K, P), ovr (overall rating, integer) and yr (class like FR, SO, JR, SR, with (RS) if redshirt). Also give team: the school, if shown. Answer as JSON: {"team": "...", "players": [{"name": "...", "pos": "QB", "ovr": 88, "yr": "JR"}]}',
+                    'ratings': 'This is a College Football 27 (EA Sports) screenshot that shows team ratings. For every team you can see give team (school name as shown), ovr, off and def (integers; null if not shown). Answer as JSON: {"teams": [{"team": "...", "ovr": 90, "off": 88, "def": 86}]}',
+                    'results': 'This is a College Football 27 (EA Sports) screenshot of game scores. For every finished game give away (the away school as shown), awayScore, home (the home school as shown), homeScore (integers). Skip games that are not final. Answer as JSON: {"games": [{"away": "...", "awayScore": 21, "home": "...", "homeScore": 24}]}',
+                    'leaders': 'This is a College Football 27 (EA Sports) screenshot of stat leaders. For each stat category shown give stat (the category name) and leaders (in order): name, team (school or abbreviation as shown) and value (as shown). Answer as JSON: {"categories": [{"stat": "Passing Yards", "leaders": [{"name": "...", "team": "...", "value": "2,410"}]}]}'}
+                def gem_image(prompt, data_url):
+                    key_ = os.environ.get('GEMINI_API_KEY', '').strip()
+                    if not key_: return None, 'No GEMINI_API_KEY secret'
+                    m = re.match(r'data:(image/[a-z+.-]+);base64,(.*)$', data_url or '', re.S)
+                    if not m: return None, 'The picture is missing'
+                    body = {'contents': [{'parts': [{'inline_data': {'mime_type': m.group(1), 'data': m.group(2)}}, {'text': prompt + '\nRead only what is on the screen; never guess or invent rows. Answer with JSON only.'}]}],
+                            'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.1}}
+                    last = ''
+                    # Flash-Lite first: its free daily allowance is large; regular Flash (small allowance, shared with the
+                    # ratings bot) only if Lite fails.
+                    for model in ('gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest'):
+                        try:
+                            rq = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=json.dumps(body).encode(),
+                                                        headers={'Content-Type': 'application/json', 'x-goog-api-key': key_})
+                            with urllib.request.urlopen(rq, timeout=90) as res_: res = json.loads(res_.read())
+                            c0 = (res.get('candidates') or [{}])[0]
+                            txt = ''.join(p.get('text', '') for p in (c0.get('content') or {}).get('parts') or [])
+                            j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
+                            if isinstance(j, dict): return j, ''
+                            last = f'{model}: the answer was not an object'
+                        except urllib.error.HTTPError as e:
+                            last = f'{model}: HTTP {e.code}'
+                            try: print('imports:', last, e.read().decode(errors='ignore')[:200])
+                            except Exception: pass
+                        except Exception as e: last = f'{model}: {repr(e)[:120]}'
+                    return None, last
+                def imports_tick():
+                    try: pend = query('imports', 'status', 'EQUAL', 'pending')
+                    except Exception as e: print('imports: could not list', repr(e)[:150]); return
+                    for x in sorted(pend, key=lambda x: x.get('ts') or 0)[:6]:   # a few per run keeps us inside Google's free limits
+                        k_ = x.get('kind'); stamp_ = {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                        j, err = gem_image(IMP_PROMPTS.get(k_, ''), x.get('img')) if k_ in IMP_PROMPTS else (None, 'Unknown kind')
+                        f_ = {'status': {'stringValue': 'done' if j is not None else 'error'}, 'out': {'stringValue': json.dumps(j or {})[:200000]},
+                              'error': {'stringValue': err[:300]}, 'doneAt': {'integerValue': str(int(time.time() * 1000))}}
+                        call(f"{base}/imports/{x['id']}?" + '&'.join(f'updateMask.fieldPaths={k}' for k in f_), {'fields': f_}, method='PATCH')
+                        print('imports:', k_, x['id'], 'read' if j is not None else 'failed: ' + err)
+                if os.environ.get('GEMINI_API_KEY'):
+                    try: imports_tick()
+                    except Exception as e: print('imports skipped:', repr(e)[:200])
                 # Discord results thread: scores people post there ("PUR 31 UNC 24", "Purdue 31, UNC 24" or
                 # "Purdue over UNC 31-24") are matched to this season's games and saved on the game as "reported".
                 # Each write also stamps "upd": the site only downloads game docs changed since its snapshot, so
@@ -1755,6 +2194,7 @@ jobs:
                                         if tid in keys or not tid: continue
                                         tname(tid); t = teams.get(tid) or {}
                                         keys[tid] = {k for k in (norm(t.get('abbr')), norm(t.get('name')), norm(tid), norm(t.get('coach'))) if k and k != 'cpu'}
+                                        keys[tid] |= {norm(k) for k, v in PALIAS.items() if v == tid and len(norm(k)) >= 2}   # CPU teams too: 'Texas A&M', 'TAMU', ...
                                 def who(name):
                                     n = re.sub(r'^(final|finalscore|ft|score|result)', '', norm(name))
                                     if len(n) < 2: return None
@@ -1887,7 +2327,11 @@ jobs:
                 # Recap images: retry one that failed on an earlier run, or re-post one on request (Run workflow → card).
                 if not fresh and DTOK and DFEED:
                     want = (os.environ.get('CARD') or '').strip().lower()
-                    if want in ('week', 'preview', 'season'):
+                    if want == 'draft':
+                        key = int((LG.get('draft') or {}).get('season') or 0)
+                        if key: st.pop('cardRetry', None); try_card('draft', key)
+                        else: print('No team draft to post')
+                    elif want in ('week', 'preview', 'season'):
                         st['recapCatchup'] = 1
                         wk0 = int(LG.get('week') or 0)
                         prev = f"{LG.get('season')}|{wk0 - 1}|Regular Season" if LG.get('phase') == 'Regular Season' and wk0 > 1 else None
