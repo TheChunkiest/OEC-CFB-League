@@ -436,9 +436,32 @@ export const tierOfTeam = t => (t && isUserTeam(t) ? tierOfConf(t.conf) : null);
 // A finalized tiered season keeps its own lineup (History confs: team id → tier conference), because promotion,
 // relegation and job changes move teams between conferences afterwards.
 export const pastConfs = s => s !== D.league.season ? (D.history.find(h => h.season === s)?.confs || null) : null;
+// Who coached each team in a season, from the coach saved on that season's played games (team id → coach).
+let _scKey = null, _scGames = null; const _sc = new Map();
+export const seasonCoaches = s => {
+  const k = D.games.length; if (_scGames !== D.games || _scKey !== k) { _sc.clear(); _scGames = D.games; _scKey = k; }
+  if (!_sc.has(s)) { const m = {}; D.games.forEach(g => { if (g.season !== s || !played(g)) return; ['home', 'away'].forEach(sd => { const c = g[sd + 'Coach']; if (c && String(c).toUpperCase() !== 'CPU') m[g[sd]] = canonCoach(c); }); }); _sc.set(s, m); }
+  return _sc.get(s);
+};
+// A season before the Season 5 restart (or any finished season): coaches and conferences come from that season, not
+// from today's teams, because the draft moved coaches to new schools (Clay's Michigan is Chunky's Michigan now).
+export const pastSeason = s => s != null && (s < D.league.season || (D.league.tiers && D.league.tiers.from != null && s < +D.league.tiers.from));
+// A team as it was in season s: its coach that season (from the games) and its conference then.
+export const teamIn = (id, s) => {
+  const t = team(id); if (!pastSeason(s)) return t;
+  const sc = seasonCoaches(s), pc = tiered(s) ? pastConfs(s) : null;
+  return { ...t, id, coach: sc[id] || (pc && pc[id] && t.coach) || '', conf: pc ? (pc[id] || t.conf) : sc[id] || t.conf === D.league.conference ? D.league.conference : t.conf };
+};
 export const leagueTeams = (s = D.league.season) => {
-  if (!tiered(s)) return D.teams.filter(t => t.conf === D.league.conference);
-  const pc = pastConfs(s); if (pc) return Object.entries(pc).map(([id, conf]) => ({ ...team(id), id, conf }));
+  if (!tiered(s)) {
+    const cur = D.teams.filter(t => t.conf === D.league.conference);
+    if (!(D.league.tiers && D.league.tiers.from != null && s < +D.league.tiers.from)) return cur;
+    // Before the restart: that season's lineup (today's league-conference teams plus every team a coach had that
+    // season), each with the coach who had it then.
+    const ids = new Set([...cur.map(t => t.id), ...Object.keys(seasonCoaches(s))]);
+    return [...ids].map(id => teamIn(id, s)).map(t => ({ ...t, conf: D.league.conference }));
+  }
+  const pc = pastConfs(s); if (pc) return Object.entries(pc).map(([id, conf]) => ({ ...teamIn(id, s), id, conf }));
   return D.teams.filter(t => isUserTeam(t) && tierOfConf(t.conf));
 };
 export const userTeams = () => leagueTeams().filter(isUserTeam);
@@ -452,7 +475,7 @@ export const fbsConf = (id, s = null) => {
 };
 export const isConfGame = g => {
   if (tiered(g.season)) { if (g.cg != null) return !!g.cg; const h = team(g.home).conf; if (h && tierOfConf(h) && h === team(g.away).conf) return true; const f = fbsConf(g.home, g.season); return !!f && f === fbsConf(g.away, g.season); }
-  return team(g.home).conf === D.league.conference && team(g.away).conf === D.league.conference;
+  return teamIn(g.home, g.season).conf === D.league.conference && teamIn(g.away, g.season).conf === D.league.conference;
 };
 // One spelling per coach: "chunky", "Chunky " and "Chunky" are the same person everywhere (records, head-to-head,
 // pages). The account name wins, then the name on a team.
@@ -463,7 +486,7 @@ export const canonCoach = n => {
   if (sig !== _cKey) { _cKey = sig; _cMap = {}; (D.teams || []).forEach(t => { const c = String(t.coach || '').trim(); if (c && c.toUpperCase() !== 'CPU') _cMap[c.toLowerCase()] = c; }); (D.users || []).forEach(u => { const c = String(u.name || '').trim(); if (c) _cMap[c.toLowerCase()] = c; }); }
   return _cMap[raw.toLowerCase()] || raw;
 };
-export const coachOf = (g, side) => canonCoach(g[side + 'Coach'] || team(g[side]).coach || 'CPU');
+export const coachOf = (g, side) => canonCoach(g[side + 'Coach'] || (pastSeason(g.season) ? seasonCoaches(g.season)[g[side]] : team(g[side]).coach) || 'CPU');
 // A game between two coaches (no CPU team on either side). Only these get betting lines and accolades.
 export const isUU = g => !!g && coachOf(g, 'home') !== 'CPU' && coachOf(g, 'away') !== 'CPU';
 // Postseason game types in tiered seasons: 'cct' conference title game, 'cfp' playoff game (round 1-4), 'bowl'.

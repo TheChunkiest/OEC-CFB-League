@@ -1,13 +1,13 @@
 import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
-  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
+  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
   gotwTally, coachStats, coachPct, pastConfs, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 , isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=168';
+} from './core.js?v=169';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -773,12 +773,12 @@ const PAGES = {
     const dvs = divisions(s), multi = dvs.length > 1 || !!dvs[0];
     const sub = multi ? `Each division winner plays in the League Title game. Tap a column to sort.` : `One conference, no divisions: the top two meet in the League Title game.${seasonGames().some(played) ? '' : ' Preseason order is by team rating.'} Tap a column to sort.`;
     return `<h2>${s} ${esc(D.league.conference)} Standings</h2><p class="h2sub">${sub}</p><div class="stwide"><div>` + dvs.map(d => {
-      const ids = leagueTeams().filter(t => !d || divOf(t, s) === d).map(t => t.id);
-      const ordered = orderGroup(ids, s).map((id, i) => ({ id, place: i + 1, ...R[id], name: team(id).name, coach: team(id).coach || 'CPU', cpct: R[id].cw + R[id].cl ? R[id].cw / (R[id].cw + R[id].cl) : 0, opct: R[id].w + R[id].l ? R[id].w / (R[id].w + R[id].l) : 0, diff: R[id].pf - R[id].pa, stk: streak(R[id]), dw: (dv[id] || {}).w || 0, dl: (dv[id] || {}).l || 0, dpct: dv[id] && dv[id].w + dv[id].l ? dv[id].w / (dv[id].w + dv[id].l) : 0 }));
+      const ids = leagueTeams(s).filter(t => !d || divOf(t, s) === d).map(t => t.id);
+      const ordered = orderGroup(ids, s).map((id, i) => ({ id, place: i + 1, ...R[id], name: team(id).name, coach: teamIn(id, s).coach || 'CPU', cpct: R[id].cw + R[id].cl ? R[id].cw / (R[id].cw + R[id].cl) : 0, opct: R[id].w + R[id].l ? R[id].w / (R[id].w + R[id].l) : 0, diff: R[id].pf - R[id].pa, stk: streak(R[id]), dw: (dv[id] || {}).w || 0, dl: (dv[id] || {}).l || 0, dpct: dv[id] && dv[id].w + dv[id].l ? dv[id].w / (dv[id].w + dv[id].l) : 0 }));
       const rows = sortRows(ordered, st, { stk: r => (r.stk[0] === 'W' ? 1 : -1) * (+r.stk.slice(1) || 0) });
       return `<div class="card stcard">${multi ? `<h3 style="margin-top:0">${esc(d ? D.league.conference + ' ' + d : D.league.conference)}</h3>` : ''}<div class="tablewrap"><table class="standings">
         <tr>${sortTh(st, 'place', '#')}${sortTh(st, 'name', 'Team')}${sortTh(st, 'coach', 'Coach', 'hide-sm')}${sortTh(st, 'cpct', 'Conf', 'num')}${multi ? sortTh(st, 'dpct', 'Div', 'num') : ''}${sortTh(st, 'pf', 'PF', 'num hide-sm')}${sortTh(st, 'pa', 'PA', 'num hide-sm')}${sortTh(st, 'diff', 'Diff', 'num')}${sortTh(st, 'stk', 'Strk', 'num hide-xs')}</tr>
-        ${rows.map(r => `<tr class="${myTeam()?.id === r.id ? 'me' : ''}"><td class="rank">${r.place}</td><td>${chip(r.id)}${subSm(isUserTeam(team(r.id)) ? esc(r.coach) : 'CPU')}</td><td class="hide-sm">${isUserTeam(team(r.id)) ? `<a href="#coach/${slug(r.coach)}">${esc(r.coach)}</a>` : '<span class="muted">CPU</span>'}</td><td class="num"><b>${r.cw}-${r.cl}</b></td>${multi ? `<td class="num">${r.dw}-${r.dl}</td>` : ''}<td class="num hide-sm">${r.pf}</td><td class="num hide-sm">${r.pa}</td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td><td class="num hide-xs">${r.stk}</td></tr>`).join('')}
+        ${rows.map(r => `<tr class="${myTeam()?.id === r.id ? 'me' : ''}"><td class="rank">${r.place}</td><td>${chip(r.id)}${subSm(isUserTeam(teamIn(r.id, s)) ? esc(r.coach) : 'CPU')}</td><td class="hide-sm">${isUserTeam(teamIn(r.id, s)) ? `<a href="#coach/${slug(r.coach)}">${esc(r.coach)}</a>` : '<span class="muted">CPU</span>'}</td><td class="num"><b>${r.cw}-${r.cl}</b></td>${multi ? `<td class="num">${r.dw}-${r.dl}</td>` : ''}<td class="num hide-sm">${r.pf}</td><td class="num hide-sm">${r.pa}</td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td><td class="num hide-xs">${r.stk}</td></tr>`).join('')}
       </table></div></div>`;
     }).join('') + `</div><div id="race">${raceSection()}</div></div>`;
   },
@@ -884,10 +884,10 @@ const PAGES = {
   },
 
   teamsGrid() {
-    const s = S(), R = records(s), tr = tiered(s), all = tr ? leagueTeams(s) : D.teams.filter(t => t.conf === D.league.conference), me = myTeam()?.id;
+    const s = S(), R = records(s), tr = tiered(s), all = leagueTeams(s), me = myTeam()?.id;
     const grids = divisions(s).map(d => {
       const ids = orderGroup(all.filter(t => !d || divOf(t, s) === d).map(t => t.id), s);
-      return `<h2>${esc(tr ? d : d ? D.league.conference + ' ' + d : D.league.conference + ' Teams')}</h2>${d && d !== divisions(s)[0] ? '' : '<p class="h2sub">In standings order. Tap a team for its schedule, roster grades and history.</p>'}<div class="tgrid">${ids.map((id, i) => { const t = team(id); return `<a class="tcard${id === me ? ' me' : ''}" style="--tc:${esc(teamColor(t))}" href="#team/${esc(id)}">
+      return `<h2>${esc(tr ? d : d ? D.league.conference + ' ' + d : D.league.conference + ' Teams')}</h2>${d && d !== divisions(s)[0] ? '' : '<p class="h2sub">In standings order. Tap a team for its schedule, roster grades and history.</p>'}<div class="tgrid">${ids.map((id, i) => { const t = teamIn(id, s); return `<a class="tcard${id === me ? ' me' : ''}" style="--tc:${esc(teamColor(t))}" href="#team/${esc(id)}">
         <div class="tc-top">${teamPlate(t)}<b class="tc-name">${esc(t.name)}</b></div>
         <div class="tc-rec">${rec(R[id])}${streak(R[id]) !== '–' ? `<span class="muted small"> · ${streak(R[id])}</span>` : ''}<span class="tc-pl">${ordinal(i + 1)}</span></div>
         <div class="muted small tc-sub">${isUserTeam(t) ? esc(t.coach) : 'CPU'} · ${t.ovr || '–'} OVR</div></a>`; }).join('')}</div>`;
@@ -900,7 +900,7 @@ const PAGES = {
   team(id) {
     // "#team/<id>" is this season; "#team/<id>/<season>" is that team as it was in an earlier season.
     const want = +(location.hash.split('/')[2] || 0), cur = D.league.season;
-    const t = team(id), s = want && want !== cur ? want : S(), past = s !== cur, r = records(s)[t.id];
+    const t = team(id), s = want && want !== cur ? want : S(), past = s !== cur || pastSeason(s), r = records(s)[t.id];
     if (!r) return '<div class="card empty">Team not found.</div>';
     const games = D.games.filter(g => g.season === s && (g.home === id || g.away === id)).sort((a, b) => a.week - b.week);
     if (past && !games.length) return `<p><a href="#team/${esc(id)}">← ${esc(t.name)}</a></p><div class="card empty">${esc(t.name)} has no games on record in ${SN(s)}.</div>`;
@@ -918,7 +918,7 @@ const PAGES = {
     return `<p><a href="#history/teams">← Teams</a></p>
       ${seasonsOf.length > 1 ? `<div class="bfilters">${seasonsOf.map(x => `<a class="bfilter${x === s ? ' on' : ''}" href="#team/${esc(id)}${x === cur ? '' : '/' + x}">S${seasonNum(x)}</a>`).join('')}</div>` : ''}
       <div class="card" style="border-left:6px solid ${esc(teamColor(t))}"><h2>${pr ? '#' + pr.rank + ' ' : ''}${esc(t.name)}${past ? ` <span class="muted" style="font-size:.7em">· Season ${seasonNum(s)}</span>` : ''}</h2>
-        <div class="muted">${esc(tiered(s) ? (past ? (pastConfs(s)?.[id] || (isUserTeam(t) ? t.conf : '')) : t.conf) || '' : past ? (seasonMembers(s).has(t.id) ? D.league.conference : t.conf) : t.conf)}${divOf(t, s) && !past ? ' ' + esc(divOf(t, s)) : ''} · ${coachLine}${tchamp ? ` · <span class="tag">🥇 ${esc(tchamp.conf)} Tier Champion</span>` : ''}${champ ? ' · <span class="tag gold">🏆 League champion</span>' : ccg ? ' · <span class="tag">Title game</span>' : ''}</div>
+        <div class="muted">${esc(tiered(s) ? (past ? (pastConfs(s)?.[id] || (isUserTeam(t) ? t.conf : '')) : t.conf) || '' : past ? (seasonMembers(s).has(t.id) ? D.league.conference : t.conf) : t.conf)}${divOf(t, s) && !past && !tiered(s) ? ' ' + esc(divOf(t, s)) : ''} · ${coachLine}${tchamp ? ` · <span class="tag">🥇 ${esc(tchamp.conf)} Tier Champion</span>` : ''}${champ ? ' · <span class="tag gold">🏆 League champion</span>' : ccg ? ' · <span class="tag">Title game</span>' : ''}</div>
         ${tAw.length ? `<div class="small" style="margin-top:6px">${tAw.map(a => `<span class="tag">${/coach of the year/i.test(a.award || '') ? '🏅' : '🏆'} ${esc(a.award)}${/coach of the year/i.test(a.award || '') && coachName(a.winner) ? ` · <a href="#coach/${slug(coachName(a.winner))}">${esc(coachName(a.winner))}</a>` : ''}</span>`).join(' ')}</div>` : ''}
         <div class="stat" style="margin-top:10px"><div><span>Record</span><b>${rec(r)}</b></div><div><span>Conf</span><b>${(() => { const c = confRecOf(t.id, s); return c.w + '-' + c.l; })()}</b></div><div><span>PF / PA</span><b>${r.pf} / ${r.pa}</b></div><div><span>${past ? 'Finished on' : 'Streak'}</span><b>${streak(r)}</b></div>
           ${place ? `<div><span>Finish</span><b>${ordinal(place)}</b></div>` : ''}${past ? '' : `<div><span>OVR / OFF / DEF</span><b>${t.ovr || '–'} / ${t.off || '–'} / ${t.def || '–'}</b></div>`}${pb ? `<div><span>Offense playbook</span><b>${esc(pb.off || '–')}</b></div><div><span>Defense playbook</span><b>${esc(pb.def || '–')}</b></div>` : ''}${sim ? `<div><span>Likely record</span><b>${sim.likely}</b></div><div><span>Title odds</span><b>${pctStr(sim.titlePct)}</b></div>${sim.tierPct != null ? `<div><span>Tier Champion odds</span><b>${pctStr(sim.tierPct)}</b></div>` : ''}` : ''}</div></div>
@@ -2846,7 +2846,7 @@ function leadersCard(s) {
     <div class="ldr-grid">${Ld.cats.map(c => `<div class="card ldr"><h3>${esc(c.stat)}</h3><ol>${(c.rows || []).slice(0, 5).map(r => `<li class="${ours.has(String(r.team || '').toLowerCase()) ? 'ours' : ''}"><span><b>${esc(r.name)}</b> <span class="muted small">${esc(r.team || '')}</span></span><b class="ldr-v">${esc(r.value)}</b></li>`).join('')}</ol></div>`).join('')}</div>`;
 }
 function statsBoard(s) {
-  const all = leagueTeams(); if (!all.length) return '';
+  const all = leagueTeams(s); if (!all.length) return '';
   // Tiered seasons: show one tier conference or the whole league, plus a tier-by-tier summary of the stat.
   const TL = tiered(s) ? tierList(s).filter(x => all.some(t => t.conf === x.conf)) : [];
   if (!TL.some(x => x.conf === UI.tsTier)) UI.tsTier = '';
@@ -2937,8 +2937,8 @@ function seasonTrend(s, key, label, dir0) {
 }
 function teamStatsCard(tid, s) {
   // Past seasons rank against that season's league members (teams a league coach ran that year).
-  const past = s !== D.league.season;
-  const lt = past ? [...seasonMembers(s)].map(id => team(id)) : leagueTeams(), inL = lt.some(t => t.id === tid), all = Object.fromEntries((inL ? lt : [...lt, team(tid)]).map(t => [t.id, teamStatLine(t.id, s)]));
+  const past = s !== D.league.season || pastSeason(s);
+  const lt = past ? [...seasonMembers(s)].map(id => teamIn(id, s)) : leagueTeams(), inL = lt.some(t => t.id === tid), all = Object.fromEntries((inL ? lt : [...lt, team(tid)]).map(t => [t.id, teamStatLine(t.id, s)]));
   const me = all[tid], n = lt.length, r0 = records(s)[tid];
   if (!inL && !(r0 && r0.w + r0.l)) return '';
   const rankOfStat = (k, dir) => {

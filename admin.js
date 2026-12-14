@@ -6,7 +6,7 @@ import {
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=168';
+} from './core.js?v=169';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -1689,7 +1689,7 @@ function restartStepBody(k) {
     if (!ts.length) return '<p class="small muted">After the teams are applied.</p>';
     return `<table class="rs-seeds" id="rsRate">${ts.map(t => `<tr data-rteam="${esc(t.id)}"><td><b>${esc(t.name)}</b><div class="muted small">${esc(t.coach)} · ${esc(t.conf)}</div></td>${['ovr', 'off', 'def'].map(k2 => `<td><input type="number" data-k="${k2}" value="${t[k2] ?? ''}" placeholder="${k2.toUpperCase()}" style="width:62px"></td>`).join('')}</tr>`).join('')}</table><div class="row"><button data-act="rsSaveRatings">Save ratings</button><button class="ghost sm" data-tab="teams">Playbooks (Teams & Coaches) →</button></div>`;
   }
-  if (k === 'sched') return `<p class="small">Build each coach's 12 games week by week: 8 conference games and his protected rivals (one or two), or a CPU game if his team has none. The Cracker Clash builder fills the rest. Games between two coaches are entered once and show on both schedules.</p><button data-tab="sched">Open the schedule builder →</button>`;
+  if (k === 'sched') return `<p class="small">Build each coach's 12 games week by week: 8 conference games and his protected rivals, or a CPU game if his team has none. A rival that's another coach's team (Michigan vs Ohio State) is added once and shows on both schedules as a coach vs coach game. The Cracker Clash builder fills the rest. Games between two coaches are entered once and show on both schedules.</p><button data-tab="sched">Open the schedule builder →</button>`;
   if (k === 'clash') return `<p class="small">Tier 1 vs Tier 2 and Tier 3 vs Tier 4: up to 3 games per coach, as many as his free games allow, placed in weeks both coaches have open. Enter the conference and rival games first.</p><button data-tab="clash">Open the Cracker Clash builder →</button>`;
   if (k === 'rules') return `<p class="small">The Rules page shows these sections. One section per <code>## Heading</code>; one rule per line under it.</p><textarea id="rbText" rows="14" style="width:100%">${esc(rulebookText())}</textarea><div class="row"><button data-act="rbSave">Publish rules</button><button class="ghost sm" data-act="rbDefault">Start over from the Season 5 rules</button></div>`;
   if (k === 'pass') return `<p class="small">Theme, look and rewards for the new pass.</p><div class="row"><button data-tab="pass">Open Cracker Pass →</button><label class="row" style="margin:0"><input type="checkbox" data-act="rsCheck" data-k="pass" ${(R.checks || {}).pass ? 'checked' : ''} style="width:auto"> New pass is set up</label></div>`;
@@ -1744,6 +1744,10 @@ function clashDraft(s) {
   [[0, 1], [2, 3]].forEach(([u, l]) => { const U = seeds[u] || [], Lw = seeds[l] || []; tmpl(Math.max(U.length, Lw.length)).forEach(([slot, pairs, host]) => pairs.forEach(([a, b]) => { const ut = U[a - 1], lt = Lw[b - 1]; if (!ut || !lt) return; const lowerHosts = (host === 'L') !== flip; out.push({ slot, home: lowerHosts ? lt.id : ut.id, away: lowerHosts ? ut.id : lt.id, week: null }); })); });
   // Fit each coach's quota: a coach with two protected rivals drops a series game (the A slot first, against an
   // opponent who also has too many where possible); then coaches left short are paired across the tiers.
+  // Coaches who already meet this season (a protected rival that's another coach's team, like Michigan vs Ohio State)
+  // don't get a series game against each other too.
+  const met = (a, b) => D.games.some(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && [g.home, g.away].includes(a) && [g.home, g.away].includes(b));
+  for (let i = out.length - 1; i >= 0; i--) if (met(out[i].home, out[i].away)) out.splice(i, 1);
   const q = {}, cnt = {}, homes = {}; seeds.flat().forEach(t => { q[t.id] = clashQuota(s, t.id); cnt[t.id] = 0; homes[t.id] = 0; });
   out.forEach(g => { cnt[g.home]++; cnt[g.away]++; homes[g.home]++; });
   const over = id => cnt[id] > q[id], dropOrder = { A: 0, C: 1, B: 2 };
@@ -1751,7 +1755,7 @@ function clashDraft(s) {
     const mine = out.filter(g => g.home === id || g.away === id).sort((a, b) => (over(a.home === id ? a.away : a.home) ? 0 : 1) - (over(b.home === id ? b.away : b.home) ? 0 : 1) || dropOrder[a.slot] - dropOrder[b.slot]);
     const g = mine[0]; if (!g) break; out.splice(out.indexOf(g), 1); cnt[g.home]--; cnt[g.away]--; homes[g.home]--; } });
   [[0, 1], [2, 3]].forEach(([u, l]) => { const short = i => (seeds[i] || []).filter(t => cnt[t.id] < q[t.id]);
-    short(u).forEach(ut => short(l).forEach(lt => { if (cnt[ut.id] >= q[ut.id] || cnt[lt.id] >= q[lt.id] || out.some(g => [g.home, g.away].includes(ut.id) && [g.home, g.away].includes(lt.id))) return;
+    short(u).forEach(ut => short(l).forEach(lt => { if (cnt[ut.id] >= q[ut.id] || cnt[lt.id] >= q[lt.id] || met(ut.id, lt.id) || out.some(g => [g.home, g.away].includes(ut.id) && [g.home, g.away].includes(lt.id))) return;
       const h = homes[lt.id] <= homes[ut.id] ? lt : ut, a = h === lt ? ut : lt; out.push({ slot: 'X', home: h.id, away: a.id, week: null }); cnt[h.id]++; cnt[a.id]++; homes[h.id]++; })); });
   // Place each game in a week both coaches have open, keeping A before B before C where it can.
   const taken = {}, last = {};
@@ -1965,6 +1969,8 @@ Object.assign(ACT, {
     const opp = idOfName($(`.sbOpp[data-w="${w}"]`).value), ha = $(`.sbHA[data-w="${w}"]`).value, cf = $(`.sbCf[data-w="${w}"]`).checked;
     if (!opp) return alert('Type an opponent from the list.'); if (opp === cur.id) return alert('Pick a different team.');
     if (D.games.some(g => g.season === s && g.week === w && (g.home === opp || g.away === opp) && (g.type || 'reg') === 'reg')) return alert(`${team(opp).name} already has a game in Week ${w}.`);
+    const dup = D.games.find(g => g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(opp) && [g.home, g.away].includes(cur.id));
+    if (dup) return alert(`${cur.name} and ${team(opp).name} already play in Week ${dup.week}. A rival who is another coach's team only needs adding once: it shows on both schedules.`);
     const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), sameConf = coachOpp && ot.conf === cur.conf;
     await put('games', newId(), { season: s, week: w, type: 'reg', home: ha === 'a' ? opp : cur.id, away: ha === 'a' ? cur.id : opp, neutral: ha === 'n', cg: coachOpp ? sameConf : (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
     render();
