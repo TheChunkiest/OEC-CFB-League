@@ -6,7 +6,7 @@ import {
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=164';
+} from './core.js?v=166';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -1624,7 +1624,7 @@ function restartSteps() {
     { k: 'apply', t: 'Teams & tiers on the site', ok: applied, d: 'Gives each drafted team its coach and tier conference, turns on tiered conferences from ' + SN(next) + ' and clears the old teams’ coaches.' },
     { k: 'ratings', t: 'Team ratings & playbooks', ok: applied && leagueTeams(next).every(t => +t.ovr > 0), d: 'OVR / OFF / DEF for every drafted team (they price the betting lines), plus each coach’s playbooks.' },
     { k: 'sched', t: 'Schedules', ok: applied && leagueTeams(next).every(t => perCoach(t.id).length >= 12), d: applied ? `${leagueTeams(next).filter(t => perCoach(t.id).length >= 12).length} of ${leagueTeams(next).length} coaches have all 12 games.` : 'After teams are on the site.' },
-    { k: 'clash', t: 'Cracker Clash Series', ok: applied && leagueTeams(next).every(t => perCoach(t.id).filter(g => g.ccs).length >= 3), d: `${sg.filter(g => g.ccs).length} of 24 series games scheduled.` },
+    { k: 'clash', t: 'Cracker Clash Series', ok: applied && leagueTeams(next).every(t => perCoach(t.id).filter(g => g.ccs).length >= clashQuota(next, t.id)), d: `${sg.filter(g => g.ccs).length} series games scheduled. 3 per coach, or 2 for a team with two protected rivals.` },
     { k: 'rules', t: 'Rules page', ok: Array.isArray(L().rulebook) && L().rulebook.length > 0, d: 'Publish the new rulebook (starts from the Season 5 rules; edit anything first).' },
     { k: 'publish', t: `Publish ${SN(next)}`, ok: L().season === next && L().phase !== PHASES.PRE, d: 'Opens betting, gives everyone 1,000 Crackers, posts preseason odds and starts rosters fresh.' },
   ];
@@ -1673,8 +1673,8 @@ function restartStepBody(k) {
     if (!ts.length) return '<p class="small muted">After the teams are applied.</p>';
     return `<table class="rs-seeds" id="rsRate">${ts.map(t => `<tr data-rteam="${esc(t.id)}"><td><b>${esc(t.name)}</b><div class="muted small">${esc(t.coach)} · ${esc(t.conf)}</div></td>${['ovr', 'off', 'def'].map(k2 => `<td><input type="number" data-k="${k2}" value="${t[k2] ?? ''}" placeholder="${k2.toUpperCase()}" style="width:62px"></td>`).join('')}</tr>`).join('')}</table><div class="row"><button data-act="rsSaveRatings">Save ratings</button><button class="ghost sm" data-tab="teams">Playbooks (Teams & Coaches) →</button></div>`;
   }
-  if (k === 'sched') return `<p class="small">Build each coach's 12 games week by week. Games between two coaches are entered once and show on both schedules.</p><button data-tab="sched">Open the schedule builder →</button>`;
-  if (k === 'clash') return `<p class="small">Tier 1 vs Tier 2 and Tier 3 vs Tier 4, 3 games per coach, placed in weeks both coaches have open.</p><button data-tab="clash">Open the Cracker Clash builder →</button>`;
+  if (k === 'sched') return `<p class="small">Build each coach's 12 games week by week: 8 conference games and his protected rivals (one or two), or a CPU game if his team has none. The Cracker Clash builder fills the rest. Games between two coaches are entered once and show on both schedules.</p><button data-tab="sched">Open the schedule builder →</button>`;
+  if (k === 'clash') return `<p class="small">Tier 1 vs Tier 2 and Tier 3 vs Tier 4: 3 games per coach (2 if his team has two protected rivals), placed in weeks both coaches have open. Enter the conference and rival games first.</p><button data-tab="clash">Open the Cracker Clash builder →</button>`;
   if (k === 'rules') return `<p class="small">The Rules page shows these sections. One section per <code>## Heading</code>; one rule per line under it.</p><textarea id="rbText" rows="14" style="width:100%">${esc(rulebookText())}</textarea><div class="row"><button data-act="rbSave">Publish rules</button><button class="ghost sm" data-act="rbDefault">Start over from the Season 5 rules</button></div>`;
   if (k === 'publish') return `<p class="small">Publishing uses the New Season tab: set the season to ${SN(next)}, check the final week, then publish.</p><button data-tab="preseason">Open New Season →</button>`;
   return '';
@@ -1715,15 +1715,30 @@ function clashSeeds(s) {
 }
 const CLASH_T = [['A', [[1, 3], [2, 4], [3, 1], [4, 2]], 'L'], ['B', [[1, 1], [2, 2], [3, 3], [4, 4]], 'U'], ['C', [[1, 2], [2, 3], [3, 4], [4, 1]], 'L']];
 function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra)); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); return o; }
+// Series games a coach can fit: 12 games minus everything else on his schedule (8 conference games plus his
+// protected rivals, or the CPU game that fills a missing rival), never more than 3. Two protected rivals = 2.
+const clashOther = (s, id) => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).length;
+const clashQuota = (s, id) => Math.max(0, Math.min(3, 12 - clashOther(s, id)));
 function clashDraft(s) {
   const seeds = clashSeeds(s), out = [], flip = (s - (L().tiers?.from || s)) % 2 === 1;
   // The template generalized to any tier size n (n = 4 gives exactly CLASH_T): seed a meets seed a+2, a and a+1 of the
   // paired tier (mod n), so with 5 coaches a tier everyone still plays 3 series games.
   const tmpl = n => n === 4 ? CLASH_T : [['A', 2, 'L'], ['B', 0, 'U'], ['C', 1, 'L']].map(([sl, off, h]) => [sl, Array.from({ length: n }, (_, i) => [i + 1, ((i + off) % n) + 1]), h]);
   [[0, 1], [2, 3]].forEach(([u, l]) => { const U = seeds[u] || [], Lw = seeds[l] || []; tmpl(Math.max(U.length, Lw.length)).forEach(([slot, pairs, host]) => pairs.forEach(([a, b]) => { const ut = U[a - 1], lt = Lw[b - 1]; if (!ut || !lt) return; const lowerHosts = (host === 'L') !== flip; out.push({ slot, home: lowerHosts ? lt.id : ut.id, away: lowerHosts ? ut.id : lt.id, week: null }); })); });
+  // Fit each coach's quota: a coach with two protected rivals drops a series game (the A slot first, against an
+  // opponent who also has too many where possible); then coaches left short are paired across the tiers.
+  const q = {}, cnt = {}, homes = {}; seeds.flat().forEach(t => { q[t.id] = clashQuota(s, t.id); cnt[t.id] = 0; homes[t.id] = 0; });
+  out.forEach(g => { cnt[g.home]++; cnt[g.away]++; homes[g.home]++; });
+  const over = id => cnt[id] > q[id], dropOrder = { A: 0, C: 1, B: 2 };
+  Object.keys(q).forEach(id => { while (over(id)) {
+    const mine = out.filter(g => g.home === id || g.away === id).sort((a, b) => (over(a.home === id ? a.away : a.home) ? 0 : 1) - (over(b.home === id ? b.away : b.home) ? 0 : 1) || dropOrder[a.slot] - dropOrder[b.slot]);
+    const g = mine[0]; if (!g) break; out.splice(out.indexOf(g), 1); cnt[g.home]--; cnt[g.away]--; homes[g.home]--; } });
+  [[0, 1], [2, 3]].forEach(([u, l]) => { const short = i => (seeds[i] || []).filter(t => cnt[t.id] < q[t.id]);
+    short(u).forEach(ut => short(l).forEach(lt => { if (cnt[ut.id] >= q[ut.id] || cnt[lt.id] >= q[lt.id] || out.some(g => [g.home, g.away].includes(ut.id) && [g.home, g.away].includes(lt.id))) return;
+      const h = homes[lt.id] <= homes[ut.id] ? lt : ut, a = h === lt ? ut : lt; out.push({ slot: 'X', home: h.id, away: a.id, week: null }); cnt[h.id]++; cnt[a.id]++; homes[h.id]++; })); });
   // Place each game in a week both coaches have open, keeping A before B before C where it can.
   const taken = {}, last = {};
-  ['A', 'B', 'C'].forEach(slot => out.filter(g => g.slot === slot).forEach(g => {
+  ['A', 'B', 'C', 'X'].forEach(slot => out.filter(g => g.slot === slot).forEach(g => {
     const busy = id => taken[id] || [], minW = Math.max(last[g.home] || 0, last[g.away] || 0);
     const both = openWeeks(s, g.home, busy(g.home)).filter(w => openWeeks(s, g.away, busy(g.away)).includes(w));
     const w = both.find(x => x > minW) ?? both[0] ?? null;
@@ -1741,12 +1756,13 @@ views.clash = function () {
   C.forEach(g => { const k = [g.home, g.away].sort().join('|'); if (seen[k]) warn.push(`${team(g.home).coach} and ${team(g.away).coach} play twice.`); seen[k] = 1;
     if (g.week == null) warn.push(`${team(g.away).coach} @ ${team(g.home).coach}: no open week in common. Pick one or swap opponents.`);
     else [g.home, g.away].forEach(id => { if (other(id, g).includes(g.week)) warn.push(`${team(id).coach} already has a game in Week ${g.week}.`); }); });
-  Object.entries(cnt).forEach(([id, n]) => { if (n !== 3) warn.push(`${team(id).coach} has ${n} series games (3 expected).`); });
+  seeds.flat().forEach(t => { const n = cnt[t.id] || 0, qq = clashQuota(s, t.id); if (n !== qq) warn.push(`${t.coach} has ${n} series game${n === 1 ? '' : 's'} (${qq} fit${qq < 3 ? `: ${clashOther(s, t.id)} other games on his schedule` : ''}).`); });
   const pairOpts = (g, side) => { const me = team(g[side]), tierI = tierCfg().findIndex(x => x.conf === me.conf), pairI = tierI ^ 1; return (seeds[pairI] || []).concat(seeds[tierI] || []).filter(t => t.id !== g[side === 'home' ? 'away' : 'home']).map(t => `<option value="${esc(t.id)}" ${t.id === g[side] ? 'selected' : ''}>${esc(t.coach)} · ${esc(t.abbr || t.name)}</option>`).join(''); };
   const fw = L().finalWeek || 13, wkOpts = w => Array.from({ length: fw }, (_, i) => i + 1).map(x => `<option value="${x}" ${x === w ? 'selected' : ''}>Week ${x}</option>`).join('');
   return `<div class="card"><h2>Cracker Clash Builder · ${SN(s)}</h2><p class="muted small" style="margin:0">Seeds: ${tierCfg().map((x, i) => `<b>${esc(x.conf)}</b> ${(seeds[i] || []).map((t, j) => `${j + 1}. ${esc(t.coach)}`).join(', ')}`).join(' · ')}</p>
+    <p class="small muted">Enter the conference and protected rival games in the schedule builder first: a coach whose team has two protected rivals gets 2 series games instead of 3. ${seeds.flat().filter(t => clashQuota(s, t.id) < 3).map(t => `<b>${esc(t.coach)}</b> (${esc(t.abbr || t.name)}): ${clashQuota(s, t.id)}`).join(' · ')}</p>
     <p class="small muted">The template skips the biggest mismatches (U1–L4, U2–L1, U3–L2, U4–L3) and ends with the bubble game, U4 vs L1. Edit anything below; nothing is saved until you publish.</p>
-    ${warn.length ? `<div class="notice">${warn.map(esc).join('<br>')}</div>` : '<p class="small rs-okline">✓ Every coach has 3 series games, no repeats and no week clashes.</p>'}</div>
+    ${warn.length ? `<div class="notice">${warn.map(esc).join('<br>')}</div>` : `<p class="small rs-okline">✓ Every coach has his series games (3, or 2 with two protected rivals), no repeats and no week clashes.</p>`}</div>
     <div class="card">${C.map((g, i) => `<div class="cl-row"><select class="cl-w" data-cl="${i}" data-f="week">${g.week == null ? '<option selected value="">No week</option>' : ''}${wkOpts(g.week)}</select><div class="cl-t"><select data-cl="${i}" data-f="away">${pairOpts(g, 'away')}</select><span class="muted">@</span><select data-cl="${i}" data-f="home">${pairOpts(g, 'home')}</select></div><div class="cl-b"><button class="sm ghost" data-act="clFlip" data-i="${i}" title="Swap home and away">⇄</button><button class="sm danger" data-act="clDel" data-i="${i}" title="Remove">✕</button></div></div>`).join('')}
     <div class="row" style="margin-top:10px"><button class="ghost sm" data-act="clAdd">+ Add a game</button><button class="ghost sm" data-act="clReset">Rebuild from the template</button><button class="gold" data-act="clPublish">Publish ${C.length} series games</button></div>
     <details style="margin-top:8px"><summary class="small"><b>List to copy into the game</b></summary><p class="small">${C.filter(g => g.week != null).sort((a, b) => a.week - b.week).map(g => `Week ${g.week}: ${esc(team(g.away).name)} @ ${esc(team(g.home).name)}`).join('<br>')}</p></details></div>`;
