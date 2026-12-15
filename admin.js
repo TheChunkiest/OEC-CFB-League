@@ -5,8 +5,8 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=180';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
+} from './core.js?v=182';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -728,8 +728,9 @@ const views = {
   pass() {
     // The season's Cracker Pass: its theme, its ten artifacts and what each accolade pays.
     // Each season gets its own theme and set; a season left unnamed uses the default set.
-    const lg = L(), seasons = [...new Set([lg.season, ...D.wagers.map(w => w.season)])].filter(x => x >= passStart()).sort((a, b) => b - a);
-    const se = seasons.includes(+ST.artSeason) ? +ST.artSeason : lg.season, set = artifactSet(se), mine = (lg.artifacts || {})[se] || {}, own = k => (mine.list || [])[k] || {};
+    // During the restart or a preseason the coming season's pass can be set up ahead of time, and it's the one picked first.
+    const lg = L(), nk = nextKey(), ahead = nk > lg.season ? nk : null, seasons = [...new Set([...(ahead ? [ahead] : []), lg.season, ...D.wagers.map(w => w.season)])].filter(x => x === ahead || x >= passStart()).sort((a, b) => b - a);
+    const se = seasons.includes(+ST.artSeason) ? +ST.artSeason : (ahead || lg.season), set = artifactSet(se), mine = (lg.artifacts || {})[se] || {}, own = k => (mine.list || [])[k] || {};
     const users = D.users.filter(u => u.teamId || D.wagers.some(w => w.uid === u.id && w.season === se));
     const reached = ARTIFACT_TIERS.map((at, k) => users.filter(u => artifactPath(u.id, se).got.length > k).length);
     return `<div class="card"><div class="row spread"><h2 style="margin:0">Pass Theme</h2>${seasons.length > 1 ? `<select id="artSeason" style="width:auto">${seasons.map(x => `<option value="${x}" ${x === se ? 'selected' : ''}>Season ${seasonNum(x)} · ${x}</option>`).join('')}</select>` : `<b>Season ${seasonNum(se)}</b>`}</div>
@@ -985,7 +986,7 @@ const ACT = {
     await put('meta', 'league', { accVals: v }); queueAccSnap(); flash('Accolade values saved.');
   },
   async saveArtifacts(t) {
-    const se = +($('#artSeason')?.value || L().season), all = { ...(L().artifacts || {}) };
+    const se = +($('#artSeason')?.value || (nextKey() > L().season ? nextKey() : L().season)), all = { ...(L().artifacts || {}) };
     if (t.dataset.clear) { all[se] = null; await put('meta', 'league', { artifacts: all }); return flash('Back to the default artifact set.'); }
     const v = sel => ($(sel)?.value || '').trim();
     const list = ARTIFACT_TIERS.map((_, k) => ({ i: v(`[data-ai="${k}"]`), n: v(`[data-an="${k}"]`), d: v(`[data-ad="${k}"]`) }));
@@ -2042,7 +2043,7 @@ Object.assign(ACT, {
     const dup = D.games.find(g => g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(opp) && [g.home, g.away].includes(cur.id));
     if (dup) return alert(`${cur.name} and ${team(opp).name} already play in Week ${dup.week}. A rival who is another coach's team only needs adding once: it shows on both schedules.`);
     const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), sameConf = coachOpp && ot.conf === cur.conf, fcs = isFcs(opp);   // an FCS team is always the road team
-    await put('games', newId(), { season: s, week: w, type: 'reg', home: ha === 'a' && !fcs ? opp : cur.id, away: ha === 'a' && !fcs ? cur.id : opp, neutral: ha === 'n' && !fcs, cg: coachOpp ? sameConf : !fcs && (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
+    await put('games', newId(), { ...savedRival(cur.id, opp), season: s, week: w, type: 'reg', home: ha === 'a' && !fcs ? opp : cur.id, away: ha === 'a' && !fcs ? cur.id : opp, neutral: ha === 'n' && !fcs, cg: coachOpp ? sameConf : !fcs && (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
     render();
   },
   async sbBye(t) {
@@ -2054,9 +2055,11 @@ Object.assign(ACT, {
   },
   async sbDel(t) { await batch([{ op: 'del', col: 'games', id: t.dataset.id }]); render(); },
   async sbRv(t) { const g = D.games.find(x => x.id === t.dataset.id); if (!g) return;
-    if (g.rv) { await put('games', g.id, { rv: false, rvName: '' }); return render(); }
-    const n = prompt(`Rivalry name for ${team(g.away).name} at ${team(g.home).name}? Leave blank for just "Rivalry".`, ''); if (n === null) return;
-    await put('games', g.id, { rv: true, rvName: String(n).trim().slice(0, 40) }); render(); },
+    const k = rvKey(g.home, g.away);   // remembered for these two schools: later games between them are marked as they're added
+    if (g.rv) { await batch([{ op: 'set', col: 'games', id: g.id, data: { rv: false, rvName: '' } }, { op: 'set', col: 'meta', id: 'league', data: { rvPairs: { [k]: '' } } }]); return render(); }
+    const n = prompt(`Rivalry name for ${team(g.away).name} at ${team(g.home).name}? Leave blank for just "Rivalry". The site remembers it for every future game between these schools.`, ''); if (n === null) return;
+    const nm = String(n).trim().slice(0, 40);
+    await batch([{ op: 'set', col: 'games', id: g.id, data: { rv: true, rvName: nm } }, { op: 'set', col: 'meta', id: 'league', data: { rvPairs: { [k]: nm || 'Rivalry' } } }]); render(); },
   async sbConf(t) { const g = D.games.find(x => x.id === t.dataset.id); await put('games', g.id, { cg: !g.cg }); render(); },
   clFlip(t) { const g = ST.clash[+t.dataset.i]; [g.home, g.away] = [g.away, g.home]; g.saved = false; render(); },
   clDel(t) { const g = ST.clash[+t.dataset.i]; if (g.id) (ST.clashDel ||= []).push(g.id); ST.clash.splice(+t.dataset.i, 1); render(); },
@@ -2067,7 +2070,7 @@ Object.assign(ACT, {
     const s = nextKey(), C = ST.clash.filter(g => g.week != null);
     if (C.length < ST.clash.length && !confirm(`${ST.clash.length - C.length} game(s) have no week and won't be published. Publish the rest?`)) return;
     const ops = (ST.clashDel || []).map(id => ({ op: 'del', col: 'games', id }));
-    C.forEach(g => ops.push({ op: 'set', col: 'games', id: g.id || newId(), data: { season: s, week: g.week, type: 'reg', home: g.home, away: g.away, neutral: false, ccs: true, cg: false, ...(g.id ? {} : { homeScore: null, awayScore: null }) } }));
+    C.forEach(g => ops.push({ op: 'set', col: 'games', id: g.id || newId(), data: { season: s, week: g.week, type: 'reg', home: g.home, away: g.away, neutral: false, ccs: true, cg: false, ...(g.id ? {} : { ...savedRival(g.home, g.away), homeScore: null, awayScore: null }) } }));
     await batch(ops); ST.clash = null; ST.clashDel = []; flash(`${C.length} Cracker Clash Series games are on the schedule.`);
   },
   async openCct() {
@@ -2249,7 +2252,7 @@ Object.assign(ACT, {
         const twice = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(T) && [g.home, g.away].includes(opp));
         if (twice) { skipped.push(`${r.opp} (already on the schedule in week ${twice.week})`); return; }
         const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), k = impKindOf(T, opp, r);
-        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' && !isFcs(opp) ? opp : T, away: r.where === 'away' && !isFcs(opp) ? T : opp, neutral: r.where === 'neutral' && !isFcs(opp), ...(k.ccs ? { ccs: true } : !impIsConf(T, opp, r) ? { rv: true } : {}), cg: coachOpp ? ot.conf === me.conf : isFcs(opp) ? false : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
+        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' && !isFcs(opp) ? opp : T, away: r.where === 'away' && !isFcs(opp) ? T : opp, neutral: r.where === 'neutral' && !isFcs(opp), ...savedRival(T, opp), ...(k.ccs ? { ccs: true } : !impIsConf(T, opp, r) ? { rv: true } : {}), cg: coachOpp ? ot.conf === me.conf : isFcs(opp) ? false : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
       msg = `${made} game${made === 1 ? '' : 's'} added to ${me.name}'s ${SN(s)} schedule${coachG.length ? `, ${coachG.length} against coaches: ${coachG.join(', ')}` : ''}. Games already added from the other coach's schedule were skipped${left ? `; ${left} non-conference placeholder${left === 1 ? '' : 's'} left out` : ''}`;
     } else if (x.kind === 'roster') {
       const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');
@@ -2352,6 +2355,8 @@ document.addEventListener('change', e => {
       if (L().awards?.open || L().phase === PHASES.CCG || L().phase === PHASES.POST) { try { await loadBallots(true); } catch (e) { console.warn('ballots', e); } }
       try { if (await ensureFutures()) ST.msg = 'Posted lines for upcoming games and League Champion futures odds.'; } catch (e) { ST.msg = 'Could not post futures odds: ' + e.message + ' — check the Firestore rules are the latest version.'; }
       try { await syncWinLocks(); } catch (e) { console.warn('win locks', e); }
+      try { const have = L().rvPairs || {}, add = {}; D.games.filter(g => g.rv && (g.type || 'reg') === 'reg' && !(rvKey(g.home, g.away) in have)).forEach(g => { add[rvKey(g.home, g.away)] = g.rvName || 'Rivalry'; });
+        if (Object.keys(add).length) await put('meta', 'league', { rvPairs: add }); } catch (e) { console.warn('rivals', e); }
       render(); loadPushState(true); queueAccSnap();
     });
   } catch (e) {
