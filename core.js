@@ -379,7 +379,22 @@ export async function resetPassword(email) {
 export function refreshProfile() { setProfile(); }
 
 /* ---------------- Helpers ---------------- */
+// FCS opponents: the game's non-FBS teams (league.fcs, names; league.fcsOvr their overall). Always the road team,
+// never in a conference, low ratings. Ids are "fcs-" + the slug of the name.
+// CFB 27's five FCS teams (from the game, Dec 15, 2026): name, nickname, home, colors, OVR/OFF/DEF.
+export const FCS_TEAMS = [
+  { name: 'FCS East', mascot: 'Sentinels', city: 'Orangeburg, South Carolina', abbr: 'FCSE', color: '#B8963E', ovr: 66, off: 66, def: 65 },
+  { name: 'FCS Midwest', mascot: 'Thunderbirds', city: 'Springfield, Missouri', abbr: 'FMW', color: '#7A2433', ovr: 66, off: 68, def: 65 },
+  { name: 'FCS Northwest', mascot: 'Kodiaks', city: 'Portland, Oregon', abbr: 'FNW', color: '#1E2B3A', ovr: 66, off: 66, def: 65 },
+  { name: 'FCS Southeast', mascot: 'Condors', city: 'Statesboro, Georgia', abbr: 'FSE', color: '#D2642B', ovr: 66, off: 67, def: 65 },
+  { name: 'FCS West', mascot: 'Rivertoads', city: 'Carson, California', abbr: 'FCSW', color: '#C8489A', ovr: 66, off: 68, def: 63 }];
+export const FCS_DEFAULT = FCS_TEAMS.map(t => t.name);
+export const fcsList = () => (D.league && Array.isArray(D.league.fcs) && D.league.fcs.length ? D.league.fcs : FCS_DEFAULT);
+export const fcsId = name => 'fcs-' + String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const isFcs = id => String(id || '').startsWith('fcs-');
 export const team = id => {
+  if (isFcs(id)) { const n = fcsList().find(x => fcsId(x) === id) || String(id).slice(4).replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), b = FCS_TEAMS.find(x => fcsId(x.name) === id) || {}, o = +(D.league && D.league.fcsOvr) || 0;
+    return { id, name: n, mascot: b.mascot || '', city: b.city || '', abbr: b.abbr || n.replace(/^FCS\s+/i, '').slice(0, 4).toUpperCase() || 'FCS', conf: 'FCS', div: '', coach: '', color: b.color || '#6b6f78', cpu: true, fcs: true, ovr: o || b.ovr || 66, off: o || b.off || 66, def: o || b.def || 65 }; }
   const t = D.teams.find(x => x.id === id);
   if (t) { if (!t.abbr) t.abbr = lookupAbbr(t.name) || t.name; return t; }   // missing abbreviation: use the common one
   const p = progById(id);
@@ -1455,7 +1470,7 @@ export function firstGameOf(season = D.league.season) {
   const ko = g => { const k = kickoffOf(g); return k ? +new Date(k) || 9e15 : 9e15; };
   return wk.sort((a, b) => ko(a) - ko(b) || String(a.id).localeCompare(String(b.id)))[0];
 }
-export const isOpener = g => !!g && (g.type || 'reg') === 'reg' && +g.week === 0 && !played(g);
+export const isOpener = g => !!g && (g.type || 'reg') === 'reg' && +g.week === 0 && !played(g) && (!tiered(g.season) || isUU(g));   // only games that take bets
 export function boostFor(legs) {
   const id = legs.length && legs[0].gameId; if (!id) return null;
   if (!legs.every(l => l.gameId === id && GAME_MARKETS.includes(l.market))) return null;
@@ -1899,6 +1914,8 @@ export async function ensureFutures() {
   const altOps = D.games.filter(g => g.season === L.season && altWanted(g, L.week) && !played(g) && g.lines && g.lines.spread != null && g.lines.pHome != null && g.lines.o && !g.lines.alt)
     .map(g => ({ op: 'set', col: 'games', id: g.id, data: { lines: { alt: altLadder(g.lines) } } }));
   if (altOps.length && !missingLines) await batch(altOps);
+  // A tiered season whose win totals were posted as the old empty board: post User Game Win Totals once (1 write).
+  if (L.phase === PHASES.REG && tiered() && L.winTotals && L.winTotals.season === L.season && !L.winTotals.ut) { await put('meta', 'league', { winTotals: winTotalsSnapshot() }); if (!missingLines) return true; }
   if (!missingLines && (L.phase !== PHASES.REG || ((futuresPosted() || titleSet(L.season)) && winsPosted()))) return !!(outOps.length || altOps.length);
   await batch(boardOps(L.week)); return true;
 }
@@ -1926,18 +1943,37 @@ export function futuresSnapshot() {
 }
 /* ---- Season win totals (regular season wins). Line = the .5 mark closest to a 50/50 split in the simulation. ---- */
 const winOdds = p => { const q = clamp(p + 0.0238, 0.03, 0.97); return q >= 0.5 ? -Math.max(100, round5(100 * q / (1 - q))) : Math.max(100, round5(100 * (1 - q) / q)); };
+// Tiered seasons bet the "User Game Win Total": only regular-season games against other coaches count (conference,
+// rivals and the Cracker Clash Series). Before the tiers, every regular-season game counted.
+const wtGames = (season, tid) => D.games.filter(g => g.season === season && (g.type || 'reg') === 'reg' && (g.home === tid || g.away === tid) && (!tiered(season) || isUU(g)));
+export const winsLabel = (season = D.league.season) => tiered(season) ? 'User Game Win Total' : 'Win Total';
+// Chance of each number of MORE wins in the games left that count (exact, game by game, from the line model).
+function wtDist(season, tid) {
+  const R = ratings(season, nowUpto()); let dist = [1];
+  wtGames(season, tid).filter(g => !played(g)).forEach(g => { const ph = R[g.home] && R[g.away] ? lineFrom(R, g).pHome : 0.5, p = g.home === tid ? ph : 1 - ph;
+    const nd = new Array(dist.length + 1).fill(0); dist.forEach((v, k) => { nd[k] += v * (1 - p); nd[k + 1] += v * p; }); dist = nd; });
+  return dist;
+}
 export function regWinsInfo(season, tid) {
   let w = 0, rem = 0;
-  D.games.filter(g => g.season === season && (g.type || 'reg') === 'reg' && (g.home === tid || g.away === tid)).forEach(g => {
+  wtGames(season, tid).forEach(g => {
     if (!played(g)) { rem++; return; }
     if ((+g.homeScore > +g.awayScore ? g.home : g.away) === tid) w++;
   });
   return { w, rem };
 }
 // A team's win total comes off the board while one of its regular-season games is locked (being played).
-export const winsLockedTeam = (id, s = D.league.season) => D.games.some(g => g.season === s && g.locked && !played(g) && (g.type || 'reg') === 'reg' && (g.home === id || g.away === id));
+export const winsLockedTeam = (id, s = D.league.season) => D.games.some(g => g.season === s && g.locked && !played(g) && (g.type || 'reg') === 'reg' && (g.home === id || g.away === id) && (!tiered(s) || isUU(g)));
 export function winTotalsSnapshot() {
-  if (tiered()) return { season: D.league.season, week: D.league.week, odds: {} };   // win totals would ride on CPU games
+  if (tiered()) {   // User Game Win Totals: only games against other coaches
+    const L = D.league, odds = {};
+    leagueTeams().forEach(t => { const info = regWinsInfo(L.season, t.id);
+      if (info.rem < 1 || winsLockedTeam(t.id)) { odds[t.id] = null; return; }
+      const dist = wtDist(L.season, t.id); let best = null;
+      for (let k = info.w; k < info.w + info.rem; k++) { const p = dist.slice(k + 1 - info.w).reduce((a, b) => a + b, 0); if (!best || Math.abs(p - 0.5) < Math.abs(best.p - 0.5)) best = { line: k + 0.5, p }; }
+      odds[t.id] = best.p < 0.07 || best.p > 0.93 ? null : { line: best.line, over: winOdds(best.p), under: winOdds(1 - best.p) }; });
+    return { season: L.season, week: L.week, odds, ut: true };
+  }
   const L = D.league, sim = simulate(L.season, nowUpto()), odds = {};
   leagueTeams().forEach(t => {
     const o = sim[t.id], info = regWinsInfo(L.season, t.id);
@@ -1952,12 +1988,15 @@ export function winTotalsSnapshot() {
   });
   return { season: L.season, week: L.week, odds };
 }
-export function winsPosted() { const L = D.league, W = L.winTotals; return DEMO || !!(W && W.season === L.season && W.odds); }
+// (A tiered season's lines carry ut: true. Ones posted before User Game Win Totals were an empty board.)
+const wtPosted = W => !!(W && W.season === D.league.season && W.odds && (!tiered() || W.ut));
+export function winsPosted() { return DEMO || wtPosted(D.league.winTotals); }
 export function winsBoard() {
-  const L = D.league; if (L.phase !== PHASES.REG || tiered()) return [];
-  const sim = simulate(L.season, nowUpto()), W = L.winTotals, posted = W && W.season === L.season && W.odds ? W.odds : null;
+  const L = D.league; if (L.phase !== PHASES.REG) return [];
+  const T = tiered(), sim = T ? null : simulate(L.season, nowUpto()), W = L.winTotals, posted = wtPosted(W) ? W.odds : null;
   const snap = posted ? null : winTotalsSnapshot().odds;
-  return leagueTeams().map(t => ({ id: t.id, proj: sim[t.id]?.expW || 0, ...regWinsInfo(L.season, t.id), o: winsLockedTeam(t.id) ? null : posted ? (posted[t.id] || null) : snap[t.id] }))
+  const projOf = id => T ? regWinsInfo(L.season, id).w + wtDist(L.season, id).reduce((a, v, k) => a + v * k, 0) : sim[id]?.expW || 0;
+  return leagueTeams().map(t => ({ id: t.id, proj: projOf(t.id), ...regWinsInfo(L.season, t.id), o: winsLockedTeam(t.id) ? null : posted ? (posted[t.id] || null) : snap[t.id] }))
     .sort((a, b) => b.proj - a.proj);
 }
 // Decided as soon as it's mathematically settled; otherwise at the end of the regular season.
@@ -1999,7 +2038,7 @@ export const fmtTime = ts => ts ? new Date(ts).toLocaleString('en-US', { month: 
 // Short label for one parlay leg, using team abbreviations.
 const ab = id => team(id).abbr || team(id).name;
 export function legLabel(l) {
-  if (l.market === 'wins') return `${ab(l.team)} ${l.pick === 'over' ? 'Over' : 'Under'} ${l.line} wins`;
+  if (l.market === 'wins') return `${ab(l.team)} ${l.pick === 'over' ? 'Over' : 'Under'} ${l.line} ${tiered(l.season || D.league.season) ? 'user ' : ''}wins`;
   if (l.market === 'future') return `${ab(l.pick)} to win title`;
   if (l.market === 'tierfut') return `${ab(l.pick)} ${l.conf} Tier Champion`;
   const g = D.games.find(x => x.id === l.gameId) || {}, side = l.pick === 'home' ? g.home : g.away;
@@ -2018,7 +2057,7 @@ export function legsHtml(w) {
     <ul>${legs.map(l => `<li><span class="li">${ic(l.result)}</span><span class="lt">${esc(legLabel(l))} <span class="lw">${wk(l)}</span></span><span class="lo">${fmtOdds(l.odds)}</span></li>`).join('')}</ul></details>`;
 }
 export function wagerLabel(w) {
-  if (w.market === 'wins') return `${team(w.team).name} ${w.pick === 'over' ? 'Over' : 'Under'} ${w.line} wins (${fmtOdds(w.odds)})`;
+  if (w.market === 'wins') return `${team(w.team).name} ${w.pick === 'over' ? 'Over' : 'Under'} ${w.line} ${tiered(w.season) ? 'user game ' : ''}wins (${fmtOdds(w.odds)})`;
   if (w.market === 'parlay') return `${(w.legs || []).length}-leg parlay (${fmtOdds(w.odds)})`;
   if (w.market === 'future') return `${team(w.pick).name} to win Season ${seasonNum(w.season ?? D.league.season)} title (${fmtOdds(w.odds)})`;
   if (w.market === 'tierfut') return `${team(w.pick).name} to be ${w.conf} Tier Champion (${fmtOdds(w.odds)})`;
@@ -2933,7 +2972,7 @@ export const RULEBOOK_S5 = [
   { h: 'League Basics', items: ['Cloud dynasty with active rosters and cross-play.', '19 coaches in four tiered conferences of four or five (see Tiers & Conferences).', 'Commissioners: Chunky, Clay and Kahuna. They run the league, the site and the draft.', 'Rules committee: Chunky, Clay, Kahuna, Winders, Dayce and Tai.', 'Want a rule changed? Post it in #proposals on Discord. The rules committee votes: a majority decision is posted in #announcements, and a 3-3 tie goes to a league vote in #voting.', 'All league communication happens in the league Discord.', 'The league advances every 3 days, no exceptions. Each holiday inside an advance window adds a day: Christmas Eve, Christmas, New Year\'s Eve, New Year\'s Day, Easter, Thanksgiving, July 4th, Memorial Day, Labor Day and Super Bowl Sunday. (A window that starts Friday night with New Year\'s Eve and New Year\'s Day on the weekend advances Tuesday night.)', 'Scheduling: use #scheduling on Discord for every conversation about game times, so there is a record.', 'Games with no scheduling messages from either coach by the advance are simmed.', 'If only one coach tried to schedule (one-sided messages in #scheduling), the game is a forced win for the coach who reached out.'] },
   { h: 'Game Settings', items: ["Sliders: Matt10's CFB 27 sliders with league tweaks (details are posted in Discord).", 'Difficulty: All-American', 'Coach firing: CPU coaches only', 'Coach XP: Simulation', 'Player edit: None', 'Injuries: On', 'Manual progression penalty: 0%', 'Pre-order/membership bonuses: Off', 'Recruit flipping: On', 'Verbal commit influence: 25%', 'Playcall cooldown: 3', 'Playcall limit: Off', 'Quarter length: 10 minutes', 'Accelerated clock: 17 seconds', 'Coach mode: Off', 'Wear and tear: On', 'Max transfers per team: 20', 'Transfer chances: 55', 'Season experience: Full control', 'League advancement: Manual', 'Auto recruiting: Off', 'Auto progress players: On', 'User coach auto-progression: Off', 'CPU team management: Off', 'Team setting overrides: Keep individual'] },
   { h: 'Tiers & Conferences', items: ['Tier 1: ACC · Tier 2: Big 12 · Tier 3: SEC · Tier 4: Big Ten. The order is reversed on purpose for NIL: the newest and lowest-rated coaches get the richest conference.', 'Each conference has 9 teams: its 4 or 5 coaches plus CPU teams. With 8 conference games every team plays everyone in its conference, so the coaches in a conference meet every season. No protected conference opponents.', 'Conference title game: the top 2 by conference record, played where the real conference plays its title game (ACC: Bank of America Stadium, Big 12: AT&T Stadium, SEC: Mercedes-Benz Stadium, Big Ten: Lucas Oil Stadium).', 'New coaches start in Tier 4. Tiers stay as even as possible: past 16 coaches, the extra spots fill from Tier 4 up, so the top coach of a full tier moves up a tier.'] },
-  { h: 'Schedule & the Cracker Clash Series', items: ['12 games: 8 conference games, your team\'s protected rivals and Cracker Clash Series games.', 'Protected rivals are set by the game. Most teams have one; some have two or more, like Michigan.', 'Cracker Clash Series games fill the free games left of your 12, up to 3. Most coaches have room for 3; a team with more protected rivals or other games the game locks in may only have room for 2 or 1.', 'Cracker Clash Series: cross-tier games against coaches in the paired tier (Tier 1 vs Tier 2, Tier 3 vs Tier 4).', "If your team has no protected rival, the open slot is a game against a CPU team. A rival in your own conference is already one of your conference games, so that slot is a CPU game too.", 'The commissioner builds every schedule.', 'Report every final, CPU games included, in the Discord results thread or with "Report the final" on the game page.'] },
+  { h: 'Schedule & the Cracker Clash Series', items: ['12 games: 8 conference games, your team\'s protected rivals and Cracker Clash Series games.', 'Protected rivals are set by the game. Most teams have one; some have two or more, like Michigan.', 'Cracker Clash Series games fill the free games left of your 12, up to 3. Most coaches have room for 3; a team with more protected rivals or other games the game locks in may only have room for 2 or 1.', 'Cracker Clash Series: cross-tier games against coaches in the paired tier (Tier 1 vs Tier 2, Tier 3 vs Tier 4).', 'When a coach still has an open game the paired tier can\'t fill, his last series game is the best available matchup from any other tier, closest tier and seed first. Tier 1 never plays Tier 4.', "If your team has no protected rival, the open slot is a game against a CPU team. A rival in your own conference is already one of your conference games, so that slot is a CPU game too.", 'The commissioner builds every schedule.', 'Report every final, CPU games included, in the Discord results thread or with "Report the final" on the game page.'] },
   { h: 'Standings, Promotion & Relegation', items: ['Standings show each coach\'s record against coaches and his conference record (CPU conference games included).', 'Forced wins and forced losses count in coach records and league history like any other result.', "At season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier's standings moves down. Only those two can move, and moving is mandatory. Tier 1 has no promotion spot and Tier 4 no relegation spot.", 'Moves happen at the in-game conference realignment stage.'] },
   { h: 'Titles', items: ['Tier Champion: the coach who wins his conference title game (the top two teams in the conference play it). If a CPU team wins it, the best-finishing coach in that conference is Tier Champion.', 'League Champion: the national champion. If a CPU team wins the national title, the coach who went furthest is league champion; ties go to the better record, then the bigger margin of victory in user games.'] },
   { h: 'Coaches & Teams', items: ['Coach firing is on for CPU coaches only. User coaches can\'t be fired.', 'Coaches may take any job offer. The new team replaces their old one in their tier\'s conference at that offseason\'s realignment.'] },

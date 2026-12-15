@@ -139,6 +139,7 @@ jobs:
                   PALIAS[_n.group(1).lower()] = _id
                   if _a: PALIAS.setdefault(_a.group(1).lower(), _id)
           def tname(tid):
+              if str(tid or '').startswith('fcs-'): return fcs_name(tid)
               if tid not in teams: teams[tid] = one(f'teams/{tid}')
               if not teams.get(tid) and tid in PROGN: teams[tid] = dict(PROGN[tid])
               return (teams.get(tid) or {}).get('name') or tid
@@ -156,6 +157,12 @@ jobs:
           def rv_name(g):
               if not g or (g.get('type') or 'reg') != 'reg': return ''
               return g.get('rvName') or RIVALS.get(f"{g.get('home')}|{g.get('away')}") or ('a rivalry game' if g.get('rv') else '')
+          def fcs_name(t):
+              # FCS opponents have no team doc: their ids are 'fcs-' + the slug of the name in league.fcs.
+              if not str(t or '').startswith('fcs-'): return ''
+              for n in (LG or {}).get('fcs') or ['FCS East', 'FCS Midwest', 'FCS Northwest', 'FCS Southeast', 'FCS West']:
+                  if 'fcs-' + re.sub(r'[^a-z0-9]+', '-', str(n).lower()).strip('-') == t: return n
+              return str(t)[4:].replace('-', ' ').title()
           _RVB = {}
           def rv_book(G):
               # Rivalry results so far: past seasons from archive.json (no database reads), this season from G.
@@ -907,7 +914,7 @@ jobs:
                           c.plate(pad + 164, y + 44, og['home'], w=86, h=50, fs=26)
                           d.text((pad + 274, y + 50), c.fit(f"{coach(og['away'])} vs {coach(og['home'])}", font(True, 34), 600), font=font(True, 34), fill=WHITE)
                           c.y += 126
-                      d.text((pad, c.y), 'League Champion and Tier Champion bets are open on the hub.' if TR else 'League Champion futures and win totals are open on the hub.', font=font(False, 24), fill=SOFT); c.y += 40
+                      d.text((pad, c.y), 'League Champion, Tier Champion and User Game Win Total bets are open on the hub.' if TR else 'League Champion futures and win totals are open on the hub.', font=font(False, 24), fill=SOFT); c.y += 40
                       c.post(f'oec-season-{sn}-preview.png', f'🏈 **Season {sn} Preview**')
 
                   elif kind == 'draft':
@@ -1110,7 +1117,7 @@ jobs:
                   # Short true statements from the league's own data, each with a key so the same one isn't repeated soon.
                   S = int(LG.get('season') or 0); WK = int(LG.get('week') or 0)
                   T = {t['id']: t for t in docs('teams') if not t.get('deleted')}
-                  nm = lambda t: str(T.get(t, {}).get('name') or t); co = lambda t: str(T.get(t, {}).get('coach') or '').strip() or 'CPU'
+                  nm = lambda t: str(T.get(t, {}).get('name') or fcs_name(t) or t); co = lambda t: str(T.get(t, {}).get('coach') or '').strip() or 'CPU'
                   who = lambda t: nm(t) + (f" (Coach {co(t)})" if co(t) != 'CPU' else '')
                   G = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
                   fin = sorted([g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and not g.get('forfeit')], key=lambda g: (int(g.get('week') or 0), str(g.get('id'))))
@@ -1395,7 +1402,7 @@ jobs:
               def big_result(g, gotw_id=''):
                   # Why a final is worth a live reaction (or None): title game, bowl, Game of the Week, upset, blowout, nail-biter, shootout.
                   T_ = {t['id']: t for t in docs('teams')}
-                  nm = lambda t: str(T_.get(t, {}).get('name') or t); co = lambda t, side: str(g.get(side + 'Coach') or T_.get(t, {}).get('coach') or '').strip()
+                  nm = lambda t: str(T_.get(t, {}).get('name') or fcs_name(t) or t); co = lambda t, side: str(g.get(side + 'Coach') or T_.get(t, {}).get('coach') or '').strip()
                   hs, as_ = int(g['homeScore']), int(g['awayScore']); hw = hs > as_
                   w, l, ws, ls_ = ('home', 'away', hs, as_) if hw else ('away', 'home', as_, hs)
                   who = lambda side: nm(g[side]) + (f" (Coach {co(g[side], side)})" if co(g[side], side) not in ('', 'CPU') else '')
@@ -1538,7 +1545,7 @@ jobs:
                   names = {str(c).strip().lower() for c in s.get('cast') or []}
                   tids = {t['id'] for t in T.values() if str(t.get('coach') or '').strip().lower() in names}
                   if not tids: return ''
-                  nm = lambda t: str(T.get(t, {}).get('name') or t)
+                  nm = lambda t: str(T.get(t, {}).get('name') or fcs_name(t) or t)
                   fin = [g for g in G if g.get('homeScore') is not None and g.get('awayScore') is not None and (g['home'] in tids or g['away'] in tids)]
                   rec = {}
                   for g in fin:

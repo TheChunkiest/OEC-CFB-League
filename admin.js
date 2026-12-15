@@ -5,8 +5,8 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=175';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
+} from './core.js?v=178';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -658,7 +658,7 @@ const views = {
   },
 
   teams() {
-    return views.coaches() + views.ratings() + views.stadiums() + views.playbooks() + `<details class="card" data-keepopen="top25" ${kOpen('top25')}><summary><b>Fix this week's Top 25</b> <span class="muted small">(normally set during the weekly advance)</span></summary>${views.top25()}</details>`;
+    return views.coaches() + views.ratings() + views.stadiums() + views.fcs() + views.playbooks() + `<details class="card" data-keepopen="top25" ${kOpen('top25')}><summary><b>Fix this week's Top 25</b> <span class="muted small">(normally set during the weekly advance)</span></summary>${views.top25()}</details>`;
   },
   ratings() {
     const ts = leagueTeams().slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -669,6 +669,14 @@ const views = {
       <div class="row" style="margin-top:12px"><button data-act="saveRatings">Save ratings</button></div></details>`;
   },
 
+  fcs() {
+    // The game's FCS teams: opponents for schedules (always at home for the FBS team), with one low overall for the odds.
+    const lg = L();
+    return `<details class="card" data-keepopen="fcs" ${kOpen('fcs')}><summary><b>FCS teams</b> <span class="muted small">(${fcsList().length} · ${+lg.fcsOvr ? 'overall ' + lg.fcsOvr : 'game ratings'})</span></summary>
+      <p class="muted small" style="margin-top:0">The game's five FCS teams are built in (66 overall). Type each exactly as the game names it, one per line. They show in every opponent list, always as the road team, never as a conference game, and one FCS team can play several schools in the same week.</p>
+      <textarea id="fcsText" rows="6" style="width:100%">${esc(fcsList().join('\n'))}</textarea>
+      <div class="row" style="margin-top:6px"><label class="small" style="margin:0">Overall for all (blank = the game's) <input id="fcsOvr" type="number" min="20" max="99" value="${+lg.fcsOvr || ''}" style="width:80px"></label><button data-act="fcsSave">Save FCS teams</button></div></details>`;
+  },
   stadiums() {
     // Stadium nicknames ("The Big House") show on game pages and previews. Famous ones are built in; set or change any
     // team's here. Type a dash (-) to show no nickname for a team that has a built-in one.
@@ -1608,13 +1616,13 @@ const nextKey = () => { const lg = L(); if (lg.restart && !lg.restart.done) retu
 const tierCfg = () => (L().tiers && L().tiers.list) || TIER_DEFAULT;
 const progName = id => (progById(id) || {}).name || team(id).name;
 // Opponent picker: any FBS program or a coach's team, typed with suggestions.
-const progDL = () => `<datalist id="progDL">${programList().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+const progDL = () => `<datalist id="progDL">${programList().map(p => `<option value="${esc(p.name)}">`).join('')}${fcsList().map(n => `<option value="${esc(n)}" label="FCS · always at home">`).join('')}</datalist>`;
 // Season 5 conference lineups from the game (Dec 13, 2026); edited in Restart → In-game realignment.
 // Season 5 preseason Top 25 from the game (Dec 13, 2026).
 const TOP25_S5 = ['Ohio State', 'Oregon', 'Notre Dame', 'Georgia', 'Indiana', 'Miami', 'Texas', 'Texas A&M', 'Ole Miss', 'Oklahoma', 'LSU', 'BYU', 'Alabama', 'Michigan', 'USC', 'Texas Tech', 'Penn State', 'Iowa', 'Utah', 'Tennessee', 'Houston', 'SMU', 'Washington', 'Louisville', 'Florida'].map((n, i) => `${i + 1}. ${n}`).join('\n');
 const FBS_S5 = "ACC: Georgia Tech, Michigan, NC State, North Carolina, Ole Miss, Stanford, Syracuse, Tennessee, USC\nBig 12: Cincinnati, Georgia, Iowa State, Kansas, LSU, Notre Dame, Oklahoma, Texas Tech, West Virginia\nSEC: Arkansas, Indiana, Kentucky, Mississippi State, Missouri, Nebraska, Ohio State, Oregon, Vanderbilt\nBig Ten: Alabama, Illinois, Miami, Minnesota, Northwestern, Purdue, South Carolina, Texas, Texas A&M\nAmerican: App State, Boston College, Charlotte, Clemson, Delaware, Duke, East Carolina, James Madison, Liberty, Marshall, Maryland, Massachusetts, Old Dominion, Penn State, Rutgers, Temple, UConn, Virginia, Virginia Tech, Wake Forest\nCUSA: Auburn, Coastal Carolina, FIU, Florida Atlantic, Florida, Florida State, Georgia Southern, Georgia State, Jacksonville State, Kennesaw State, Middle Tennessee, South Alabama, Troy, UAB, UCF, USF, Western Kentucky\nMAC: Akron, Ball State, Bowling Green, Buffalo, Central Michigan, Eastern Michigan, Iowa, Kansas State, Kent State, Louisville, Miami (OH), Michigan State, North Dakota State, Northern Illinois, Ohio, Pittsburgh, Toledo, Western Michigan, Wisconsin\nMountain West: Air Force, Boise State, Colorado State, Fresno State, Hawaii, Nevada, New Mexico, New Mexico State, Sacramento State, San Diego State, San Jose State, UNLV, Utah State, Wyoming\nPac-12: Arizona, Arizona State, BYU, California, Colorado, Oregon State, UCLA, Utah, Washington, Washington State\nSun Belt: Arkansas State, Baylor, Houston, Louisiana, Louisiana Tech, Memphis, Missouri State, North Texas, Oklahoma State, Rice, SMU, Sam Houston, Southern Miss, TCU, Texas State, Tulane, Tulsa, UL Monroe, UTEP, UTSA\nIndependent: Army, Navy";
 const fbsText = () => { const F = L().fbs; return F && F.confs ? Object.entries(F.confs).map(([c, ids]) => `${c}: ${ids.map(i => team(i).name).join(', ')}`).join('\n') : FBS_S5; };
-const idOfName = v => { const n = String(v || '').trim().toLowerCase(); if (!n) return ''; const t = D.teams.find(x => x.name.toLowerCase() === n || (x.abbr || '').toLowerCase() === n); if (t) return t.id; const p = programList().find(x => x.name.toLowerCase() === n || (x.abbr || '').toLowerCase() === n); return p ? slug(p.name) : ''; };
+const idOfName = v => { const n = String(v || '').trim().toLowerCase(); if (!n) return ''; { const f = fcsList().find(x => x.toLowerCase() === n); if (f) return fcsId(f); } const t = D.teams.find(x => x.name.toLowerCase() === n || (x.abbr || '').toLowerCase() === n); if (t) return t.id; const p = programList().find(x => x.name.toLowerCase() === n || (x.abbr || '').toLowerCase() === n); return p ? slug(p.name) : ''; };
 const chk = ok => ok ? '<span class="rs-ok">✓</span>' : '<span class="rs-no">○</span>';
 // Teams of the restart season: the coaches' drafted teams (before they're applied) or the tier teams (after).
 function rsTeams() {
@@ -1719,7 +1727,7 @@ views.sched = function () {
     <div class="card"><h3 style="margin-top:0">${esc(cur.name)} <span class="muted small">${esc(cur.coach)} · ${esc(cur.conf)}</span></h3><table class="sb-grid">${weeks.map(w => {
       const g = gs.find(x => x.week === w);
       if (g) { const home = g.home === cur.id, opp = home ? g.away : g.home, ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf);
-        return `<tr><td class="rank">${w}</td><td><b>${home ? 'vs' : '@'} ${esc(ot.name)}</b> <span class="muted small">${coachOpp ? esc(ot.coach) : 'CPU'}</span>${g.ccs ? ' <span class="h2h ccstag">CLASH</span>' : ''}${isConfGame(g) ? ' <span class="h2h divtag">CONF</span>' : ''}${rivalryOf(g) ? ` <span class="h2h rvtag">${esc(rivalryOf(g).toUpperCase())}</span>` : ''}${played(g) ? (() => { const my = +g[home ? 'homeScore' : 'awayScore'], th = +g[home ? 'awayScore' : 'homeScore']; return ` <span class="small ${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</span>`; })() : ''}</td><td class="nowrap">${!coachOpp && !played(g) ? `<button class="sm ghost" data-act="sbConf" data-id="${esc(g.id)}">${g.cg ? 'Not conf' : 'Conf'}</button>` : ''}${!isConfGame(g) && !g.ccs && !rivalryName(g.home, g.away) ? `<button class="sm ghost" data-act="sbRv" data-id="${esc(g.id)}" title="Protected rival">${g.rv ? 'Not rival' : 'Rival'}</button>` : ''}${!played(g) ? `<button class="sm danger" data-act="sbDel" data-id="${esc(g.id)}">✕</button>` : ''}</td></tr>`; }
+        return `<tr><td class="rank">${w}</td><td><b>${home ? 'vs' : '@'} ${esc(ot.name)}</b> <span class="muted small">${coachOpp ? esc(ot.coach) : 'CPU'}</span>${g.ccs ? ' <span class="h2h ccstag">CLASH</span>' : ''}${isConfGame(g) ? ' <span class="h2h divtag">CONF</span>' : ''}${rivalryOf(g) ? ` <span class="h2h rvtag">${esc(rivalryOf(g).toUpperCase())}</span>` : ''}${played(g) ? (() => { const my = +g[home ? 'homeScore' : 'awayScore'], th = +g[home ? 'awayScore' : 'homeScore']; return ` <span class="small ${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</span>`; })() : ''}</td><td class="nowrap">${!coachOpp && !played(g) && !isFcs(g.home) && !isFcs(g.away) ? `<button class="sm ghost" data-act="sbConf" data-id="${esc(g.id)}">${g.cg ? 'Not conf' : 'Conf'}</button>` : ''}${!isConfGame(g) && !g.ccs && !rivalryName(g.home, g.away) && !isFcs(g.home) && !isFcs(g.away) ? `<button class="sm ghost" data-act="sbRv" data-id="${esc(g.id)}" title="Protected rival">${g.rv ? 'Not rival' : 'Rival'}</button>` : ''}${!played(g) ? `<button class="sm danger" data-act="sbDel" data-id="${esc(g.id)}">✕</button>` : ''}</td></tr>`; }
       if (byeWeeks(s, cur.id).includes(w)) return `<tr class="sb-bye"><td class="rank">${w}</td><td><b>Bye</b> <span class="h2h divtag">LOCKED</span> <span class="muted small">set by the game</span></td><td class="nowrap"><button class="sm ghost" data-act="sbBye" data-w="${w}">Unlock</button></td></tr>`;
       return `<tr class="sb-open"><td class="rank">${w}</td><td><input class="sbOpp" data-w="${w}" list="progDL" placeholder="Open week: type an opponent"></td><td class="nowrap"><select class="sbHA" data-w="${w}"><option value="h">Home</option><option value="a">Away</option><option value="n">Neutral</option></select><label class="sbC"><input type="checkbox" class="sbCf" data-w="${w}"> Conf</label><button class="sm" data-act="sbAdd" data-w="${w}">Add</button> <button class="sm ghost" data-act="sbBye" data-w="${w}" title="The game locks this team's bye in this week">Bye</button></td></tr>`;
     }).join('')}</table>${progDL()}<p class="small muted" style="margin:8px 0 0">Empty weeks are open weeks: the Cracker Clash builder places series games there. If the game locks a team's bye in a week, tap <b>Bye</b> on that week: no game can go there.</p></div>`;
@@ -1731,6 +1739,27 @@ function fbsWith(moves) {
   const confs = Object.fromEntries(Object.entries(F.confs).map(([c, ids]) => [c, (ids || []).slice()]));
   moves.forEach(([id, conf]) => { if (!id || !conf) return; Object.values(confs).forEach(ids => { const k = ids.indexOf(id); if (k >= 0) ids.splice(k, 1); }); (confs[conf] ||= []).push(id); });
   return { season: nextKey(), confs };
+}
+// Last resort for coaches still short of their series games: the best available matchup with another short coach,
+// across ANY two tiers except Tier 1 vs Tier 4 (never) and not inside a conference. Closest tiers first, then closest
+// seeds; both coaches need a week open. Returns how many games it added to out.
+function clashFill(s, out) {
+  const seeds = clashSeeds(s), tierIx = {}, seedIx = {}; seeds.forEach((ts, i) => ts.forEach((t, j) => { tierIx[t.id] = i; seedIx[t.id] = j; }));
+  const cnt = {}, taken = {}; Object.keys(tierIx).forEach(id => { cnt[id] = 0; taken[id] = []; });
+  out.forEach(g => [g.home, g.away].forEach(id => { if (id in cnt) { cnt[id]++; if (g.week != null) taken[id].push(+g.week); } }));
+  const meets = (a, b) => out.some(g => [g.home, g.away].includes(a) && [g.home, g.away].includes(b)) || D.games.some(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && [g.home, g.away].includes(a) && [g.home, g.away].includes(b));
+  let made = 0;
+  for (let guard = 0; guard < 60; guard++) {
+    const sh = Object.keys(cnt).filter(id => cnt[id] < clashQuota(s, id)); let best = null;
+    sh.forEach(a => sh.forEach(b => { if (a >= b) return; const ta = tierIx[a], tb = tierIx[b];
+      if (ta === tb || (Math.min(ta, tb) === 0 && Math.max(ta, tb) === 3) || meets(a, b)) return;
+      const both = openWeeks(s, a, taken[a]).filter(w => openWeeks(s, b, taken[b]).includes(w)); if (!both.length) return;
+      const score = Math.abs(ta - tb) * 10 + Math.abs(seedIx[a] - seedIx[b]); if (!best || score < best.score) best = { a, b, w: both[0], score }; }));
+    if (!best) break;
+    const low = tierIx[best.a] > tierIx[best.b] ? best.a : best.b, up = low === best.a ? best.b : best.a;   // the lower tier hosts
+    out.push({ slot: 'X', home: low, away: up, week: best.w }); [best.a, best.b].forEach(id => { cnt[id]++; taken[id].push(best.w); }); made++;
+  }
+  return made;
 }
 // Cracker Clash builder.
 function clashSeeds(s) {
@@ -1797,6 +1826,7 @@ function clashDraft(s) {
     // Each game keeps its host side from the template (lower tier at home, or upper).
     [[g, u, hl, w1, tierIx[g.home] % 2 === 1], [h, hu, l, w2, tierIx[h.home] % 2 === 1]].forEach(([o, a1, b1, w, low]) => { o.home = low ? b1 : a1; o.away = low ? a1 : b1; o.week = w; o.slot = 'X'; [a1, b1].forEach(id => (taken[id] ||= []).push(w)); });
   });
+  clashFill(s, out);
   return out;
 }
 views.clash = function () {
@@ -1810,14 +1840,14 @@ views.clash = function () {
     if (g.week == null) warn.push(`${team(g.away).coach} @ ${team(g.home).coach}: no open week in common. Pick one or swap opponents.`);
     else [g.home, g.away].forEach(id => { if (other(id, g).includes(g.week)) warn.push(`${team(id).coach} already has a game in Week ${g.week}.`); else if (byeWeeks(s, id).includes(+g.week)) warn.push(`Week ${g.week} is ${team(id).coach}'s locked bye week.`); }); });
   seeds.flat().forEach(t => { const n = cnt[t.id] || 0, qq = clashQuota(s, t.id); if (n !== qq) warn.push(`${t.coach} has ${n} series game${n === 1 ? '' : 's'} (${qq} fit${qq < 3 ? `: ${clashOther(s, t.id)} other games on his schedule` : ''}).`); });
-  const pairOpts = (g, side) => { const me = team(g[side]), tierI = tierCfg().findIndex(x => x.conf === me.conf), pairI = tierI ^ 1; return (seeds[pairI] || []).concat(seeds[tierI] || []).filter(t => t.id !== g[side === 'home' ? 'away' : 'home']).map(t => `<option value="${esc(t.id)}" ${t.id === g[side] ? 'selected' : ''}>${esc(t.coach)} · ${esc(t.abbr || t.name)}</option>`).join(''); };
+  const pairOpts = (g, side) => { const me = team(g[side]), tierI = tierCfg().findIndex(x => x.conf === me.conf), pairI = tierI ^ 1; return (seeds[pairI] || []).concat(...seeds.filter((_, i) => i !== pairI && i !== tierI && !(Math.min(i, tierI) === 0 && Math.max(i, tierI) === 3)), seeds[tierI] || []).filter(t => t.id !== g[side === 'home' ? 'away' : 'home']).map(t => `<option value="${esc(t.id)}" ${t.id === g[side] ? 'selected' : ''}>${esc(t.coach)} · ${esc(t.abbr || t.name)}</option>`).join(''); };
   const fw = L().finalWeek || 13, wkOpts = w => Array.from({ length: fw + 1 }, (_, i) => i).map(x => `<option value="${x}" ${x === w ? 'selected' : ''}>Week ${x}</option>`).join('');
   return `<div class="card"><h2>Cracker Clash Builder · ${SN(s)}</h2><p class="muted small" style="margin:0">Seeds: ${tierCfg().map((x, i) => `<b>${esc(x.conf)}</b> ${(seeds[i] || []).map((t, j) => `${j + 1}. ${esc(t.coach)}`).join(', ')}`).join(' · ')}</p>
     <p class="small muted">Enter the conference and protected rival games in the schedule builder first: each coach gets the free games left of his 12, up to 3 (teams with more rivals or locked games get fewer). ${seeds.flat().filter(t => clashQuota(s, t.id) < 3).map(t => `<b>${esc(t.coach)}</b> (${esc(t.abbr || t.name)}): ${clashQuota(s, t.id)}`).join(' · ')}</p>
-    <p class="small muted">The template skips the biggest mismatches (U1–L4, U2–L1, U3–L2, U4–L3) and ends with the bubble game, U4 vs L1. Edit anything below; nothing is saved until you publish.</p>
+    <p class="small muted">The template skips the biggest mismatches (U1–L4, U2–L1, U3–L2, U4–L3) and ends with the bubble game, U4 vs L1. Coaches still short get a last-resort game: the best available matchup across any tiers except Tier 1 vs Tier 4. Edit anything below; nothing is saved until you publish.</p>
     ${warn.length ? `<div class="notice">${warn.map(esc).join('<br>')}</div>` : `<p class="small rs-okline">✓ Every coach has the series games that fit his schedule (up to 3), no repeats and no week clashes.</p>`}</div>
     <div class="card">${C.map((g, i) => `<div class="cl-row"><select class="cl-w" data-cl="${i}" data-f="week">${g.week == null ? '<option selected value="">No week</option>' : ''}${wkOpts(g.week)}</select><div class="cl-t"><select data-cl="${i}" data-f="away">${pairOpts(g, 'away')}</select><span class="muted">@</span><select data-cl="${i}" data-f="home">${pairOpts(g, 'home')}</select></div><div class="cl-b"><button class="sm ghost" data-act="clFlip" data-i="${i}" title="Swap home and away">⇄</button><button class="sm danger" data-act="clDel" data-i="${i}" title="Remove">✕</button></div></div>`).join('')}
-    <div class="row" style="margin-top:10px"><button class="ghost sm" data-act="clAdd">+ Add a game</button><button class="ghost sm" data-act="clReset">Rebuild from the template</button><button class="gold" data-act="clPublish">Publish ${C.length} series games</button></div>
+    <div class="row" style="margin-top:10px"><button class="ghost sm" data-act="clAdd">+ Add a game</button><button class="ghost sm" data-act="clFill" title="Pairs coaches still short of series games: best available matchup, any tiers but 1 vs 4">Fill open slots</button><button class="ghost sm" data-act="clReset">Rebuild from the template</button><button class="gold" data-act="clPublish">Publish ${C.length} series games</button></div>
     <details style="margin-top:8px"><summary class="small"><b>List to copy into the game</b></summary><p class="small">${C.filter(g => g.week != null).sort((a, b) => a.week - b.week).map(g => `Week ${g.week}: ${esc(team(g.away).name)} @ ${esc(team(g.home).name)}`).join('<br>')}</p></details></div>`;
 };
 // Tiered postseason (This Week tab).
@@ -1939,6 +1969,11 @@ Object.assign(ACT, {
   // Results of a draft run outside the site (e.g. done in Discord before the update went live): save every pick,
   // link each coach to his team and tier conference, and close the draft. league.draft.offline tells the bot to post
   // the results and recap instead of running the draft.
+  async fcsSave() {
+    const names = [...new Set(($('#fcsText').value || '').split('\n').map(x => x.trim()).filter(Boolean))], o = +$('#fcsOvr').value ? Math.max(20, Math.min(99, Math.round(+$('#fcsOvr').value))) : 0;
+    const clash = names.filter(n => idOfName(n) && !isFcs(idOfName(n)) || lookupProgram(n)); if (clash.length) return alert(`These are FBS teams, not FCS: ${clash.join(', ')}`);
+    await put('meta', 'league', { fcs: names, fcsOvr: o }); flash(`${names.length} FCS teams saved${o ? ` (overall ${o})` : ''}.`);
+  },
   async fbsSave() {
     const s = nextKey(), confs = {}, bad = [], seen = {};
     ($('#fbsText').value || '').split('\n').map(l => l.trim()).filter(Boolean).forEach(l => {
@@ -2003,11 +2038,11 @@ Object.assign(ACT, {
     const opp = idOfName($(`.sbOpp[data-w="${w}"]`).value), ha = $(`.sbHA[data-w="${w}"]`).value, cf = $(`.sbCf[data-w="${w}"]`).checked;
     if (!opp) return alert('Type an opponent from the list.'); if (opp === cur.id) return alert('Pick a different team.');
     if (byeWeeks(s, opp).includes(w)) return alert(`Week ${w} is ${team(opp).name}'s locked bye week.`);
-    if (D.games.some(g => g.season === s && g.week === w && (g.home === opp || g.away === opp) && (g.type || 'reg') === 'reg')) return alert(`${team(opp).name} already has a game in Week ${w}.`);
+    if (!isFcs(opp) && D.games.some(g => g.season === s && g.week === w && (g.home === opp || g.away === opp) && (g.type || 'reg') === 'reg')) return alert(`${team(opp).name} already has a game in Week ${w}.`);   // an FCS team can play several schools in one week
     const dup = D.games.find(g => g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(opp) && [g.home, g.away].includes(cur.id));
     if (dup) return alert(`${cur.name} and ${team(opp).name} already play in Week ${dup.week}. A rival who is another coach's team only needs adding once: it shows on both schedules.`);
-    const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), sameConf = coachOpp && ot.conf === cur.conf;
-    await put('games', newId(), { season: s, week: w, type: 'reg', home: ha === 'a' ? opp : cur.id, away: ha === 'a' ? cur.id : opp, neutral: ha === 'n', cg: coachOpp ? sameConf : (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
+    const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), sameConf = coachOpp && ot.conf === cur.conf, fcs = isFcs(opp);   // an FCS team is always the road team
+    await put('games', newId(), { season: s, week: w, type: 'reg', home: ha === 'a' && !fcs ? opp : cur.id, away: ha === 'a' && !fcs ? cur.id : opp, neutral: ha === 'n' && !fcs, cg: coachOpp ? sameConf : !fcs && (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
     render();
   },
   async sbBye(t) {
@@ -2026,6 +2061,7 @@ Object.assign(ACT, {
   clFlip(t) { const g = ST.clash[+t.dataset.i]; [g.home, g.away] = [g.away, g.home]; g.saved = false; render(); },
   clDel(t) { const g = ST.clash[+t.dataset.i]; if (g.id) (ST.clashDel ||= []).push(g.id); ST.clash.splice(+t.dataset.i, 1); render(); },
   clAdd() { const s = nextKey(), sd = clashSeeds(s); ST.clash.push({ home: sd[1][0].id, away: sd[0][0].id, week: null }); render(); },
+  clFill() { const n = clashFill(nextKey(), ST.clash); render(); flash(n ? `${n} last-resort series game${n === 1 ? '' : 's'} added (best available, any tiers but 1 vs 4). Check them, then publish.` : 'No open slots left that two coaches can fill together.'); },
   clReset() { if (!confirm('Rebuild the series from the template? Your edits are lost.')) return; (ST.clashDel ||= []).push(...ST.clash.filter(g => g.id).map(g => g.id)); ST.clash = clashDraft(nextKey()); render(); },
   async clPublish() {
     const s = nextKey(), C = ST.clash.filter(g => g.week != null);
@@ -2096,7 +2132,8 @@ function impRowsOf(x) {
 const matchSchool = v => { const n = String(v || '').trim(); if (!n) return ''; const id = idOfName(n); if (id) return id;
   const p = lookupProgram(n) || lookupProgram(n.replace(/\./g, '')) || lookupProgram(n.replace(/\s+(st|st\.)$/i, ' state'));
   if (p) return slug(p.name);
-  const ab = programList().filter(q => (q.abbr || '').toLowerCase() === n.toLowerCase()); return ab.length === 1 ? slug(ab[0].name) : ''; };
+  const ab = programList().filter(q => (q.abbr || '').toLowerCase() === n.toLowerCase()); if (ab.length === 1) return slug(ab[0].name);
+  const fc = fcsList().find(x => x.toLowerCase().replace(/^fcs\s+/, '') === n.toLowerCase().replace(/^fcs\s+/, '')); return fc ? fcsId(fc) : ''; };
 // A schedule row against another coach: same conference = conference game; paired tier (1–2, 3–4) = a Cracker Clash
 // Series game unless the row says otherwise (a protected rival can land there too); anything else = a non-conference coach game.
 const impKindOf = (T, opp, r) => { const me = team(T), ot = team(opp); if (!opp || !isUserTeam(ot) || !tierOfConf(ot.conf)) return { coach: '' };
@@ -2207,12 +2244,12 @@ Object.assign(ACT, {
         if (opp && !impKeep(T, opp, r)) { left++; return; }
         if (opp && (byeWeeks(s, T).includes(w) || byeWeeks(s, opp).includes(w))) { skipped.push(`${r.opp} (week ${w} is a locked bye)`); return; }
         if (!opp || r.week === '' || isNaN(w)) { skipped.push(r.opp || '?'); return; }
-        const clash = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && g.week === w && (g.type || 'reg') === 'reg' && (g.home === T || g.away === T || g.home === opp || g.away === opp));
+        const clash = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && g.week === w && (g.type || 'reg') === 'reg' && (g.home === T || g.away === T || (!isFcs(opp) && (g.home === opp || g.away === opp))));   // an FCS team can play several schools in one week
         if (clash) { if (!((clash.home === T && clash.away === opp) || (clash.home === opp && clash.away === T))) skipped.push(`${r.opp} (week ${w} already has a game)`); return; }
         const twice = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(T) && [g.home, g.away].includes(opp));
         if (twice) { skipped.push(`${r.opp} (already on the schedule in week ${twice.week})`); return; }
         const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), k = impKindOf(T, opp, r);
-        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' ? opp : T, away: r.where === 'away' ? T : opp, neutral: r.where === 'neutral', ...(k.ccs ? { ccs: true } : !impIsConf(T, opp, r) ? { rv: true } : {}), cg: coachOpp ? ot.conf === me.conf : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
+        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' && !isFcs(opp) ? opp : T, away: r.where === 'away' && !isFcs(opp) ? T : opp, neutral: r.where === 'neutral' && !isFcs(opp), ...(k.ccs ? { ccs: true } : !impIsConf(T, opp, r) ? { rv: true } : {}), cg: coachOpp ? ot.conf === me.conf : isFcs(opp) ? false : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
       msg = `${made} game${made === 1 ? '' : 's'} added to ${me.name}'s ${SN(s)} schedule${coachG.length ? `, ${coachG.length} against coaches: ${coachG.join(', ')}` : ''}. Games already added from the other coach's schedule were skipped${left ? `; ${left} non-conference placeholder${left === 1 ? '' : 's'} left out` : ''}`;
     } else if (x.kind === 'roster') {
       const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');
