@@ -1714,13 +1714,14 @@ views.sched = function () {
   const cnt = t => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && (g.home === t.id || g.away === t.id)).length;
   const weeks = []; for (let w = 0; w <= fw; w++) weeks.push(w);
   return `<div class="card"><h2>Schedule Builder · ${SN(s)}</h2><p class="muted small" style="margin:0">Copy each coach's schedule from the game. Tick <b>Conf</b> on conference games against CPU teams; games between coaches in the same conference are marked for you.</p>
-    <div class="sb-coaches">${ts.map(t => `<button class="sm ${t.id === cur.id ? 'gold' : 'ghost'}" data-act="sbPick" data-t="${esc(t.id)}">${esc(t.coach)} · ${esc(t.abbr || t.name)} <span class="sb-n${cnt(t) >= 12 ? ' ok' : ''}">${cnt(t)}/12</span></button>`).join('')}</div></div>
+    <div class="sb-coaches">${ts.map(t => `<button class="sm ${t.id === cur.id ? 'gold' : 'ghost'}" data-act="sbPick" data-t="${esc(t.id)}">${esc(t.coach)} · ${esc(t.abbr || t.name)} <span class="sb-n${cnt(t) >= 12 ? ' ok' : ''}">${cnt(t)}/12</span>${byeWeeks(s, t.id).length ? ` <span class="muted small">bye ${byeWeeks(s, t.id).join(', ')}</span>` : ''}</button>`).join('')}</div></div>
     <div class="card"><h3 style="margin-top:0">${esc(cur.name)} <span class="muted small">${esc(cur.coach)} · ${esc(cur.conf)}</span></h3><table class="sb-grid">${weeks.map(w => {
       const g = gs.find(x => x.week === w);
       if (g) { const home = g.home === cur.id, opp = home ? g.away : g.home, ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf);
         return `<tr><td class="rank">${w}</td><td><b>${home ? 'vs' : '@'} ${esc(ot.name)}</b> <span class="muted small">${coachOpp ? esc(ot.coach) : 'CPU'}</span>${g.ccs ? ' <span class="h2h ccstag">CLASH</span>' : ''}${isConfGame(g) ? ' <span class="h2h divtag">CONF</span>' : ''}${played(g) ? (() => { const my = +g[home ? 'homeScore' : 'awayScore'], th = +g[home ? 'awayScore' : 'homeScore']; return ` <span class="small ${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</span>`; })() : ''}</td><td class="nowrap">${!coachOpp && !played(g) ? `<button class="sm ghost" data-act="sbConf" data-id="${esc(g.id)}">${g.cg ? 'Not conf' : 'Conf'}</button>` : ''}${!played(g) ? `<button class="sm danger" data-act="sbDel" data-id="${esc(g.id)}">✕</button>` : ''}</td></tr>`; }
-      return `<tr class="sb-open"><td class="rank">${w}</td><td><input class="sbOpp" data-w="${w}" list="progDL" placeholder="Open week: type an opponent"></td><td class="nowrap"><select class="sbHA" data-w="${w}"><option value="h">Home</option><option value="a">Away</option><option value="n">Neutral</option></select><label class="sbC"><input type="checkbox" class="sbCf" data-w="${w}"> Conf</label><button class="sm" data-act="sbAdd" data-w="${w}">Add</button></td></tr>`;
-    }).join('')}</table>${progDL()}<p class="small muted" style="margin:8px 0 0">Empty weeks are open weeks: the Cracker Clash builder places series games there.</p></div>`;
+      if (byeWeeks(s, cur.id).includes(w)) return `<tr class="sb-bye"><td class="rank">${w}</td><td><b>Bye</b> <span class="h2h divtag">LOCKED</span> <span class="muted small">set by the game</span></td><td class="nowrap"><button class="sm ghost" data-act="sbBye" data-w="${w}">Unlock</button></td></tr>`;
+      return `<tr class="sb-open"><td class="rank">${w}</td><td><input class="sbOpp" data-w="${w}" list="progDL" placeholder="Open week: type an opponent"></td><td class="nowrap"><select class="sbHA" data-w="${w}"><option value="h">Home</option><option value="a">Away</option><option value="n">Neutral</option></select><label class="sbC"><input type="checkbox" class="sbCf" data-w="${w}"> Conf</label><button class="sm" data-act="sbAdd" data-w="${w}">Add</button> <button class="sm ghost" data-act="sbBye" data-w="${w}" title="The game locks this team's bye in this week">Bye</button></td></tr>`;
+    }).join('')}</table>${progDL()}<p class="small muted" style="margin:8px 0 0">Empty weeks are open weeks: the Cracker Clash builder places series games there. If the game locks a team's bye in a week, tap <b>Bye</b> on that week: no game can go there.</p></div>`;
 };
 // Cracker Clash builder.
 function clashSeeds(s) {
@@ -1731,7 +1732,9 @@ function clashSeeds(s) {
   return tierCfg().map(x => leagueTeams(s).filter(t => t.conf === x.conf).sort((a, b) => lp(b.coach) - lp(a.coach) || coachPct(b.coach) - coachPct(a.coach) || a.name.localeCompare(b.name)));
 }
 const CLASH_T = [['A', [[1, 3], [2, 4], [3, 1], [4, 2]], 'L'], ['B', [[1, 1], [2, 2], [3, 3], [4, 4]], 'U'], ['C', [[1, 2], [2, 3], [3, 4], [4, 1]], 'L']];
-function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra)); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); return o; }
+// Bye weeks the game locks (it won't let them move): league.byes = { season: { teamId: [weeks] } }. No game goes there.
+const byeWeeks = (s, id) => (((L().byes || {})[s] || {})[id] || []).map(Number);
+function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra, byeWeeks(s, id))); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); return o; }
 // Series games a coach can fit: 12 games minus everything else on his schedule (8 conference games plus his
 // protected rivals, or the CPU game that fills a missing rival), never more than 3 (some teams only have room for 1 or 2).
 const clashOther = (s, id) => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).length;
@@ -1776,7 +1779,7 @@ views.clash = function () {
   const warn = [], seen = {}, other = (id, g) => D.games.filter(x => x.season === s && (x.type || 'reg') === 'reg' && !x.ccs && (x.home === id || x.away === id)).map(x => x.week).concat(C.filter(x => x !== g && (x.home === id || x.away === id)).map(x => x.week));
   C.forEach(g => { const k = [g.home, g.away].sort().join('|'); if (seen[k]) warn.push(`${team(g.home).coach} and ${team(g.away).coach} play twice.`); seen[k] = 1;
     if (g.week == null) warn.push(`${team(g.away).coach} @ ${team(g.home).coach}: no open week in common. Pick one or swap opponents.`);
-    else [g.home, g.away].forEach(id => { if (other(id, g).includes(g.week)) warn.push(`${team(id).coach} already has a game in Week ${g.week}.`); }); });
+    else [g.home, g.away].forEach(id => { if (other(id, g).includes(g.week)) warn.push(`${team(id).coach} already has a game in Week ${g.week}.`); else if (byeWeeks(s, id).includes(+g.week)) warn.push(`Week ${g.week} is ${team(id).coach}'s locked bye week.`); }); });
   seeds.flat().forEach(t => { const n = cnt[t.id] || 0, qq = clashQuota(s, t.id); if (n !== qq) warn.push(`${t.coach} has ${n} series game${n === 1 ? '' : 's'} (${qq} fit${qq < 3 ? `: ${clashOther(s, t.id)} other games on his schedule` : ''}).`); });
   const pairOpts = (g, side) => { const me = team(g[side]), tierI = tierCfg().findIndex(x => x.conf === me.conf), pairI = tierI ^ 1; return (seeds[pairI] || []).concat(seeds[tierI] || []).filter(t => t.id !== g[side === 'home' ? 'away' : 'home']).map(t => `<option value="${esc(t.id)}" ${t.id === g[side] ? 'selected' : ''}>${esc(t.coach)} · ${esc(t.abbr || t.name)}</option>`).join(''); };
   const fw = L().finalWeek || 13, wkOpts = w => Array.from({ length: fw }, (_, i) => i + 1).map(x => `<option value="${x}" ${x === w ? 'selected' : ''}>Week ${x}</option>`).join('');
@@ -1968,12 +1971,20 @@ Object.assign(ACT, {
     const w = +t.dataset.w, s = ST.schedS || nextKey(), ts = schedTeams(s), cur = ts.find(x => x.id === ST.schedT) || ts[0];
     const opp = idOfName($(`.sbOpp[data-w="${w}"]`).value), ha = $(`.sbHA[data-w="${w}"]`).value, cf = $(`.sbCf[data-w="${w}"]`).checked;
     if (!opp) return alert('Type an opponent from the list.'); if (opp === cur.id) return alert('Pick a different team.');
+    if (byeWeeks(s, opp).includes(w)) return alert(`Week ${w} is ${team(opp).name}'s locked bye week.`);
     if (D.games.some(g => g.season === s && g.week === w && (g.home === opp || g.away === opp) && (g.type || 'reg') === 'reg')) return alert(`${team(opp).name} already has a game in Week ${w}.`);
     const dup = D.games.find(g => g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(opp) && [g.home, g.away].includes(cur.id));
     if (dup) return alert(`${cur.name} and ${team(opp).name} already play in Week ${dup.week}. A rival who is another coach's team only needs adding once: it shows on both schedules.`);
     const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), sameConf = coachOpp && ot.conf === cur.conf;
     await put('games', newId(), { season: s, week: w, type: 'reg', home: ha === 'a' ? opp : cur.id, away: ha === 'a' ? cur.id : opp, neutral: ha === 'n', cg: coachOpp ? sameConf : (cf || (!!fbsConf(opp, s) && fbsConf(opp, s) === cur.conf)), homeScore: null, awayScore: null }, false);
     render();
+  },
+  async sbBye(t) {
+    const w = +t.dataset.w, s = ST.schedS || nextKey(), ts = schedTeams(s), cur = ts.find(x => x.id === ST.schedT) || ts[0];
+    const all = JSON.parse(JSON.stringify(L().byes || {})), mine = new Set(byeWeeks(s, cur.id));
+    if (mine.has(w)) mine.delete(w); else { if (!confirm(`Lock Week ${w} as ${cur.name}'s bye week? No game can go there, and the Cracker Clash builder skips it.`)) return; mine.add(w); }
+    (all[s] ||= {})[cur.id] = [...mine].sort((a, b) => a - b);   // an empty list stays: a merged save keeps a deleted key
+    await put('meta', 'league', { byes: all }); render();
   },
   async sbDel(t) { await batch([{ op: 'del', col: 'games', id: t.dataset.id }]); render(); },
   async sbConf(t) { const g = D.games.find(x => x.id === t.dataset.id); await put('games', g.id, { cg: !g.cg }); render(); },
@@ -2158,6 +2169,7 @@ Object.assign(ACT, {
       let left = 0;
       rows.forEach(r => { const w = +r.week, opp = matchSchool(r.opp);
         if (opp && !impKeep(T, opp, r)) { left++; return; }
+        if (opp && (byeWeeks(s, T).includes(w) || byeWeeks(s, opp).includes(w))) { skipped.push(`${r.opp} (week ${w} is a locked bye)`); return; }
         if (!opp || r.week === '' || isNaN(w)) { skipped.push(r.opp || '?'); return; }
         const clash = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && g.week === w && (g.type || 'reg') === 'reg' && (g.home === T || g.away === T || g.home === opp || g.away === opp));
         if (clash) { if (!((clash.home === T && clash.away === opp) || (clash.home === opp && clash.away === T))) skipped.push(`${r.opp} (week ${w} already has a game)`); return; }
