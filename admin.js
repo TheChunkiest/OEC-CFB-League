@@ -5,8 +5,8 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=169';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
+} from './core.js?v=171';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -1718,7 +1718,7 @@ views.sched = function () {
     <div class="card"><h3 style="margin-top:0">${esc(cur.name)} <span class="muted small">${esc(cur.coach)} · ${esc(cur.conf)}</span></h3><table class="sb-grid">${weeks.map(w => {
       const g = gs.find(x => x.week === w);
       if (g) { const home = g.home === cur.id, opp = home ? g.away : g.home, ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf);
-        return `<tr><td class="rank">${w}</td><td><b>${home ? 'vs' : '@'} ${esc(ot.name)}</b> <span class="muted small">${coachOpp ? esc(ot.coach) : 'CPU'}</span>${g.ccs ? ' <span class="h2h ccstag">CLASH</span>' : ''}${isConfGame(g) ? ' <span class="h2h divtag">CONF</span>' : ''}${played(g) ? (() => { const my = +g[home ? 'homeScore' : 'awayScore'], th = +g[home ? 'awayScore' : 'homeScore']; return ` <span class="small ${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</span>`; })() : ''}</td><td class="nowrap">${!coachOpp && !played(g) ? `<button class="sm ghost" data-act="sbConf" data-id="${esc(g.id)}">${g.cg ? 'Not conf' : 'Conf'}</button>` : ''}${!played(g) ? `<button class="sm danger" data-act="sbDel" data-id="${esc(g.id)}">✕</button>` : ''}</td></tr>`; }
+        return `<tr><td class="rank">${w}</td><td><b>${home ? 'vs' : '@'} ${esc(ot.name)}</b> <span class="muted small">${coachOpp ? esc(ot.coach) : 'CPU'}</span>${g.ccs ? ' <span class="h2h ccstag">CLASH</span>' : ''}${isConfGame(g) ? ' <span class="h2h divtag">CONF</span>' : ''}${rivalryOf(g) ? ` <span class="h2h rvtag">${esc(rivalryOf(g).toUpperCase())}</span>` : ''}${played(g) ? (() => { const my = +g[home ? 'homeScore' : 'awayScore'], th = +g[home ? 'awayScore' : 'homeScore']; return ` <span class="small ${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</span>`; })() : ''}</td><td class="nowrap">${!coachOpp && !played(g) ? `<button class="sm ghost" data-act="sbConf" data-id="${esc(g.id)}">${g.cg ? 'Not conf' : 'Conf'}</button>` : ''}${!isConfGame(g) && !g.ccs && !rivalryName(g.home, g.away) ? `<button class="sm ghost" data-act="sbRv" data-id="${esc(g.id)}" title="Protected rival">${g.rv ? 'Not rival' : 'Rival'}</button>` : ''}${!played(g) ? `<button class="sm danger" data-act="sbDel" data-id="${esc(g.id)}">✕</button>` : ''}</td></tr>`; }
       if (byeWeeks(s, cur.id).includes(w)) return `<tr class="sb-bye"><td class="rank">${w}</td><td><b>Bye</b> <span class="h2h divtag">LOCKED</span> <span class="muted small">set by the game</span></td><td class="nowrap"><button class="sm ghost" data-act="sbBye" data-w="${w}">Unlock</button></td></tr>`;
       return `<tr class="sb-open"><td class="rank">${w}</td><td><input class="sbOpp" data-w="${w}" list="progDL" placeholder="Open week: type an opponent"></td><td class="nowrap"><select class="sbHA" data-w="${w}"><option value="h">Home</option><option value="a">Away</option><option value="n">Neutral</option></select><label class="sbC"><input type="checkbox" class="sbCf" data-w="${w}"> Conf</label><button class="sm" data-act="sbAdd" data-w="${w}">Add</button> <button class="sm ghost" data-act="sbBye" data-w="${w}" title="The game locks this team's bye in this week">Bye</button></td></tr>`;
     }).join('')}</table>${progDL()}<p class="small muted" style="margin:8px 0 0">Empty weeks are open weeks: the Cracker Clash builder places series games there. If the game locks a team's bye in a week, tap <b>Bye</b> on that week: no game can go there.</p></div>`;
@@ -1738,7 +1738,7 @@ function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = n
 // Series games a coach can fit: 12 games minus everything else on his schedule (8 conference games plus his
 // protected rivals, or the CPU game that fills a missing rival), never more than 3 (some teams only have room for 1 or 2).
 const clashOther = (s, id) => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).length;
-const clashQuota = (s, id) => Math.max(0, Math.min(3, 12 - clashOther(s, id)));
+const clashQuota = (s, id) => Math.max(0, Math.min(3, 12 - clashOther(s, id), openWeeks(s, id).length));   // and no more than his open weeks
 function clashDraft(s) {
   const seeds = clashSeeds(s), out = [], flip = (s - (L().tiers?.from || s)) % 2 === 1;
   // The template generalized to any tier size n (n = 4 gives exactly CLASH_T): seed a meets seed a+2, a and a+1 of the
@@ -1768,6 +1768,26 @@ function clashDraft(s) {
     const w = both.find(x => x > minW) ?? both[0] ?? null;
     g.week = w; if (w != null) { [g.home, g.away].forEach(id => { (taken[id] ||= []).push(w); last[id] = Math.max(last[id] || 0, w); }); }
   }));
+  // Fallback for a game with no open week in common: trade opponents with another series game between the same two
+  // tiers, so each coach still plays his number of games, picking the best available opponents (closest seeds) that
+  // both get a week. With no such trade the game stays without a week and the builder says so.
+  const tierIx = {}, seedIx = {}; seeds.forEach((ts, i) => ts.forEach((t, j) => { tierIx[t.id] = i; seedIx[t.id] = j; }));
+  const upFirst = g => tierIx[g.home] % 2 === 0 ? [g.home, g.away] : [g.away, g.home];
+  const pairs = (x, y, skip) => met(x, y) || out.some(o => !skip.includes(o) && [o.home, o.away].includes(x) && [o.home, o.away].includes(y));
+  const free = (id, drop) => openWeeks(s, id, (taken[id] || []).filter(w => w !== drop));
+  out.filter(g => g.week == null).forEach(g => {
+    const [u, l] = upFirst(g); let best = null;
+    out.forEach(h => { if (h === g || h.week == null || Math.floor(tierIx[h.home] / 2) !== Math.floor(tierIx[u] / 2)) return;
+      const [hu, hl] = upFirst(h); if (hu === u || hl === l || pairs(u, hl, [g, h]) || pairs(hu, l, [g, h])) return;
+      const w1s = free(u, null).filter(w => free(hl, h.week).includes(w)); if (!w1s.length) return;
+      const w2s = free(hu, h.week).filter(w => free(l, null).includes(w)); const w1 = w1s[0], w2 = w2s[0]; if (w2 == null) return;
+      const score = Math.abs(seedIx[u] - seedIx[hl]) + Math.abs(seedIx[hu] - seedIx[l]); if (!best || score < best.score) best = { h, hu, hl, w1, w2, score }; });
+    if (!best) return;
+    const { h, hu, hl, w1, w2 } = best, untake = (id, w) => { const a = taken[id] || [], k = a.indexOf(w); if (k >= 0) a.splice(k, 1); };
+    untake(hu, h.week); untake(hl, h.week);
+    // Each game keeps its host side from the template (lower tier at home, or upper).
+    [[g, u, hl, w1, tierIx[g.home] % 2 === 1], [h, hu, l, w2, tierIx[h.home] % 2 === 1]].forEach(([o, a1, b1, w, low]) => { o.home = low ? b1 : a1; o.away = low ? a1 : b1; o.week = w; o.slot = 'X'; [a1, b1].forEach(id => (taken[id] ||= []).push(w)); });
+  });
   return out;
 }
 views.clash = function () {
@@ -1987,6 +2007,10 @@ Object.assign(ACT, {
     await put('meta', 'league', { byes: all }); render();
   },
   async sbDel(t) { await batch([{ op: 'del', col: 'games', id: t.dataset.id }]); render(); },
+  async sbRv(t) { const g = D.games.find(x => x.id === t.dataset.id); if (!g) return;
+    if (g.rv) { await put('games', g.id, { rv: false, rvName: '' }); return render(); }
+    const n = prompt(`Rivalry name for ${team(g.away).name} at ${team(g.home).name}? Leave blank for just "Rivalry".`, ''); if (n === null) return;
+    await put('games', g.id, { rv: true, rvName: String(n).trim().slice(0, 40) }); render(); },
   async sbConf(t) { const g = D.games.find(x => x.id === t.dataset.id); await put('games', g.id, { cg: !g.cg }); render(); },
   clFlip(t) { const g = ST.clash[+t.dataset.i]; [g.home, g.away] = [g.away, g.home]; g.saved = false; render(); },
   clDel(t) { const g = ST.clash[+t.dataset.i]; if (g.id) (ST.clashDel ||= []).push(g.id); ST.clash.splice(+t.dataset.i, 1); render(); },
@@ -2082,7 +2106,7 @@ function impReview(x) {
   if (x.kind === 'schedule') {
     const T = ST.impTeam?.[id] ?? x.team ?? matchSchool(impOut(x)?.team);
     head = `<div class="row"><label class="small">Team</label><select data-it="${esc(id)}"><option value="">Pick the team</option>${impTeamOpts(T)}</select></div>`;
-    head += `<p class="small muted" style="margin:6px 0 0">Prebuilt schedules: only <b>conference games</b> are kept. The game's other non-conference games are placeholders, so tick <b>Keep</b> only on protected rivals. The Cracker Clash builder adds the series games and you fill the rest with CPU games.</p>`;
+    head += `<p class="small muted" style="margin:6px 0 0">Prebuilt schedules: only <b>conference games</b> are kept. The game's other non-conference games are placeholders, so tick <b>Keep</b> only on protected rivals (they're saved as rivalry games). The Cracker Clash builder adds the series games and you fill the rest with CPU games.</p>`;
     body = `<tr><th>Keep</th><th>Wk</th><th>Opponent</th><th></th><th>Where</th><th>Conf</th><th></th></tr>` + rows.map((r, i) => { const k = T ? impKindOf(T, matchSchool(r.opp), r) : { coach: '' }, kp = T ? impKeep(T, matchSchool(r.opp), r) : true;
       const tag = k.coach ? `<div class="small" style="white-space:nowrap"><b>vs ${esc(k.coach)}</b> · ${k.conf ? 'conference' : k.paired ? `<label style="display:inline"><input type="checkbox" data-ir="${esc(id)}|${i}|ccs" ${k.ccs ? 'checked' : ''} style="width:auto"> Clash</label>` : 'non-conf'}</div>` : '';
       return `<tr${kp ? '' : ' style="opacity:.55"'}><td><input type="checkbox" data-ir="${esc(id)}|${i}|keep" ${kp ? 'checked' : ''} style="width:auto" title="Keep this game"></td><td>${impCell(id, i, 'week', r.week, 52, 'number')}</td><td>${impCell(id, i, 'opp', r.opp, 150)}${tag}</td><td>${ok(matchSchool(r.opp))}</td>
@@ -2176,7 +2200,7 @@ Object.assign(ACT, {
         const twice = D.games.concat(ops.map(o => o.data)).find(g => g && g.season === s && (g.type || 'reg') === 'reg' && [g.home, g.away].includes(T) && [g.home, g.away].includes(opp));
         if (twice) { skipped.push(`${r.opp} (already on the schedule in week ${twice.week})`); return; }
         const ot = team(opp), coachOpp = isUserTeam(ot) && tierOfConf(ot.conf), k = impKindOf(T, opp, r);
-        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' ? opp : T, away: r.where === 'away' ? T : opp, neutral: r.where === 'neutral', ...(k.ccs ? { ccs: true } : {}), cg: coachOpp ? ot.conf === me.conf : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
+        ops.push({ op: 'set', col: 'games', id: newId(), merge: false, data: { season: s, week: w, type: 'reg', home: r.where === 'away' ? opp : T, away: r.where === 'away' ? T : opp, neutral: r.where === 'neutral', ...(k.ccs ? { ccs: true } : !impIsConf(T, opp, r) ? { rv: true } : {}), cg: coachOpp ? ot.conf === me.conf : fbsConf(opp, s) ? fbsConf(opp, s) === me.conf : !!r.conf, homeScore: null, awayScore: null } }); made++; if (k.coach) coachG.push(`Wk ${w} vs ${k.coach}${k.conf ? '' : k.ccs ? ' (Clash)' : ' (non-conf)'}`); });
       msg = `${made} game${made === 1 ? '' : 's'} added to ${me.name}'s ${SN(s)} schedule${coachG.length ? `, ${coachG.length} against coaches: ${coachG.join(', ')}` : ''}. Games already added from the other coach's schedule were skipped${left ? `; ${left} non-conference placeholder${left === 1 ? '' : 's'} left out` : ''}`;
     } else if (x.kind === 'roster') {
       const T = ST.impTeam?.[x.id] ?? x.team ?? matchSchool(impOut(x)?.team); if (!T) return flash('Pick the team first.');

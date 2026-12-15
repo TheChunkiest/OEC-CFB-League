@@ -2635,3 +2635,7 @@ table.carousel td:first-child,table.carousel th:first-child{position:sticky;left
 .fold-sec[open]>summary::before{content:'▾ '}
 .fold-sec[open]>summary{margin-bottom:10px}
 .wiz-sub{margin:14px 2px 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+
+/* Rivalry games */
+.h2h.rvtag{background:rgba(214,64,52,.14);color:#e8604f;border:1px solid rgba(214,64,52,.5);font-size:11px;font-weight:800;margin-left:4px}
+.bugtag.rv{color:#ff7a66}

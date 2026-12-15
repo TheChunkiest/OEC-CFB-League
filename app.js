@@ -1,13 +1,13 @@
 import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
-  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
+  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, rivalryOf, rivalryName, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
   gotwTally, coachStats, coachPct, pastConfs, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 , isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=169';
+} from './core.js?v=171';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -65,16 +65,18 @@ function gameTags(g) {
   const cpu = side => { const c = coachOf(g, side); return !c || String(c).toUpperCase() === 'CPU'; };
   // Tiered seasons: a CPU game gets the CPU tag; a game between coaches gets only its conference (if it's a
   // conference game); Cracker Clash Series games are marked as such.
+  const rv = rivalryOf(g), rvT = rv ? `<span class="h2h rvtag" title="Rivalry game">${esc(rv.toUpperCase())}</span>` : '';
   if (tiered(g.season)) {
-    if (cpu('home') || cpu('away')) return '<span class="h2h cputag">CPU GAME</span>';
-    if (g.ccs) return '<span class="h2h ccstag" title="Cracker Clash Series: a cross-tier game between coaches">CRACKER CLASH</span>';
-    if ((g.type || 'reg') === 'reg' && isConfGame(g) && h.conf) return `<span class="h2h divtag" title="${esc(h.conf)} conference game">${esc(h.conf.toUpperCase())}</span>`;
-    return '';
+    if (cpu('home') || cpu('away')) return '<span class="h2h cputag">CPU GAME</span>' + rvT;
+    if (g.ccs) return '<span class="h2h ccstag" title="Cracker Clash Series: a cross-tier game between coaches">CRACKER CLASH</span>' + rvT;
+    if ((g.type || 'reg') === 'reg' && isConfGame(g) && h.conf) return `<span class="h2h divtag" title="${esc(h.conf)} conference game">${esc(h.conf.toUpperCase())}</span>` + rvT;
+    return rvT;
   }
   if (cpu('home') || cpu('away')) out.push('<span class="h2h cputag">CPU GAME</span>');
   const conf = D.league.conference;
   const hd = divOf(h, g.season), ad = divOf(a, g.season);
   if ((g.type || 'reg') === 'reg' && hd && hd === ad && h.conf === conf && a.conf === conf) out.push(`<span class="h2h divtag" title="Both teams are in the ${esc(hd)} division">${esc(hd.toUpperCase())}</span>`);
+  if (rvT) out.push(rvT);
   return out.join('');
 }
 // Week order: Game of the Week first, then games still to play (earliest kickoff first), then finals.
@@ -398,6 +400,7 @@ function gameCard(g, opts = {}) {
   if (mine && !done) strip.push('<span class="bugtag mine">YOUR GAME</span>');
   if (isOpener(g)) strip.push(`<span class="bugtag gold">SEASON OPENER · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
+  if (rivalryOf(g)) strip.push(`<span class="bugtag rv">${rivalryOf(g) === 'Rivalry' ? 'RIVALRY GAME' : 'RIVALRY · ' + esc(rivalryOf(g).toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side, coach, won) => {
     const rk = rankOf(t.id, g.season, g.week), line = l && l.spread != null ? (side === 'home' ? l.spread : -l.spread) : null;
@@ -1220,6 +1223,7 @@ function betRows(g) {
   else if (tiered(g.season) && (g.type === 'cct' || g.type === 'cfp') && isUU(g)) strip.push(`<span class="bugtag gold">${esc(postName(g).toUpperCase())}${played(g) ? '' : ` · +${Math.round((CCG_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
   else if (g.ccs && isUU(g)) strip.push(`<span class="bugtag gold">CRACKER CLASH SERIES${played(g) ? '' : ` · +${Math.round((CCS_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
+  if (rivalryOf(g)) strip.push(`<span class="bugtag rv">${rivalryOf(g) === 'Rivalry' ? 'RIVALRY GAME' : 'RIVALRY · ' + esc(rivalryOf(g).toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side) => { const rk = rankOf(t.id, g.season, g.week), c = isUserTeam(t) ? t.coach : 'CPU';
     return `<div class="bgrow">${sideLbl(g, side)}${teamPlate(t)}<span class="bugteam"><b>${rk ? `<span class="rk">#${rk}</span> ` : ''}${esc(t.name)}</b><span>${c && c !== 'CPU' ? 'Coach ' + esc(c) : 'CPU'}</span></span>${p ? `<span class="bgpct"><b>${side === 'home' ? p.h : p.a}%</b><small>to win</small></span>` : ''}</div>`; };
