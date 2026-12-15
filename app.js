@@ -35,10 +35,10 @@ function hubSubs(hub) {
   let subs = (HUBS.find(h => h[0] === hub) || [])[3] || [];
   if (hub !== 'league') return subs;
   if (tiered(D.league.season)) subs = subs.flatMap(x => x[0] === 'standings' ? [x, ['postseason', 'Postseason']] : [x]);
-  // The Team Draft tab shows until the draft is done, the restart setup is finished and the league has advanced into
-  // Week 1 of the draft season. After that the board is still reachable at #draft but leaves the menu.
-  const Lg = D.league, Dr = Lg.draft, pastWk1 = Dr && (Lg.season > Dr.season || (Lg.season === Dr.season && (Lg.phase !== PHASES.PRE && !(Lg.phase === PHASES.REG && +Lg.week < 1))));
-  if (Dr && (Dr.status !== 'done' || !(Lg.restart && Lg.restart.done) || !pastWk1) && Dr.season >= Lg.season) subs = [['draft', 'Team Draft'], ...subs];
+  // The Team Draft tab shows while a draft is running or its season hasn't been published yet. After that it's archived:
+  // the board stays at #draft, linked from History → Champions.
+  const Lg = D.league, Dr = Lg.draft;
+  if (Dr && Dr.season >= Lg.season && (Dr.status !== 'done' || Lg.season < Dr.season)) subs = [['draft', 'Team Draft'], ...subs];
   return subs;
 }
 // Phones get the long, season-long sections folded; tablets and desktops keep them open. Whatever the viewer opens or
@@ -1103,7 +1103,7 @@ const PAGES = {
     const SECS = [['teams', 'Teams'], ['champs', 'Champions'], ['records', 'Records'], ['awards', 'Awards'], ['coaches', 'Coaches']];
     const k = SECS.some(([x]) => x === sec) ? sec : 'teams';
     const nav = `<div class="fchips histnav" role="tablist" aria-label="History sections">${SECS.map(([x, l]) => `<a role="tab" class="fchip${x === k ? ' on' : ''}" href="#history/${x}" aria-selected="${x === k}">${l}</a>`).join('')}</div>`;
-    const body = k === 'champs' ? `<h2>League Champions</h2><p class="h2sub">Every League Champion. Through Season 4 it was the League Title game winner (tap for the game); from Season 5 it's the coach who goes furthest in the playoff, with each season's Tier Champions.</p><div class="champlist">${H.length ? H.map(champRow).join('') : '<div class="card muted">No completed seasons yet.</div>'}</div>`
+    const body = k === 'champs' ? `<h2>League Champions</h2><p class="h2sub">Every League Champion. Through Season 4 it was the League Title game winner (tap for the game); from Season 5 it's the coach who goes furthest in the playoff, with each season's Tier Champions.</p><div class="champlist">${H.length ? H.map(champRow).join('') : '<div class="card muted">No completed seasons yet.</div>'}</div>${D.league.draft && D.league.draft.status === 'done' ? `<p class="muted small" style="margin-top:12px">Archive: <a href="#draft">${esc(SN(D.league.draft.season))} Team Draft</a>, the restart draft board.</p>` : ''}`
       : k === 'records' ? recordBookHtml() || '<div class="card empty">No records yet.</div>'
       : k === 'awards' ? seasonAwardsCard(H) || '<div class="card empty">No season awards yet.</div>'
       : k === 'coaches' ? coachBoard() + carousel(C)

@@ -12,7 +12,9 @@ loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
 
 // Tabs: the weekly job lives on "This Week"; everything else is occasional. Awards only shows when it matters.
-const TABS = () => [...(L().restart && L().restart.done ? [] : [['restart', 'Restart']]), ['advance', 'This Week'], ['games', 'Scores & Schedule'], ['import', 'Screenshots'], ['betting', 'Sportsbook'], ['pass', 'Cracker Pass'], ['teams', 'Teams & Coaches'],
+// The Restart tab is archived once the restart is finished or its first season has been published.
+const restartOpen = () => { const lg = L(); return !(lg.restart?.done || (lg.tiers && lg.tiers.from != null && lg.season >= +lg.tiers.from)); };
+const TABS = () => [...(restartOpen() ? [['restart', 'Restart']] : []), ['advance', 'This Week'], ['games', 'Scores & Schedule'], ['import', 'Screenshots'], ['betting', 'Sportsbook'], ['pass', 'Cracker Pass'], ['teams', 'Teams & Coaches'],
   ...(L().phase === PHASES.CCG || L().phase === PHASES.POST || L().awards?.open ? [['awards', 'Awards']] : []), ['preseason', 'New Season'], ['settings', 'Settings']];
 const ST = { tab: 'advance', desk: 'no', gamesWeek: null, msg: '', step: 1, draft: null, done: null };
 // A reload keeps you where you were: the tab, the week picked on Scores & Schedule, open sections and the scroll
@@ -1613,7 +1615,7 @@ function nameFields(root) {
 const RS = () => L().restart || {};
 // The season being set up: the restart season while the restart is in progress, otherwise next season once this
 // one is in the books, else this one (schedule edits during the season).
-const nextKey = () => { const lg = L(); if (lg.restart && !lg.restart.done) return lg.tiers && lg.tiers.from != null ? +lg.tiers.from : lg.season + 1; return lg.phase === PHASES.PRE && D.history.some(h => h.season === lg.season) ? lg.season + 1 : lg.season; };
+const nextKey = () => { const lg = L(); if (lg.restart && restartOpen()) return lg.tiers && lg.tiers.from != null ? +lg.tiers.from : lg.season + 1; return lg.phase === PHASES.PRE && D.history.some(h => h.season === lg.season) ? lg.season + 1 : lg.season; };
 const tierCfg = () => (L().tiers && L().tiers.list) || TIER_DEFAULT;
 const progName = id => (progById(id) || {}).name || team(id).name;
 // Opponent picker: any FBS program or a coach's team, typed with suggestions.
