@@ -1743,7 +1743,7 @@ function clashSeeds(s) {
 const CLASH_T = [['A', [[1, 3], [2, 4], [3, 1], [4, 2]], 'L'], ['B', [[1, 1], [2, 2], [3, 3], [4, 4]], 'U'], ['C', [[1, 2], [2, 3], [3, 4], [4, 1]], 'L']];
 // Bye weeks the game locks (it won't let them move): league.byes = { season: { teamId: [weeks] } }. No game goes there.
 const byeWeeks = (s, id) => (((L().byes || {})[s] || {})[id] || []).map(Number);
-function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra, byeWeeks(s, id))); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); if (!used.has(0)) o.push(0); return o; }   // Week 0 last: used only when nothing else fits
+function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra, byeWeeks(s, id))); const o = []; for (let w = 0; w <= fw; w++) if (!used.has(w)) o.push(w); return o; }   // Week 0 counts like any other open week
 // Series games a coach can fit: 12 games minus everything else on his schedule (8 conference games plus his
 // protected rivals, or the CPU game that fills a missing rival), never more than 3 (some teams only have room for 1 or 2).
 const clashOther = (s, id) => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).length;
@@ -1772,10 +1772,10 @@ function clashDraft(s) {
   // Place each game in a week both coaches have open, keeping A before B before C where it can.
   const taken = {}, last = {};
   ['A', 'B', 'C', 'X'].forEach(slot => out.filter(g => g.slot === slot).forEach(g => {
-    const busy = id => taken[id] || [], minW = Math.max(last[g.home] || 0, last[g.away] || 0);
+    const busy = id => taken[id] || [], minW = Math.max(last[g.home] ?? -1, last[g.away] ?? -1);   // -1: Week 0 is open to a coach's first series game
     const both = openWeeks(s, g.home, busy(g.home)).filter(w => openWeeks(s, g.away, busy(g.away)).includes(w));
     const w = both.find(x => x > minW) ?? both[0] ?? null;
-    g.week = w; if (w != null) { [g.home, g.away].forEach(id => { (taken[id] ||= []).push(w); last[id] = Math.max(last[id] || 0, w); }); }
+    g.week = w; if (w != null) { [g.home, g.away].forEach(id => { (taken[id] ||= []).push(w); last[id] = Math.max(last[id] ?? -1, w); }); }
   }));
   // Fallback for a game with no open week in common: trade opponents with another series game between the same two
   // tiers, so each coach still plays his number of games, picking the best available opponents (closest seeds) that
@@ -1811,7 +1811,7 @@ views.clash = function () {
     else [g.home, g.away].forEach(id => { if (other(id, g).includes(g.week)) warn.push(`${team(id).coach} already has a game in Week ${g.week}.`); else if (byeWeeks(s, id).includes(+g.week)) warn.push(`Week ${g.week} is ${team(id).coach}'s locked bye week.`); }); });
   seeds.flat().forEach(t => { const n = cnt[t.id] || 0, qq = clashQuota(s, t.id); if (n !== qq) warn.push(`${t.coach} has ${n} series game${n === 1 ? '' : 's'} (${qq} fit${qq < 3 ? `: ${clashOther(s, t.id)} other games on his schedule` : ''}).`); });
   const pairOpts = (g, side) => { const me = team(g[side]), tierI = tierCfg().findIndex(x => x.conf === me.conf), pairI = tierI ^ 1; return (seeds[pairI] || []).concat(seeds[tierI] || []).filter(t => t.id !== g[side === 'home' ? 'away' : 'home']).map(t => `<option value="${esc(t.id)}" ${t.id === g[side] ? 'selected' : ''}>${esc(t.coach)} · ${esc(t.abbr || t.name)}</option>`).join(''); };
-  const fw = L().finalWeek || 13, wkOpts = w => Array.from({ length: fw }, (_, i) => i + 1).map(x => `<option value="${x}" ${x === w ? 'selected' : ''}>Week ${x}</option>`).join('');
+  const fw = L().finalWeek || 13, wkOpts = w => Array.from({ length: fw + 1 }, (_, i) => i).map(x => `<option value="${x}" ${x === w ? 'selected' : ''}>Week ${x}</option>`).join('');
   return `<div class="card"><h2>Cracker Clash Builder · ${SN(s)}</h2><p class="muted small" style="margin:0">Seeds: ${tierCfg().map((x, i) => `<b>${esc(x.conf)}</b> ${(seeds[i] || []).map((t, j) => `${j + 1}. ${esc(t.coach)}`).join(', ')}`).join(' · ')}</p>
     <p class="small muted">Enter the conference and protected rival games in the schedule builder first: each coach gets the free games left of his 12, up to 3 (teams with more rivals or locked games get fewer). ${seeds.flat().filter(t => clashQuota(s, t.id) < 3).map(t => `<b>${esc(t.coach)}</b> (${esc(t.abbr || t.name)}): ${clashQuota(s, t.id)}`).join(' · ')}</p>
     <p class="small muted">The template skips the biggest mismatches (U1–L4, U2–L1, U3–L2, U4–L3) and ends with the bubble game, U4 vs L1. Edit anything below; nothing is saved until you publish.</p>
