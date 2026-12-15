@@ -584,7 +584,7 @@ jobs:
                   if kind == 'week':
                       if not S or ph not in ('Regular Season', 'Conference Championship', 'Postseason'): return
                       gs = [g for g in query('games', 'season', 'EQUAL', S) if not g.get('deleted')]
-                      pick = (lambda g: (g.get('type') or 'reg') == 'reg' and int(g.get('week') or -1) == W) if ph == 'Regular Season' else (lambda g: g.get('type') == 'ccg') if ph == 'Conference Championship' else (lambda g: g.get('type') == 'bowl')
+                      pick = (lambda g: (g.get('type') or 'reg') == 'reg' and int(g.get('week') if g.get('week') is not None else -1) == W) if ph == 'Regular Season' else (lambda g: g.get('type') == 'ccg') if ph == 'Conference Championship' else (lambda g: g.get('type') == 'bowl')
                       if TR and ph == 'Conference Championship': pick = lambda g: g.get('type') == 'cct'
                       elif TR and ph == 'Postseason': pick = lambda g: g.get('type') in ('cfp', 'bowl')
                       wk = sorted([g for g in gs if pick(g) and g.get('homeScore') is not None and g.get('awayScore') is not None], key=lambda g: str(g.get('id')))
@@ -597,8 +597,8 @@ jobs:
                       head = (f'WEEK {W} IN THE {CONF}' if CONF and len(CONF) <= 5 else f'WEEK {W} RESULTS') if ph == 'Regular Season' else ('CONFERENCE TITLES' if TR else 'LEAGUE TITLE') if ph == 'Conference Championship' else ('PLAYOFF & BOWLS' if TR else 'BOWL SEASON')
                       c = Card(head, f'SEASON {sn}'); d = c.d
                       gw = LG.get('gotw') or {}
-                      if not (gw.get('season') == S and int(gw.get('week') or -1) == W): gw = st.get('gotwLast') or {}
-                      gotw = gw.get('gameId') if gw.get('season') == S and int(gw.get('week') or -1) == W else ''
+                      if not (gw.get('season') == S and int(gw.get('week') if gw.get('week') is not None else -1) == W): gw = st.get('gotwLast') or {}
+                      gotw = gw.get('gameId') if gw.get('season') == S and int(gw.get('week') if gw.get('week') is not None else -1) == W else ''
                       sc_ = lambda g: (int(g['homeScore']), int(g['awayScore']))
                       hero = None
                       if not wk:
@@ -668,7 +668,7 @@ jobs:
                           ps = [p for p in ((AIG_.get(g['id']) or {}).get('r') or {}).get('pl') or [] if isinstance(p, dict) and p.get('n') and isinstance(p.get('g'), (int, float))]
                           if ps: p = max(ps, key=lambda p: p['g']); tops.append((g.get(p.get('s')), p, g.get('away') if p.get('s') == 'home' else g.get('home')))
                       pw_ = LG.get('potw') or {}
-                      pw_ = pw_ if pw_.get('season') == S and int(pw_.get('week') or -1) == W and pw_.get('name') else None
+                      pw_ = pw_ if pw_.get('season') == S and int(pw_.get('week') if pw_.get('week') is not None else -1) == W and pw_.get('name') else None
                       if tops or pw_:
                           c.chyron('TOP RATED'); c.y += 2
                           if pw_:
@@ -748,7 +748,7 @@ jobs:
                           c.y += half * 50 + 12
                       # The week in Crackers, kept to a sentence or two.
                       ids = {g['id'] for g in wk}
-                      try: net = bettors([w for w in query('wagers', 'season', 'EQUAL', S) if int(w.get('week') or -1) == W])
+                      try: net = bettors([w for w in query('wagers', 'season', 'EQUAL', S) if int(w.get('week') if w.get('week') is not None else -1) == W])
                       except Exception: net = {}
                       try: chs = [x for x in query('challenges', 'season', 'EQUAL', S) if x.get('gameId') in ids and x.get('status') == 'accepted']
                       except Exception: chs = []
@@ -1038,7 +1038,7 @@ jobs:
                   out = []
                   for g in G:
                       l = g.get('lines') or {}
-                      if g.get('homeScore') is not None or int(g.get('week') or -1) != WK or l.get('spread') is None or l.get('total') is None: continue
+                      if g.get('homeScore') is not None or int(g.get('week') if g.get('week') is not None else -1) != WK or l.get('spread') is None or l.get('total') is None: continue
                       H, A = P.get(g['home']), P.get(g['away'])
                       if not H or not A or H[0] + A[0] < 3: continue
                       hf = 0 if g.get('neutral') else 1.25
@@ -1186,7 +1186,7 @@ jobs:
                           add(f'rv-{g["id"]}', 'game', f"Rivalry game{'' if rv_name(g) == 'a rivalry game' else ' (' + rv_name(g) + ')'}: {who(w_)} beat {who(l_)} {sc}." + (f" Now {sr}." if sr else '') + (' ' + '; '.join(rc) + '.' if rc else ''))
                       ml = (g.get('lines') or {}).get('mlHome' if hs > as_ else 'mlAway')
                       if isinstance(ml, (int, float)) and ml >= 130: add(f'upset-{g["id"]}', 'game', f"Upset: {who(w_)} beat {who(l_)} {sc} as a {'+' if ml > 0 else ''}{int(ml)} underdog.")
-                  ups = [g for g in G if g.get('homeScore') is None and int(g.get('week') or -1) == WK and (g.get('lines') or {}).get('spread') is not None]
+                  ups = [g for g in G if g.get('homeScore') is None and int(g.get('week') if g.get('week') is not None else -1) == WK and (g.get('lines') or {}).get('spread') is not None]
                   for g in ups:
                       sp = float(g['lines']['spread']); fav, dog = (g['home'], g['away']) if sp < 0 else (g['away'], g['home'])
                       if abs(sp) >= 14: add(f'bigline-{g["id"]}', 'upcoming', f"{who(fav)} is a {abs(sp):g}-point favorite over {who(dog)} this week.")
@@ -1232,7 +1232,7 @@ jobs:
                       if lost:
                           b = max(lost, key=lambda w: int(w.get('stake') or 0))
                           if int(b.get('stake') or 0) >= 300: add(f'bigloss-{b.get("id")}', 'bet', f"{b.get('coach') or 'Someone'} lost a {int(b['stake']):,}-Cracker bet this season, the biggest losing ticket so far.")
-                  opn = [w for w in ws if w.get('status') == 'open' and int(w.get('week') or -1) == WK]
+                  opn = [w for w in ws if w.get('status') == 'open' and int(w.get('week') if w.get('week') is not None else -1) == WK]
                   if len(opn) >= 3: add(f'open-{S}-{WK}-{len(opn)//5}', 'bet', f"{len(opn)} bets are riding on this week's games, {sum(int(w.get('stake') or 0) for w in opn):,} Crackers in all.")
                   F = (LG.get('futures') or {}).get('odds') or {} if (LG.get('futures') or {}).get('season') == S else {}
                   F = {t: o for t, o in F.items() if isinstance(o, (int, float)) and not isinstance(o, bool) and o != 0}   # skip teams with no odds set
@@ -2220,8 +2220,12 @@ jobs:
                         except Exception as e: last = f'{model}: {repr(e)[:120]}'
                     return None, last
                 def imports_tick():
+                    # Only look when the site says a picture went in (league.impAt) since the last full pass: no read on most runs.
+                    ia, seen = int(LG.get('impAt') or 0), int(st.get('impSeen') or 0)
+                    if seen and ia <= seen: return
                     try: pend = query('imports', 'status', 'EQUAL', 'pending')
                     except Exception as e: print('imports: could not list', repr(e)[:150]); return
+                    if len(pend) <= 6: st['impSeen'] = max(ia, int(time.time() * 1000))
                     for x in sorted(pend, key=lambda x: x.get('ts') or 0)[:6]:   # a few per run keeps us inside Google's free limits
                         k_ = x.get('kind'); stamp_ = {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
                         j, err = gem_image(IMP_PROMPTS.get(k_, ''), x.get('img')) if k_ in IMP_PROMPTS else (None, 'Unknown kind')

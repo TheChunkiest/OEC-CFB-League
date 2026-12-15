@@ -7,7 +7,7 @@ import {
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 , isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=174';
+} from './core.js?v=175';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -679,7 +679,7 @@ function draftPage() {
   const pauseTxt = ds.paused ? ` · <b>Paused</b>${ds.resumeAt && ds.resumeAt !== Infinity ? ` until ${esc(new Date(ds.resumeAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}` : ''} (you can still pick)` : '';
   const status = ds.status === 'setup' ? `The draft hasn't started.${ds.start ? ` It starts ${esc(new Date(ds.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}.` : ''}`
     : ds.done ? 'The draft is complete.' : ds.onClock ? `<b>On the clock:</b> Pick ${ds.onClock.n} · <b>${esc(ds.onClock.coach)}</b>${ds.onClock.turn > 1 ? ' (second chance)' : ''} · <span class="clock">${mm >= 60 ? `${Math.floor(mm / 60)} h ${mm % 60} min` : `${mm} min`} left</span>${pauseTxt}` : 'Waiting to start.';
-  let html = `<h2>${esc(SN(ds.season))} Team Draft</h2><p class="h2sub">Coaches pick any FBS team in reverse seeding order: the newest coach first, the top seed last. ${ds.clock === 3600e3 ? '1 hour' : Math.round(ds.clock / 60000) + ' minutes'} a pick: miss it and you move to the end; miss that turn too and you'll need a commissioner to join. Pick here, in the Discord Team Draft thread (shows here within 5 minutes), or ask a commissioner to enter it.${D.league.draft?.night?.on !== false && D.league.draft?.night ? ` The clock pauses overnight from ${esc(fmtCT(D.league.draft.night.from))} to ${esc(fmtCT(D.league.draft.night.to))} Central.` : ''}</p>`;
+  let html = `<h2>${esc(SN(ds.season))} Team Draft</h2>${ds.status === 'done' ? '<p class="h2sub">The draft is complete. Picks went in reverse seeding order: the newest coach first, the top seed last.</p>' : ''}<p class="h2sub"${ds.status === 'done' ? ' hidden' : ''}>Coaches pick any FBS team in reverse seeding order: the newest coach first, the top seed last. ${ds.clock === 3600e3 ? '1 hour' : Math.round(ds.clock / 60000) + ' minutes'} a pick: miss it and you move to the end; miss that turn too and you'll need a commissioner to join. Pick here, in the Discord Teams thread (shows here within 5 minutes), or ask a commissioner to enter it.${D.league.draft?.night?.on !== false && D.league.draft?.night ? ` The clock pauses overnight from ${esc(fmtCT(D.league.draft.night.from))} to ${esc(fmtCT(D.league.draft.night.to))} Central.` : ''}</p>`;
   html += `<div class="card draftstat${mine ? ' mine' : ''}">${status}${mine ? '<div style="margin-top:6px"><b>You\'re up.</b> Pick your team below.</div>' : ''}${ds.skipped.filter(c => !ds.made.some(m => m.coach === c) && !ds.needsAdmin.includes(c)).length ? `<div class="small muted" style="margin-top:6px">After the order: ${ds.skipped.filter(c => !ds.made.some(m => m.coach === c) && !ds.needsAdmin.includes(c)).map(esc).join(', ')} (skipped, last chance)</div>` : ''}</div>`;
   const madeBy = {}; ds.made.forEach(p => madeBy[p.coach.toLowerCase()] = p);
   const queue = ds.order.concat(ds.skipped);
@@ -2674,7 +2674,7 @@ function openBallots() {
   const out = [], nw = L.week + 1;
   if (picksOpen() && myPicksReady() && !D.picks.some(p => p.season === s && p.uid === me.id)) out.push({ k: 'picks', href: '#vote/picks', label: 'Preseason picks' });
   if (L.awards?.open && !D.ballots.some(b => b.season === s && b.uid === me.id)) out.push({ k: 'awards', href: '#vote/awards', label: 'Season awards' });
-  const nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg') : [];
+  const nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg' && (!tiered(s) || isUU(x))) : [];
   if (nextG.length > 1 && !D.gotw.some(v => !v.kind && v.season === s && v.week === nw && v.uid === me.id)) out.push({ k: 'gotw', href: '#vote', label: `${wkName(nw)} Game of the Week`, n: nextG.length });
   const pw = potwWeek();
   if (pw != null && !myPotw(s, pw) && potwCandidates(s, pw).length) out.push({ k: 'potw', href: '#vote/potw', label: `${wkName(pw)} Player of the Week` });
@@ -2740,7 +2740,7 @@ function todoCard(me, T) {
     add('#vote/picks', I.star, '#f5b82e', mine ? 'Preseason picks are in' : 'Make your preseason picks', mine ? 'You can change them until the first game of the season is in' : 'Open until the first game of the season is in', mine); }
   if (L.awards?.open) { const v = D.ballots.some(b => b.season === s && b.uid === me.id);
     add('#vote/awards', I.trophy, '#f5b82e', v ? 'Awards ballot is in' : 'Vote for the season awards', v ? 'You can change it until voting closes after bowl season' : 'Voting closes after bowl season', v); }
-  const nw = L.week + 1, nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg') : [];
+  const nw = L.week + 1, nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg' && (!tiered(s) || isUU(x))) : [];
   // Voting: Game of the Week (next week's games) and Player of the Week (this week's players) in one item.
   { const gOpen = nextG.length > 1, gV = gOpen && D.gotw.some(x => !x.kind && x.season === s && x.week === nw && x.uid === me.id);
     const pw = potwWeek(), pOpen = pw != null && potwGames(s, pw).length > 0, pN = pOpen ? potwCandidates(s, pw).length : 0, pV = pOpen && !!myPotw(s, pw);

@@ -6,7 +6,7 @@ import {
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=174';
+} from './core.js?v=175';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -633,7 +633,7 @@ const views = {
         <label>Bulk add — one game per line: <code>week, away team, home team</code> (add <code>, neutral</code> if needed). Team name or abbreviation.</label><textarea id="bulk" rows="4" placeholder="0, Liberty, Kennesaw State&#10;1, KENN, Ohio"></textarea><button class="ghost sm" data-act="bulkSched" style="margin-top:6px">Add these games</button> <span id="bulkMsg" class="muted"></span>
         <div class="tablewrap" style="margin-top:10px"><table>${sg.map(g => `<tr><td>${wkShort(g.week, g.season)}</td><td class="wrap">${esc(team(g.away).name)} ${g.neutral ? 'vs' : '@'} ${esc(team(g.home).name)}${!isUserTeam(team(g.home)) || !isUserTeam(team(g.away)) ? ' <span class="h2h cputag">CPU GAME</span>' : ''}</td><td class="num">${played(g) ? g.awayScore + '-' + g.homeScore : ''}</td><td class="num"><button class="sm danger" data-delgame="${esc(g.id)}">✕</button></td></tr>`).join('')}</table></div></details>
       ${views.playbooks()}
-      <details class="card" data-keepopen="prepoll" ${ST.open?.prepoll ? 'open' : ''}><summary><b>Preseason Top 25</b> <span class="muted small">(${next}, entering ${esc(sg.length ? wkName(Math.min(...sg.map(g => g.week)), next) : 'Week 0')})</span></summary>
+      <details class="card" data-keepopen="prepoll" ${ST.open?.prepoll ? 'open' : ''}><summary><b>Preseason Top 25</b> <span class="muted small">(${esc(SN(next))}, entering ${esc(sg.length ? wkName(Math.min(...sg.map(g => g.week)), next) : 'Week 0')})</span></summary>
         <p class="muted small">The rankings going into the first week of ${next}. They show as #N on the opening games and team pages.</p>
         ${pollEditor(sg.length ? Math.min(...sg.map(g => g.week)) : 0, null, next)}
         <div class="row"><button data-act="savePrePoll">Save preseason Top 25</button></div>
@@ -1724,6 +1724,14 @@ views.sched = function () {
       return `<tr class="sb-open"><td class="rank">${w}</td><td><input class="sbOpp" data-w="${w}" list="progDL" placeholder="Open week: type an opponent"></td><td class="nowrap"><select class="sbHA" data-w="${w}"><option value="h">Home</option><option value="a">Away</option><option value="n">Neutral</option></select><label class="sbC"><input type="checkbox" class="sbCf" data-w="${w}"> Conf</label><button class="sm" data-act="sbAdd" data-w="${w}">Add</button> <button class="sm ghost" data-act="sbBye" data-w="${w}" title="The game locks this team's bye in this week">Bye</button></td></tr>`;
     }).join('')}</table>${progDL()}<p class="small muted" style="margin:8px 0 0">Empty weeks are open weeks: the Cracker Clash builder places series games there. If the game locks a team's bye in a week, tap <b>Bye</b> on that week: no game can go there.</p></div>`;
 };
+// Keep the saved conference lineups (league.fbs) in step with moves made on the site: each [team, conference] moves
+// that team, and the lineup then counts from the season being set up. Null when no lineup is saved yet.
+function fbsWith(moves) {
+  const F = L().fbs; if (!F || !F.confs) return null;
+  const confs = Object.fromEntries(Object.entries(F.confs).map(([c, ids]) => [c, (ids || []).slice()]));
+  moves.forEach(([id, conf]) => { if (!id || !conf) return; Object.values(confs).forEach(ids => { const k = ids.indexOf(id); if (k >= 0) ids.splice(k, 1); }); (confs[conf] ||= []).push(id); });
+  return { season: nextKey(), confs };
+}
 // Cracker Clash builder.
 function clashSeeds(s) {
   if (s === (L().tiers && L().tiers.from) && L().restart) { const seeds = restartSeeds(); return tierCfg().map(x => seeds.filter(y => y.tier.t === x.t).map(y => leagueTeams(s).find(t => t.coach.toLowerCase() === y.coach.toLowerCase())).filter(Boolean)); }
@@ -1735,7 +1743,7 @@ function clashSeeds(s) {
 const CLASH_T = [['A', [[1, 3], [2, 4], [3, 1], [4, 2]], 'L'], ['B', [[1, 1], [2, 2], [3, 3], [4, 4]], 'U'], ['C', [[1, 2], [2, 3], [3, 4], [4, 1]], 'L']];
 // Bye weeks the game locks (it won't let them move): league.byes = { season: { teamId: [weeks] } }. No game goes there.
 const byeWeeks = (s, id) => (((L().byes || {})[s] || {})[id] || []).map(Number);
-function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra, byeWeeks(s, id))); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); return o; }
+function openWeeks(s, id, extra = []) { const fw = L().finalWeek || 13, used = new Set(D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).map(g => g.week).concat(extra, byeWeeks(s, id))); const o = []; for (let w = 1; w <= fw; w++) if (!used.has(w)) o.push(w); if (!used.has(0)) o.push(0); return o; }   // Week 0 last: used only when nothing else fits
 // Series games a coach can fit: 12 games minus everything else on his schedule (8 conference games plus his
 // protected rivals, or the CPU game that fills a missing rival), never more than 3 (some teams only have room for 1 or 2).
 const clashOther = (s, id) => D.games.filter(g => g.season === s && (g.type || 'reg') === 'reg' && !g.ccs && (g.home === id || g.away === id)).length;
@@ -1879,7 +1887,8 @@ Object.assign(ACT, {
   async applyPromo() {
     const lg = L(), pm = promoMoves(lg); if (!pm || !pm.moves.length || lg.promoApplied === pm.season) return;
     if (!confirm(`Move ${pm.moves.length} coaches between conferences?\n` + pm.moves.map(m => `${m.coach}: ${m.from} → ${m.to}`).join('\n'))) return;
-    await batch([...pm.moves.map(m => ({ op: 'set', col: 'teams', id: m.team, data: { conf: m.to } })), { op: 'set', col: 'meta', id: 'league', data: { promoApplied: pm.season } }]);
+    const fb = fbsWith(pm.moves.map(m => [m.team, m.to]));
+    await batch([...pm.moves.map(m => ({ op: 'set', col: 'teams', id: m.team, data: { conf: m.to } })), { op: 'set', col: 'meta', id: 'league', data: { promoApplied: pm.season, ...(fb ? { fbs: fb } : {}) } }]);
     flash('Promotion and relegation applied. Standings and schedules use the new conferences.');
   },
   async jobChange() {
@@ -1890,6 +1899,7 @@ Object.assign(ACT, {
     if (!confirm(`${old.coach} leaves ${old.name} for ${ex ? ex.name : toName} and keeps his spot in the ${old.conf}?`)) return;
     const ops = [{ op: 'set', col: 'teams', id: to, data: { ...(ex ? {} : { name: toName, abbr: lookupAbbr(toName) || pr.abbr || '', color: lookupColor(toName) || '#777777', ovr: null, off: null, def: null, div: '' }), conf: old.conf, coach: old.coach, uid: old.uid || (u ? u.id : '') } },
       { op: 'set', col: 'teams', id: from, data: { coach: '', uid: '', conf: '' } }];
+    { const fb = fbsWith([[to, old.conf], [from, fbsConf(to)]]); if (fb) ops.push({ op: 'set', col: 'meta', id: 'league', data: { fbs: fb } }); }   // the two schools trade places
     if (u) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId: to } });
     await batch(ops); flash(`${old.coach} moved to ${ex ? ex.name : toName}. Update the new team's ratings and playbooks below.`);
   },
@@ -2178,9 +2188,10 @@ Object.assign(ACT, {
     let n = 0;
     for (const f of files) { const img = await shrinkPic(f); if (!img) continue;
       await put('imports', newId(), { kind: k, team: tm || null, week: wk, season: L().season, img, status: 'pending', ts: Date.now(), by: auth.profile?.name || '' }, false); n++; }
+    if (n) await put('meta', 'league', { impAt: Date.now() });   // tells the bot to look (it skips the check otherwise)
     ST.impKind = k; flash(n ? `${n} picture${n === 1 ? '' : 's'} uploaded. The bot reads them within about 5 minutes; they show up below to check.` : 'Those pictures could not be read on this phone.');
   },
-  async impRetry(t) { await put('imports', t.dataset.id, { status: 'pending', error: '' }); },
+  async impRetry(t) { await put('imports', t.dataset.id, { status: 'pending', error: '' }); await put('meta', 'league', { impAt: Date.now() }); },
   async impDel(t) { if (!confirm('Delete this picture and what was read from it?')) return; await batch([{ op: 'del', col: 'imports', id: t.dataset.id }]); if (ST.impRows) delete ST.impRows[t.dataset.id]; render(); },
   impRowDel(t) { const [id, i] = t.dataset.ir.split('|'); ST.impRows[id].splice(+i, 1); render(); },
   impRowAdd(t) { const x = D.imports.find(y => y.id === t.dataset.id), r = impRowsOf(x);

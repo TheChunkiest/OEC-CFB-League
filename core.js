@@ -2244,7 +2244,7 @@ export function recordBook(cut) {
   const net = {}; bets.forEach(w => { const k = w.uid + '|' + w.season; net[k] = (net[k] || 0) + (w.payout || 0); });
   Object.entries(net).forEach(([k, v]) => { const [uid, se] = k.split('|'), u = D.users.find(x => x.id === uid) || {}; if (v > 0) best('bank', v, { id: k, val: `+${v.toLocaleString()}`, unit: 'Crackers', who: u.name || '?', sub: `Season ${seasonNum(+se)} net${+se === D.league.season ? ' so far' : ''}`, href: '' }); });
   bets.filter(w => w.status === 'won' || w.status === 'cashed').forEach(w => {
-    const href = w.market === 'parlay' || !w.gameId ? '' : '#game/' + w.gameId, sub = `${wagerLabel(w)} · S${seasonNum(w.season)}${w.week ? ' · ' + wkName(w.week, w.season) : ''}`;
+    const href = w.market === 'parlay' || !w.gameId ? '' : '#game/' + w.gameId, sub = `${wagerLabel(w)} · S${seasonNum(w.season)}${w.week != null && w.market !== 'parlay' ? ' · ' + wkName(w.week, w.season) : ''}`;
     if (w.market === 'parlay') best('parlay', w.payout || 0, { id: w.id, val: `+${(w.payout || 0).toLocaleString()}`, unit: 'Crackers', who: nm(w), sub, href });
     else best('bigbet', w.payout || 0, { id: w.id, val: `+${(w.payout || 0).toLocaleString()}`, unit: 'Crackers', who: nm(w), sub, href });
     if (w.status === 'won' && w.odds > 0) best('longshot', w.odds, { id: w.id, val: fmtOdds(w.odds), unit: 'odds', who: nm(w), sub: `${wagerLabel(w)} · won ${(w.payout || 0).toLocaleString()} · S${seasonNum(w.season)}`, href });
