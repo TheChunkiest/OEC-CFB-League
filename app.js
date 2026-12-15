@@ -6,8 +6,8 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-, isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=172';
+, isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
+} from './core.js?v=174';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -398,7 +398,7 @@ function gameCard(g, opts = {}) {
   const me = myTeam(), mine = me && (g.home === me.id || g.away === me.id);
   const strip = [];
   if (mine && !done) strip.push('<span class="bugtag mine">YOUR GAME</span>');
-  if (isOpener(g)) strip.push(`<span class="bugtag gold">SEASON OPENER · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
+  if (isOpener(g)) strip.push(`<span class="bugtag gold">WEEK 0 · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side, coach, won) => {
@@ -1123,7 +1123,7 @@ const PAGES = {
       <li>A game locks once the commissioner enters its score or locks betting.</li>
       <li><b>No betting on yourself.</b> Coaches can't bet on their own games (spread, moneyline or total, alone or in a parlay), their own team's win total, or their own team's title odds. Bets placed before this rule stand.</li>
       <li><b>Parlays:</b> 2–${MAX_LEGS} picks, every one has to hit, and the odds multiply. A push or a canceled game drops out and the rest still pays. Per game: one side (spread or moneyline) plus the game total, or a team total by itself. Once more than half the legs have won you can cash out for your stake plus ${Math.round(CASHOUT_SHARE * 100)}% of what the winning legs would pay.</li>
-      <li><b>Profit boosts:</b> +${Math.round((GOTW_BOOST - 1) * 100)}% on the Game of the Week, +${Math.round((OPENER_BOOST - 1) * 100)}% on Season Opener moneylines and +${Math.round((CCG_BOOST - 1) * 100)}% on ${tiered(L.season) ? `user vs user conference title and playoff games, +${Math.round((CCS_BOOST - 1) * 100)}% on Cracker Clash Series games` : 'the League Title game'} (single bets, or parlays made only of that game's lines). Boosts don't stack: the biggest one that applies is used.</li>
+      <li><b>Profit boosts:</b> +${Math.round((GOTW_BOOST - 1) * 100)}% on the Game of the Week, +${Math.round((OPENER_BOOST - 1) * 100)}% on moneylines for every Week 0 game and +${Math.round((CCG_BOOST - 1) * 100)}% on ${tiered(L.season) ? `user vs user conference title and playoff games, +${Math.round((CCS_BOOST - 1) * 100)}% on Cracker Clash Series games and +${Math.round((RV_BOOST - 1) * 100)}% on user vs user rivalry games` : 'the League Title game'} (single bets, or parlays made only of that game's lines). Boosts don't stack: the biggest one that applies is used.</li>
       <li><b>Challenges:</b> a coach can put Crackers on his own game against the other coach. Both stakes are held once it's accepted, and whoever wins the game takes them.</li>
       <li><b>Cracker Pass:</b> accolades (wins, upsets, winning bets, parlays and more) add Crackers to your balance and to the season's pass, which unlocks artifacts as it fills. <a href="#pass">See the pass →</a></li></ul></div>
       <h2>Voting &amp; Player Ratings</h2><p class="h2sub">Game of the Week, Player of the Week and where the ratings come from.</p><div class="card"><ul class="clean">
@@ -1220,11 +1220,12 @@ function betRows(g) {
   const mlx = op ? ' boost' : '';
   const strip = [];
   if (own) strip.push('<span class="bugtag mine">YOUR GAME · NO BETTING</span>');
-  if (op && !isG) strip.push(`<span class="bugtag gold">🏈 SEASON OPENER · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
+  if (op && !isG) strip.push(`<span class="bugtag gold">🏈 WEEK 0 · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
   else if (isG) strip.push(`<span class="bugtag gold">★ GAME OF THE WEEK · +${Math.round((GOTW_BOOST - 1) * 100)}% PROFIT BOOST</span>`);
   else if (champ) strip.push(`<span class="bugtag gold">${esc(champRibbon().toUpperCase())}${played(g) ? '' : ` · +${Math.round((CCG_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
   else if (tiered(g.season) && (g.type === 'cct' || g.type === 'cfp') && isUU(g)) strip.push(`<span class="bugtag gold">${esc(postName(g).toUpperCase())}${played(g) ? '' : ` · +${Math.round((CCG_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
   else if (g.ccs && isUU(g)) strip.push(`<span class="bugtag gold">CRACKER CLASH SERIES${played(g) ? '' : ` · +${Math.round((CCS_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
+  else if (rivalryOf(g) && isUU(g) && !played(g)) strip.push(`<span class="bugtag gold">RIVALRY GAME · +${Math.round((RV_BOOST - 1) * 100)}% PROFIT BOOST</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side) => { const rk = rankOf(t.id, g.season, g.week), c = isUserTeam(t) ? t.coach : 'CPU';
@@ -2761,7 +2762,7 @@ function todoCard(me, T) {
     const board = D.games.filter(x => x.season === s && x.week === L.week && !played(x) && lineOf(x) && !x.locked && x.home !== T.id && x.away !== T.id), op = board.find(isOpener);
     const n = D.wagers.filter(w => !w.deleted && w.uid === me.id && w.season === s && w.week === L.week).length;
     if (n) add('#mybets', I.bet, '#ff4f57', `${n} bet${n > 1 ? 's' : ''} in for ${weekLabel()}`, board.length ? `${board.length} game${board.length > 1 ? 's' : ''} still on the board` : 'Track them in My Bets', true);
-    else if (board.length) add('#betting', I.bet, '#ff4f57', `Place your ${weekLabel()} bets`, op ? `${board.length} game${board.length > 1 ? 's' : ''} · the opener has a +${Math.round((OPENER_BOOST - 1) * 100)}% moneyline boost` : `${board.length} game${board.length > 1 ? 's' : ''} on the board`);
+    else if (board.length) add('#betting', I.bet, '#ff4f57', `Place your ${weekLabel()} bets`, op ? `${board.length} game${board.length > 1 ? 's' : ''} · Week 0 games have a +${Math.round((OPENER_BOOST - 1) * 100)}% moneyline boost` : `${board.length} game${board.length > 1 ? 's' : ''} on the board`);
   }
   const todo = items.filter(t => !t.done), done = items.filter(t => t.done);
   const row = t => `<a class="todo${t.done ? ' did' : ''}" href="${esc(t.href)}"><span class="todo-ic" style="--c:${t.done ? '#43c97e' : t.color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t.done ? 'M5 12l4 4L19 6' : t.icon}"/></svg></span><span class="todo-t"><b>${esc(t.label)}</b><span>${esc(t.help)}</span></span><span class="go" aria-hidden="true">›</span></a>`;
@@ -3432,7 +3433,7 @@ PAGES.game = function (id) {
     let line = '';
     const an = n => (/^(8|11|18)/.test(String(n)) ? 'an' : 'a');
     if (l && p) line = !fav || l.spread === 0 ? `The books can't separate them: it's a pick'em with a total of ${l.total}.` : pick([`${fav.name} is laying ${Math.abs(l.spread)} with ${an(Math.max(p.a, p.h))} ${Math.max(p.a, p.h)}% chance to win, and the total sits at ${l.total}.`, `The line has ${fav.name} by ${Math.abs(l.spread)} (${Math.max(p.a, p.h)}% to win), total ${l.total}.`, `${dog.name} is getting ${Math.abs(l.spread)} points. The model gives it ${an(Math.min(p.a, p.h))} ${Math.min(p.a, p.h)}% shot at the outright win, and the total is ${l.total}.`]);
-    const tag = g.type === 'ccg' ? ` It's the league championship, and bets on it get a +${Math.round((CCG_BOOST - 1) * 100)}% profit boost.` : isOpener(g) ? ` It's the season opener, and moneyline bets on either side get a +${Math.round((OPENER_BOOST - 1) * 100)}% profit boost.` : isGotw ? pick([` The league voted it Game of the Week, so bets on it get a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost.`, ` It's the Game of the Week, which means a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost on bets.`]) : '';
+    const tag = g.type === 'ccg' ? ` It's the league championship, and bets on it get a +${Math.round((CCG_BOOST - 1) * 100)}% profit boost.` : isOpener(g) ? ` It's a Week 0 game, and moneyline bets on either side get a +${Math.round((OPENER_BOOST - 1) * 100)}% profit boost.` : isGotw ? pick([` The league voted it Game of the Week, so bets on it get a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost.`, ` It's the Game of the Week, which means a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost on bets.`]) : '';
     paras.push(`${opener} ${line}${tag}${ko ? ` Kickoff is set for ${fmtKick(ko)}.` : ''}`.trim());
     if (chOn) { const fT = team(chx.fromTeam), favSide = l && l.spread ? (l.spread < 0 ? g.home : g.away) : null;
       paras.push(`⚔️ ${pick([`There's more than pride on this one.`, `This one's personal.`, `Side action:`])} ${chx.fromName} challenged ${chx.toName} to a ${chA}-Cracker bet on the game, and ${chx.toName} accepted. Winner takes the pot.${favSide ? ` The books ${favSide === fT.id ? `back ${chx.fromName}` : `say ${chx.fromName} might regret it`}.` : ''}`); }

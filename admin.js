@@ -6,7 +6,7 @@ import {
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=172';
+} from './core.js?v=174';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -138,8 +138,9 @@ function renamedCard() {
     <button class="gold sm" data-act="splitTeam" data-id="${esc(t.id)}">Split into ${esc(o.name)} and ${esc(t.name)}</button></div>`; }).join('');
 }
 // Preseason picks status for the commissioner: open from publishing until the first score, with manual control.
-// Season Opener boost: which game gets it (set to the season's first game automatically), changeable until a score is in.
+// Season Opener boost: retired (every Week 0 game gets the +15% moneyline boost). The card is kept off.
 function openerAdminCard() {
+  return '';   // every Week 0 game gets the moneyline boost now: nothing to pick
   const lg = L(); if (lg.phase !== PHASES.REG || D.games.some(g => g.season === lg.season && played(g))) return '';
   const cur = openerId(), gs = D.games.filter(g => g.season === lg.season && !played(g) && (g.type || 'reg') === 'reg'), w = gs.length ? Math.min(...gs.map(g => g.week)) : null;
   const opts = gs.filter(g => g.week === w);
@@ -1325,7 +1326,7 @@ const ACT = {
       if (ops.length) await batch(ops);
       if (ops.length && D.league.pnames && Object.keys(P).length) { D.league.pnames = {}; D.league.pnamesBy = { ...(L().pnamesBy || {}), [prevS]: P }; }
     }
-    await put('meta', 'league', { season: s, finalWeek: fw, week: first, advancedAt: Date.now(), advExt: 0, phase: PHASES.REG, pre: false, bettingOpen: true, desk: deskValue(), awards: { open: false, season: s, categories: [], results: [] }, prePicks: { season: s, open: true, openedAt: Date.now() }, opener: { season: s, gameId: (firstGameOf(s) || {}).id || '' } });
+    await put('meta', 'league', { season: s, finalWeek: fw, week: first, advancedAt: Date.now(), advExt: 0, phase: PHASES.REG, pre: false, bettingOpen: true, desk: deskValue(), awards: { open: false, season: s, categories: [], results: [] }, prePicks: { season: s, open: true, openedAt: Date.now() } });
     await batch(lineOps(first, s));
     ST.desk = 'no'; ST.tab = 'advance'; flash(`${SN(s)} published. ${wkName(first)} lines are posted and preseason odds are live.`);
   },

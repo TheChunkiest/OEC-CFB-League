@@ -1414,6 +1414,8 @@ export function currentPower(season = D.league.season) {
 export const GOTW_BOOST = 1.15;
 // Cracker Clash Series (cross-tier games between coaches): +10% on the same terms.
 export const CCS_BOOST = 1.1;
+// Rivalry games between coaches: +10% on the same terms (decided Dec 15, 2026).
+export const RV_BOOST = 1.1;
 const boosted = (p, w) => Math.round(p * (w && w.boost ? w.boost : 1));
 // The decided GOTW for the current week (frozen into the league doc at advance; demo falls back to the vote tally).
 export function gotwGameId() {
@@ -1423,23 +1425,24 @@ export function gotwGameId() {
 }
 // League Championship Game: +25% profit on the same terms (single bets on it, or parlays made only of its lines).
 export const CCG_BOOST = 1.25;
-// Boosts never stack: the highest one that applies is used (title/playoff 25% > Game of the Week 15% > Cracker Clash 10%).
+// Boosts never stack: the highest one that applies is used (title/playoff 25% > Game of the Week 15% > Cracker Clash or rivalry 10%).
 export function boostRate(gameId) {
   const g = gameId && D.games.find(x => x.id === gameId);
   if (g && !played(g) && (g.type === 'ccg' || ((g.type === 'cct' || g.type === 'cfp') && isUU(g)))) return CCG_BOOST;
   if (gameId && gameId === gotwGameId()) return GOTW_BOOST;
   if (g && g.ccs && !played(g) && isUU(g)) return CCS_BOOST;
+  if (g && !played(g) && isUU(g) && rivalryOf(g)) return RV_BOOST;
   return null;
 }
-// What a boost was for. The game tells Game of the Week from the Season Opener (both +15%).
+// What a boost was for. The game tells Game of the Week from a Week 0 moneyline (both +15%).
 export const boostName = (b, gameId) => {
   const g = gameId && D.games.find(x => x.id === gameId);
   if (b === CCG_BOOST) return g && g.type === 'cfp' ? 'Playoff' : g && g.type === 'cct' ? 'Conference Title' : 'Championship';
-  if (b === CCS_BOOST) return 'Cracker Clash';
-  if (b === OPENER_BOOST && g && g.id === openerId(g.season) && gameId !== gotwGameId()) return 'Season Opener';
+  if (b === CCS_BOOST || b === RV_BOOST) return g && !g.ccs && rivalryOf(g) ? 'Rivalry' : 'Cracker Clash';
+  if (b === OPENER_BOOST && g && isOpener(g) && gameId !== gotwGameId()) return 'Week 0';
   return 'Game of the Week';
 };
-// Season Opener: +15% profit on moneyline bets (either team) on the season's first game.
+// Week 0: +15% profit on moneyline bets (either team) on every Week 0 game (replaced the single Season Opener, Dec 15, 2026).
 export const OPENER_BOOST = 1.15;
 export function openerId(season = D.league.season) {
   const O = D.league.opener; if (O && O.season === season && O.gameId) return O.gameId;
@@ -1452,7 +1455,7 @@ export function firstGameOf(season = D.league.season) {
   const ko = g => { const k = kickoffOf(g); return k ? +new Date(k) || 9e15 : 9e15; };
   return wk.sort((a, b) => ko(a) - ko(b) || String(a.id).localeCompare(String(b.id)))[0];
 }
-export const isOpener = g => !!g && g.id === openerId(g.season) && !played(g);
+export const isOpener = g => !!g && (g.type || 'reg') === 'reg' && +g.week === 0 && !played(g);
 export function boostFor(legs) {
   const id = legs.length && legs[0].gameId; if (!id) return null;
   if (!legs.every(l => l.gameId === id && GAME_MARKETS.includes(l.market))) return null;
@@ -1873,10 +1876,6 @@ export async function fixPostWeek() {
 export async function ensureFutures() {
   const L = D.league;
   try { await fixPostWeek(); } catch (e) { console.warn('postseason week', e); }
-  // The Season Opener boost goes on the season's first game unless the commissioner already picked one.
-  if (isCommish() && L.phase === PHASES.REG && !openerId() && !D.games.some(g => g.season === L.season && played(g))) {
-    const f = firstGameOf(L.season); if (f) try { await put('meta', 'league', { opener: { season: L.season, gameId: f.id } }); } catch (e) { console.warn('opener', e); }
-  }
   // Close picks once the season has started, and keep a tally of them on the league doc (storylines and game pages
   // quote it, at no extra reads).
   if (isCommish() && L.prePicks && L.prePicks.season === L.season && ((L.prePicks.open && !picksOpen()) || (!L.prePicks.open && !L.prePicks.tally)))
