@@ -156,6 +156,37 @@ jobs:
           def rv_name(g):
               if not g or (g.get('type') or 'reg') != 'reg': return ''
               return g.get('rvName') or RIVALS.get(f"{g.get('home')}|{g.get('away')}") or ('a rivalry game' if g.get('rv') else '')
+          _RVB = {}
+          def rv_book(G):
+              # Rivalry results so far: past seasons from archive.json (no database reads), this season from G.
+              # coach (lowercased) -> {'w','l','by': {rivalry: [w, l]}}; series 'a|b' (sorted team ids) -> {team: wins}.
+              if id(G) in _RVB: return _RVB[id(G)]
+              try: past = json.load(open('archive.json')).get('games') or []
+              except Exception: past = []
+              cur = {int(g.get('season') or 0) for g in G or []}
+              coach, series = {}, {}
+              for g in [g for g in past if int(g.get('season') or 0) not in cur] + list(G or []):
+                  n = rv_name(g)
+                  if not n or g.get('homeScore') is None or g.get('awayScore') is None: continue
+                  hw = int(g['homeScore']) > int(g['awayScore']); pk = '|'.join(sorted([g['home'], g['away']])); se = series.setdefault(pk, {})
+                  se[g['home'] if hw else g['away']] = se.get(g['home'] if hw else g['away'], 0) + 1
+                  for side, won in (('home', hw), ('away', not hw)):
+                      c = str(g.get(side + 'Coach') or '').strip()
+                      if not c or c.upper() == 'CPU': continue
+                      r = coach.setdefault(c.lower(), {'w': 0, 'l': 0, 'by': {}}); r['w' if won else 'l'] += 1
+                      b = r['by'].setdefault(n, [0, 0]); b[0 if won else 1] += 1
+              _RVB[id(G)] = (coach, series); return _RVB[id(G)]
+          def rv_coach(c, G, n=None):
+              # "Coach X is 4-1 in rivalry games (2-0 in The Game)" or ''.
+              r = rv_book(G)[0].get(str(c or '').strip().lower())
+              if not r or not (r['w'] + r['l']): return ''
+              b = r['by'].get(n) if n and n != 'a rivalry game' else None
+              return f"Coach {c} is {r['w']}-{r['l']} all-time in rivalry games" + (f" ({b[0]}-{b[1]} in {n})" if b and sum(b) != r['w'] + r['l'] else '')
+          def rv_series(g, G, nm):
+              se = rv_book(G)[1].get('|'.join(sorted([g['home'], g['away']])))
+              if not se: return ''
+              a, b = se.get(g['home'], 0), se.get(g['away'], 0)
+              return f"the league series is tied {a}-{b}" if a == b else f"{nm(g['home'] if a > b else g['away'])} leads the league series {max(a, b)}-{min(a, b)}"
           TLIST = TIERS.get('list') or [{'t': 1, 'conf': 'ACC'}, {'t': 2, 'conf': 'Big 12'}, {'t': 3, 'conf': 'SEC'}, {'t': 4, 'conf': 'Big Ten'}]
           TCONF = {x['conf']: x for x in TLIST}
           def tiered(s): return TIERS.get('from') is not None and int(s or 0) >= int(TIERS['from'])
@@ -1150,7 +1181,9 @@ jobs:
                       if m >= 24: add(f'blow-{g["id"]}', 'game', f"{who(w_)} beat {who(l_)} {sc}, a {m}-point blowout.")
                       elif m <= 3: add(f'close-{g["id"]}', 'game', f"{who(w_)} edged {who(l_)} {sc}.")
                       if hs + as_ >= 80: add(f'shoot-{g["id"]}', 'game', f"{nm(g['away'])} and {nm(g['home'])} combined for {hs + as_} points ({sc}).")
-                      if rv_name(g): add(f'rv-{g["id"]}', 'game', f"Rivalry game{'' if rv_name(g) == 'a rivalry game' else ' (' + rv_name(g) + ')'}: {who(w_)} beat {who(l_)} {sc}.")
+                      if rv_name(g):
+                          rc = [x for x in (rv_coach(g.get(sd + 'Coach'), G, rv_name(g)) for sd in ('home', 'away')) if x]; sr = rv_series(g, G, nm)
+                          add(f'rv-{g["id"]}', 'game', f"Rivalry game{'' if rv_name(g) == 'a rivalry game' else ' (' + rv_name(g) + ')'}: {who(w_)} beat {who(l_)} {sc}." + (f" Now {sr}." if sr else '') + (' ' + '; '.join(rc) + '.' if rc else ''))
                       ml = (g.get('lines') or {}).get('mlHome' if hs > as_ else 'mlAway')
                       if isinstance(ml, (int, float)) and ml >= 130: add(f'upset-{g["id"]}', 'game', f"Upset: {who(w_)} beat {who(l_)} {sc} as a {'+' if ml > 0 else ''}{int(ml)} underdog.")
                   ups = [g for g in G if g.get('homeScore') is None and int(g.get('week') or -1) == WK and (g.get('lines') or {}).get('spread') is not None]
@@ -1174,7 +1207,9 @@ jobs:
                   gg = next((g for g in ups if g.get('id') == gw.get('gameId')), None)
                   if gg: add(f'gotw-{gg["id"]}', 'upcoming', f"Game of the Week: {who(gg['away'])} at {who(gg['home'])}.")
                   for g in ups:
-                      if rv_name(g) and (not tiered(S) or is_uu(g)): add(f'rvu-{g["id"]}', 'upcoming', f"Rivalry week{'' if rv_name(g) == 'a rivalry game' else ' (' + rv_name(g) + ')'}: {who(g['away'])} at {who(g['home'])} this week.")
+                      if rv_name(g) and (not tiered(S) or is_uu(g)):
+                          T0 = {t['id']: t for t in docs('teams')}; rc = [x for x in (rv_coach(T0.get(g[sd], {}).get('coach'), G, rv_name(g)) for sd in ('away', 'home')) if x]; sr = rv_series(g, G, nm)
+                          add(f'rvu-{g["id"]}', 'upcoming', f"Rivalry week{'' if rv_name(g) == 'a rivalry game' else ' (' + rv_name(g) + ')'}: {who(g['away'])} at {who(g['home'])} this week." + (f" {sr[0].upper() + sr[1:]}." if sr else ' First meeting in the league.') + (' ' + '; '.join(rc) + '.' if rc else ''))
                   try: ws = [w for w in query('wagers', 'season', 'EQUAL', S) if not w.get('deleted') and w.get('status') not in (None, 'void')]
                   except Exception: ws = []
                   st_ = [w for w in ws if w.get('status') not in ('open', 'pending')]
@@ -1513,7 +1548,8 @@ jobs:
                   bits = [f"Week {g.get('week')}: {nm(g['away'])} {g['awayScore']} at {nm(g['home'])} {g['homeScore']}{' (forfeit)' if g.get('forfeit') else ''}" for g in new[-4:]]
                   recs = [f"{nm(t)} (Coach {T[t].get('coach')}) is {w}-{l}" for t, (w, l) in rec.items()]
                   up = [g for g in G if g.get('homeScore') is None and (g['home'] in tids or g['away'] in tids) and int(g.get('week') or 0) >= int(LG.get('week') or 0)]
-                  nxt = [f"Week {g.get('week')}: {nm(g['away'])} at {nm(g['home'])}" for g in sorted(up, key=lambda g: int(g.get('week') or 0))[:2]]
+                  nxt = [f"Week {g.get('week')}: {nm(g['away'])} at {nm(g['home'])}" + (f" ({'a rivalry game' if rv_name(g) == 'a rivalry game' else 'rivalry: ' + rv_name(g)})" if rv_name(g) else '') for g in sorted(up, key=lambda g: int(g.get('week') or 0))[:2]]
+                  recs += [x for x in (rv_coach(c, G) for c in s.get('cast') or []) if x]
                   AIG = ai_games(G); stars = []
                   for tid in tids:
                       lastg = max((g for g in fin if (g['home'] == tid or g['away'] == tid) and g['id'] in AIG), key=lambda g: int(g.get('week') or 0), default=None)
