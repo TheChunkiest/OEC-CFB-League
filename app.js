@@ -1,13 +1,13 @@
 import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
-  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, rivalryOf, rivalryName, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
+  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, rivalryOf, rivalryName, rivalryRecords, rivalrySeries, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
   gotwTally, coachStats, coachPct, pastConfs, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 , isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=171';
+} from './core.js?v=172';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -65,7 +65,7 @@ function gameTags(g) {
   const cpu = side => { const c = coachOf(g, side); return !c || String(c).toUpperCase() === 'CPU'; };
   // Tiered seasons: a CPU game gets the CPU tag; a game between coaches gets only its conference (if it's a
   // conference game); Cracker Clash Series games are marked as such.
-  const rv = rivalryOf(g), rvT = rv ? `<span class="h2h rvtag" title="Rivalry game">${esc(rv.toUpperCase())}</span>` : '';
+  const rv = rivalryOf(g), rvT = rv ? `<span class="h2h rvtag" title="${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}">RIVALRY</span>` : '';
   if (tiered(g.season)) {
     if (cpu('home') || cpu('away')) return '<span class="h2h cputag">CPU GAME</span>' + rvT;
     if (g.ccs) return '<span class="h2h ccstag" title="Cracker Clash Series: a cross-tier game between coaches">CRACKER CLASH</span>' + rvT;
@@ -400,7 +400,6 @@ function gameCard(g, opts = {}) {
   if (mine && !done) strip.push('<span class="bugtag mine">YOUR GAME</span>');
   if (isOpener(g)) strip.push(`<span class="bugtag gold">SEASON OPENER · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
-  if (rivalryOf(g)) strip.push(`<span class="bugtag rv">${rivalryOf(g) === 'Rivalry' ? 'RIVALRY GAME' : 'RIVALRY · ' + esc(rivalryOf(g).toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side, coach, won) => {
     const rk = rankOf(t.id, g.season, g.week), line = l && l.spread != null ? (side === 'home' ? l.spread : -l.spread) : null;
@@ -974,6 +973,10 @@ const PAGES = {
       html += `<div class="card"><h3 style="margin-top:0">Team awards</h3>${Object.values(bySe).sort((x, y) => y.h.season - x.h.season).map(({ h, list }) => `<div class="aw-se"><div class="aw-yr"><b>S${seasonNum(h.season)}</b></div><div class="aw-list">${list.map(a => awardRow(h, a)).join('')}</div></div>`).join('')}</div>`; }
     // Head-to-head: tap a row to see every game against that coach (newest first), each linking to its game page.
     html += `<div class="card"><h3 style="margin-top:0">Head-to-head vs users</h3>${vs.length ? h2hList(name, vs.map(([o, r]) => ({ o, w: r.w, l: r.l })), true) + '<p class="muted small" style="margin:8px 0 0">Tap a coach to see every game against them.</p>' : '<div class="muted">No coach-vs-coach games yet.</div>'}</div>`;
+    // Rivalries: each rivalry he's played (by rivalry and opponent program), his record in it and the latest game.
+    const myRv = Object.values((rivalryRecords().coach[String(name).toLowerCase()] || { by: {} }).by).sort((a, b) => b.last.season - a.last.season || b.last.week - a.last.week);
+    if (myRv.length) html += `<div class="card"><h3 style="margin-top:0">Rivalries</h3><div class="tablewrap"><table><tr><th>Rivalry</th><th>Opponent</th><th class="num">W-L</th><th class="num hide-sm">Last</th></tr>${myRv.map(r => { const g = r.last, me = coachOf(g, 'home').toLowerCase() === String(name).toLowerCase() ? 'home' : 'away', my = +g[me + 'Score'], th = +g[(me === 'home' ? 'away' : 'home') + 'Score'];
+      return `<tr><td><b>${esc(r.name === 'Rivalry' ? 'Rivalry game' : r.name)}</b></td><td>${chip(r.opp, { abbr: innerWidth < 640, rank: false, season: g.season })}</td><td class="num"><b class="${r.w > r.l ? 'win' : r.w < r.l ? 'loss' : ''}">${r.w}-${r.l}</b></td><td class="num hide-sm"><a href="#game/${esc(g.id)}" class="${my > th ? 'win' : 'loss'}">${my > th ? 'W' : 'L'} ${my}-${th}</a> <span class="muted small">S${seasonNum(g.season)}</span></td></tr>`; }).join('')}</table></div></div>`;
     // Sportsbook: its own section, by season.
     if (u) {
       const bs = [...new Set(D.wagers.filter(w => w.uid === u.id).map(w => w.season))].sort((a, b) => b - a).map(se => {
@@ -1223,7 +1226,6 @@ function betRows(g) {
   else if (tiered(g.season) && (g.type === 'cct' || g.type === 'cfp') && isUU(g)) strip.push(`<span class="bugtag gold">${esc(postName(g).toUpperCase())}${played(g) ? '' : ` · +${Math.round((CCG_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
   else if (g.ccs && isUU(g)) strip.push(`<span class="bugtag gold">CRACKER CLASH SERIES${played(g) ? '' : ` · +${Math.round((CCS_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
-  if (rivalryOf(g)) strip.push(`<span class="bugtag rv">${rivalryOf(g) === 'Rivalry' ? 'RIVALRY GAME' : 'RIVALRY · ' + esc(rivalryOf(g).toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side) => { const rk = rankOf(t.id, g.season, g.week), c = isUserTeam(t) ? t.coach : 'CPU';
     return `<div class="bgrow">${sideLbl(g, side)}${teamPlate(t)}<span class="bugteam"><b>${rk ? `<span class="rk">#${rk}</span> ` : ''}${esc(t.name)}</b><span>${c && c !== 'CPU' ? 'Coach ' + esc(c) : 'CPU'}</span></span>${p ? `<span class="bgpct"><b>${side === 'home' ? p.h : p.a}%</b><small>to win</small></span>` : ''}</div>`; };
@@ -2963,7 +2965,7 @@ function teamStatsCard(tid, s) {
 }
 // Coach page: career stats across every team a coach has run (each game counts for whoever coached that side).
 function coachCareerLine(name, season = null, upto = null) {
-  const o = { w: 0, l: 0, hw: 0, hl: 0, aw: 0, al: 0, cl: [0, 0], gp: 0, pf: 0, pa: 0, ats: [0, 0, 0], ou: [0, 0, 0], fav: [0, 0], dog: [0, 0], cw: 0, cll: 0, big: 0, sho: 0, tg: [0, 0] };
+  const o = { w: 0, l: 0, hw: 0, hl: 0, aw: 0, al: 0, cl: [0, 0], gp: 0, pf: 0, pa: 0, ats: [0, 0, 0], ou: [0, 0, 0], fav: [0, 0], dog: [0, 0], cw: 0, cll: 0, big: 0, sho: 0, tg: [0, 0], rv: [0, 0] };
   // Records (overall and vs league coaches) count every game, forfeits included, the same way the standings do.
   // Every other stat skips forfeits. Names match case-insensitively.
   const key = String(name || '').trim().toLowerCase(), isMe = side => String(coachOf(g0, side) || '').trim().toLowerCase() === key; let g0;
@@ -2973,6 +2975,7 @@ function coachCareerLine(name, season = null, upto = null) {
     won ? o.w++ : o.l++;
     if (other && other.toUpperCase() !== 'CPU') won ? o.cw++ : o.cll++;
     if (g.type === 'ccg') won ? o.tg[0]++ : o.tg[1]++;
+    if (rivalryOf(g)) won ? o.rv[0]++ : o.rv[1]++;
     if (g.forfeit) return;
     o.gp++; o.pf += my; o.pa += th;
     if (!g.neutral) { if (home) won ? o.hw++ : o.hl++; else won ? o.aw++ : o.al++; }
@@ -2990,6 +2993,7 @@ function coachCareerLine(name, season = null, upto = null) {
     rec: { v: pct(o.w, o.l), f: r2(o.w, o.l) }, vsc: { v: pct(o.cw, o.cll), f: r2(o.cw, o.cll) },
     home: { v: pct(o.hw, o.hl), f: r2(o.hw, o.hl) }, away: { v: pct(o.aw, o.al), f: r2(o.aw, o.al) }, close: { v: pct(o.cl[0], o.cl[1]), f: r2(o.cl[0], o.cl[1]) },
     tg: { v: o.tg[0] + o.tg[1] ? pct(o.tg[0], o.tg[1]) : null, f: o.tg[0] + o.tg[1] ? r2(o.tg[0], o.tg[1]) : '–' },
+    rv: { v: o.rv[0] + o.rv[1] ? pct(o.rv[0], o.rv[1]) : null, f: o.rv[0] + o.rv[1] ? r2(o.rv[0], o.rv[1]) : '–' },
     ppg: { v: o.gp ? o.pf / o.gp : null, f: o.gp ? (o.pf / o.gp).toFixed(1) : '–' }, papg: { v: o.gp ? o.pa / o.gp : null, f: o.gp ? (o.pa / o.gp).toFixed(1) : '–' },
     diff: { v: o.gp ? (o.pf - o.pa) / o.gp : null, f: o.gp ? ((o.pf - o.pa) / o.gp > 0 ? '+' : '') + ((o.pf - o.pa) / o.gp).toFixed(1) : '–' },
     big: { v: o.big, f: String(o.big) }, sho: { v: o.sho, f: String(o.sho) },
@@ -2998,7 +3002,7 @@ function coachCareerLine(name, season = null, upto = null) {
   };
 }
 const COACH_STATS = [
-  ['Results', [['rec', 'Overall record', 1], ['vsc', 'Vs league coaches', 1], ['home', 'Home', 1], ['away', 'Away', 1], ['close', 'One-score games', 1], ['tg', 'Title games', 1]]],
+  ['Results', [['rec', 'Overall record', 1], ['vsc', 'Vs league coaches', 1], ['home', 'Home', 1], ['away', 'Away', 1], ['close', 'One-score games', 1], ['rv', 'Rivalry games', 1], ['tg', 'Title games', 1]]],
   ['Scoring', [['ppg', 'Points / game', 1], ['papg', 'Allowed / game', -1], ['diff', 'Point diff / game', 1], ['big', 'Wins by 21+', 1], ['sho', 'Shutouts', 1]]],
   ['Betting', [['ats', 'Against the spread', 1], ['ou', 'Over / under', 0], ['fav', 'As favorite', 1], ['dog', 'As underdog', 1]]],
 ];
@@ -3564,6 +3568,8 @@ PAGES.game = function (id) {
   return `<p><a href="#schedule/${g.week}">← ${esc(gWeek(g))} schedule</a></p>
     <div class="card gp-head${isGotw || g.type === 'ccg' ? ' gotw' : ''}">${g.type === 'ccg' ? `<span class="ribbon">${champRibbon()}</span>` : isGotw ? '<span class="ribbon">★ Game of the Week</span>' : ''}
       <div class="muted small" style="text-transform:uppercase;letter-spacing:.8px;font-weight:800">Season ${seasonNum(s)} · ${g.type === 'ccg' ? 'League Championship' : g.type === 'bowl' ? esc(g.note || 'Bowl Season') : wkName(g.week, g.season)}${done ? ' · Final' : ''}${gameTags(g) ? ' · ' + gameTags(g) : ''}</div>
+      ${rivalryOf(g) ? (() => { const RR = rivalryRecords().coach, rec = side => { const c = done ? coachOf(g, side) : (isUserTeam(team(g[side])) ? team(g[side]).coach : ''), r = c && RR[c.toLowerCase()]; return c && c !== 'CPU' ? `${esc(c)} ${r ? r.w + '-' + r.l : '0-0'}` : ''; }, recs = [rec('away'), rec('home')].filter(Boolean), sr = rivalrySeries(g);
+        return `<div class="gp-rv"><b>${esc(rivalryOf(g) === 'Rivalry' ? 'Rivalry game' : rivalryOf(g))}</b>${sr ? ` · ${esc(sr)} in the league` : ' · First league meeting'}${recs.length ? `<span class="muted"> · Rivalry games: ${recs.join(' · ')}</span>` : ''}</div>`; })() : ''}
       <div class="gp-vs">${side(A, coachA, g.awayScore, !hw)}<div class="gp-at">${g.neutral ? 'vs' : '@'}</div>${side(H, coachH, g.homeScore, hw)}</div>
       ${ko.meta}
       ${l && !g.forfeit ? (done ? probBar(g, l, done) + finalLines(g, l, A, H) : `<div class="gp-odds"><div><span>Spread</span><b>${l.spread === 0 ? 'PK' : esc(fav.abbr || fav.name) + ' ' + fmtLine(-Math.abs(l.spread))}</b></div><div><span>Total</span><b>O/U ${l.total}</b></div>

@@ -2639,3 +2639,4 @@ table.carousel td:first-child,table.carousel th:first-child{position:sticky;left
 /* Rivalry games */
 .h2h.rvtag{background:rgba(214,64,52,.14);color:#e8604f;border:1px solid rgba(214,64,52,.5);font-size:11px;font-weight:800;margin-left:4px}
 .bugtag.rv{color:#ff7a66}
+.gp-rv{text-align:center;font-size:13px;margin:6px 0 2px}.gp-rv b{color:#ff7a66;letter-spacing:.3px}

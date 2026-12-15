@@ -492,6 +492,30 @@ export const RIVALRIES = [["michigan", "ohio-state", "The Game"], ["alabama", "a
 const _RV = {}; RIVALRIES.forEach(([a, b, n]) => { _RV[a + '|' + b] = _RV[b + '|' + a] = n; });
 export const rivalryName = (a, b) => _RV[a + '|' + b] || '';
 export const rivalryOf = g => !g || (g.type || 'reg') !== 'reg' ? '' : (g.rvName || rivalryName(g.home, g.away) || (g.rv ? 'Rivalry' : ''));
+// Rivalry results across every season: by coach (who coached each side that day) and by series (the two programs).
+// coach: lowercased name → { name, w, l, by: { '<rivalry>|<opponent team>': { name, opp, w, l, last } } }
+// series: '<team a>|<team b>' (sorted) → { name, a, b, wins: { team: n }, games: [newest first] }
+let _rrKey = null; let _rr = null;
+export const rivalryRecords = () => {
+  const k = D.games.length + ':' + D.games.filter(played).length; if (_rr && _rrKey === k) return _rr;
+  const coach = {}, series = {};
+  D.games.filter(g => played(g) && rivalryOf(g)).sort((x, y) => x.season - y.season || x.week - y.week).forEach(g => {
+    const n = rivalryOf(g), hw = +g.homeScore > +g.awayScore, pk = [g.home, g.away].sort().join('|');
+    const S = series[pk] || (series[pk] = { name: n, a: pk.split('|')[0], b: pk.split('|')[1], wins: {}, games: [] });
+    S.name = n; S.wins[hw ? g.home : g.away] = (S.wins[hw ? g.home : g.away] || 0) + 1; S.games.unshift(g);
+    [['home', hw], ['away', !hw]].forEach(([side, won]) => { const c = coachOf(g, side); if (!c || c === 'CPU') return;
+      const C = coach[c.toLowerCase()] || (coach[c.toLowerCase()] = { name: c, w: 0, l: 0, by: {} }), opp = side === 'home' ? g.away : g.home;
+      won ? C.w++ : C.l++; const B = C.by[n + '|' + opp] || (C.by[n + '|' + opp] = { name: n, opp, w: 0, l: 0, last: null }); won ? B.w++ : B.l++; B.last = g; }); });
+  _rrKey = k; _rr = { coach, series }; return _rr;
+};
+// "Michigan leads 3-2", "Series tied 1-1" or "" (never met), for the two programs of a game, from finals before it.
+export const rivalrySeries = g => {
+  const pk = [g.home, g.away].sort().join('|'), S = rivalryRecords().series[pk]; if (!S) return '';
+  const prior = S.games.filter(x => x.id !== g.id && (x.season < g.season || (x.season === g.season && x.week < g.week) || !played(g)));
+  if (!prior.length) return '';
+  const w = t => prior.filter(x => (+x.homeScore > +x.awayScore ? x.home : x.away) === t).length, wa = w(g.home), wb = w(g.away);
+  return wa === wb ? `Series tied ${wa}-${wb}` : `${team(wa > wb ? g.home : g.away).name} leads ${Math.max(wa, wb)}-${Math.min(wa, wb)}`;
+};
 export const coachOf = (g, side) => canonCoach(g[side + 'Coach'] || (pastSeason(g.season) ? seasonCoaches(g.season)[g[side]] : team(g[side]).coach) || 'CPU');
 // A game between two coaches (no CPU team on either side). Only these get betting lines and accolades.
 export const isUU = g => !!g && coachOf(g, 'home') !== 'CPU' && coachOf(g, 'away') !== 'CPU';
