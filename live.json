@@ -1,5 +1,15 @@
 {
- "live": false,
+ "live": true,
+ "videoId": "OmB-h9jDlRA",
+ "url": "https://www.youtube.com/watch?v=OmB-h9jDlRA",
+ "title": "OEC CFB League S1, W0, NEB (0-0) @ SC (0-0)",
+ "streams": [
+  {
+   "videoId": "OmB-h9jDlRA",
+   "url": "https://www.youtube.com/watch?v=OmB-h9jDlRA",
+   "title": "OEC CFB League S1, W0, NEB (0-0) @ SC (0-0)"
+  }
+ ],
  "notified": "mkCaSCKTYpg",
  "notifiedIds": [
   "NlaNi9fIxcY",
@@ -12,5 +22,6 @@
   "t51BErCkMMA",
   "MYNu4PFqqFE",
   "mkCaSCKTYpg"
- ]
+ ],
+ "checkedAt": 1797452296538
 }
