@@ -138,9 +138,12 @@ async function startListeners() {
   await first[0];
   const season = liveSeason = D.league.season;
   liveDraft = D.league.draft?.season ?? null;
-  // Team draft picks (restart only): read only while a draft is set up.
-  if (liveDraft != null) watch(fs.query(fs.collection(db, 'draft'), fs.where('season', '==', liveDraft)), s => { D.draft = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(live1); }, 'draft');
+  // Team draft picks (restart only): read only while a draft is running or its season isn't published yet. A finished
+  // draft's board is read once, on demand, when someone opens it (loadDraftOnce).
+  const draftLive = liveDraft != null && (D.league.draft.status !== 'done' || season < liveDraft);
+  if (draftLive) watch(fs.query(fs.collection(db, 'draft'), fs.where('season', '==', liveDraft)), s => { D.draft = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(live1); }, 'draft');
   else D.draft = [];
+  D.draftLoaded = draftLive;
   watch(fs.doc(db, 'meta', 'recruiting'), s => { D.recruiting = s.exists() ? s.data() : { class: '', rows: [] }; }, 'recruiting');
   let snap = null;
   DIAG.step = 'season.json';
@@ -314,11 +317,17 @@ export function pickFacts(id, season = D.league.season) {
 // Screenshot imports (Commissioner Tools): the commissioner's uploaded pictures and what the bot read from them.
 // Only he can read them (firestore.rules); they never go into season.json. Calls back with the list on every change.
 let _impUnsub = null;
+export async function loadDraftOnce() {
+  if (DEMO || D.draftLoaded || !D.league.draft) { D.draftLoaded = true; return D.draft || []; }
+  D.draftLoaded = true; const { fs, db } = await fbInit();
+  const q = await fs.getDocs(fs.query(fs.collection(db, 'draft'), fs.where('season', '==', D.league.draft.season)));
+  D.draft = q.docs.map(d => ({ ...d.data(), id: d.id })).filter(live1); clearCache(); return D.draft;
+}
 export async function watchImports(cb) {
   if (DEMO) { D.imports = D.imports || []; cb(D.imports); return () => {}; }
   const { fs, db } = await fbInit();
   if (_impUnsub) _impUnsub();
-  _impUnsub = fs.onSnapshot(fs.collection(db, 'imports'), snap => { D.imports = snap.docs.map(d => ({ ...d.data(), id: d.id })); cb(D.imports); }, err => console.error('imports', err));
+  _impUnsub = fs.onSnapshot(fs.query(fs.collection(db, 'imports'), fs.where('season', '==', D.league.season)), snap => { D.imports = snap.docs.map(d => ({ ...d.data(), id: d.id })); cb(D.imports); }, err => console.error('imports', err));
   return _impUnsub;
 }
 export async function loadBallots(all) {
@@ -1768,13 +1777,16 @@ export function lineKeys(l) {
   return { o, v };
 }
 // Post lines for every unplayed game from `week` on (current + future weeks), plus League Champion futures.
+// JSON with sorted keys: the database hands maps back in its own key order, so a plain compare always differs.
+export const stableJSON = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x);
 export function boardOps(week, season = D.league.season) {
   const L = D.league;
   const ops = D.games.filter(g => g.season === season && g.week >= week && !played(g) && (!tiered(season) || isUU(g))).map(g => {
     const l = freshLine(g), data = { lines: l && { ...l, ...lineKeys(l), alt: altWanted(g, week) ? altLadder(l) : null } }, h = histPoint(g, l);
     if (h) data.hist = h;
+    if (!h && stableJSON(data.lines) === stableJSON(g.lines)) return null;   // unchanged: no write, so no re-read on every open page
     return { op: 'set', col: 'games', id: g.id, data };
-  });
+  }).filter(Boolean);
   if (season === L.season && week === L.week && L.phase === PHASES.REG) ops.push({ op: 'set', col: 'meta', id: 'league', data: { futures: futuresSnapshot(), winTotals: winTotalsSnapshot(), ...(tiered() ? { tierFutures: tierFuturesSnapshot() } : {}) } });
   return ops;
 }

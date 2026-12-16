@@ -1,6 +1,6 @@
 name: League notifications
-# Runs every 5 minutes, at :03, :08, :13 … (off the :00/:05 marks, when GitHub is busiest and delays scheduled jobs
-# the most). GitHub can still run late; the commissioner can start it right away with "Run workflow" (Send now in
+# Runs every 10 minutes, at :03, :13, :23 … (off the :00/:05 marks, when GitHub is busiest and delays scheduled jobs
+# the most). It was every 5 minutes; 10 halves the bot's database reads (Dec 16, 2026, after the free daily limit ran out). GitHub can still run late; the commissioner can start it right away with "Run workflow" (Send now in
 # Commissioner Tools):
 #   - Sends free phone notifications through Firebase Cloud Messaging when the FIREBASE_SERVICE_ACCOUNT secret is
 #     set: league advances, commissioner news, kickoff reminders and kickoff invites. Device tokens are only read
@@ -14,7 +14,7 @@ name: League notifications
 # A typical run reads about 4 documents; more only when something actually happened.
 on:
   schedule:
-    - cron: '3-58/5 * * * *'
+    - cron: '3-53/10 * * * *'
   workflow_dispatch:
     inputs:
       card:
@@ -108,8 +108,16 @@ jobs:
           rng = lambda op, v: {'fieldFilter': {'field': {'fieldPath': 'time'}, 'op': op, 'value': {'integerValue': str(int(v))}}}
           body = {'structuredQuery': {'from': [{'collectionId': 'invites'}], 'where': {'compositeFilter': {'op': 'AND', 'filters': [rng('GREATER_THAN', now), rng('LESS_THAN_OR_EQUAL', now + 45 * 60e3)]}}}}
           req = urllib.request.Request(f'{base}:runQuery?key={key}', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
-          with urllib.request.urlopen(req, timeout=30) as r:
-              rows = json.load(r)
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  rows = json.load(r)
+          except urllib.error.HTTPError as e:
+              # 429 = the database's free daily limit is used up (Spark plan: it resets at midnight Pacific, 2 AM
+              # Central). Nothing can be read or sent until then, so end quietly instead of failing every 5 minutes.
+              if e.code == 429:
+                  print('Firestore says 429 Too Many Requests: the free daily read limit is used up. It resets at midnight Pacific (2 AM Central); skipping this run.')
+                  raise SystemExit(0)
+              raise
           invites = []
           for row in rows:
               x = row.get('document')
@@ -246,21 +254,23 @@ jobs:
 
           # ---------------- Current-season snapshot (season.json) ----------------
           # Visitors load this file (free, from GitHub) and only read documents changed since it was made.
-          # Each run asks the database how many documents changed since (1 read per collection); the file is
-          # rebuilt once 25+ changed, or any changed and it's 6+ hours old, or the season rolled over.
+          # Each run reads only the documents changed since the file was made (1 read per collection when nothing changed)
+          # and merges them in, so visitors' "changed since" reads stay tiny. A full rebuild happens when the season rolls
+          # over or every 12 hours (to drop anything a merge can't see).
           SNAPC = ['games', 'wagers', 'gotw', 'invites', 'teams', 'users', 'history', 'challenges']
           SEASONALC = {'games', 'wagers', 'gotw', 'invites', 'challenges'}
           def iso(ms): return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(ms / 1000)) + 'Z'
           def post(url, body):
               rq = urllib.request.Request(f'{url}?key={key}', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
               with urllib.request.urlopen(rq, timeout=60) as r: return json.load(r)
-          def changed_since(col, T):
-              res = post(f'{base}:runAggregationQuery', {'structuredAggregationQuery': {'aggregations': [{'alias': 'n', 'count': {}}],
-                  'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(T)}}}}}})
+          def docs_since(col, T):
+              res = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(T)}}}}})
+              out = []
               for row in res:
-                  f = (row.get('result') or {}).get('aggregateFields', {}).get('n')
-                  if f: return int(f.get('integerValue', 0))
-              return 0
+                  x = row.get('document')
+                  if not x: continue
+                  f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
+              return out
           def season_docs(col, cur):
               res = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': col}], 'where': {'fieldFilter': {'field': {'fieldPath': 'season'}, 'op': 'GREATER_THAN_OR_EQUAL' if col == 'games' else 'EQUAL', 'value': {'integerValue': str(cur)}}}}})   # games: next season's schedule too
               out = []
@@ -269,35 +279,48 @@ jobs:
                   if not x: continue
                   f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; out.append(f)
               return out
+          def in_snap(c, d, cur):
+              if d.get('deleted'): return False
+              if c not in SEASONALC: return True
+              se = int(d.get('season') or 0)
+              return se >= cur if c == 'games' else se == cur
           try:
               cur = int(LG.get('season') or 0)
               try: snapf = json.load(open('season.json'))
               except Exception: snapf = {}
-              rebuild = not snapf or snapf.get('season') != cur or not snapf.get('T')
-              # Live updates never wait on this file (visitors read changes directly), so checking the change
-              # counts about every 30 minutes is plenty.
-              if not rebuild and int(now / 60e3) % 30 >= 10: print('season.json: not checking this run')
-              elif not rebuild:
-                  n = sum(changed_since(c, snapf['T']) for c in SNAPC)
-                  rebuild = n >= 25 or (n > 0 and now - snapf.get('generatedAt', 0) > 6 * 3600e3)
-                  print(f'season.json: {n} documents changed since it was built')
-              if rebuild and cur and snapf.get('T'):
-                  # Edits to past-season games or bets (a broadcast linked to an old game, a fixed score) only reach
-                  # visitors through the "changed since" listeners until the archive is rebuilt. Moving the snapshot
-                  # time forward would drop them, so put them in archive.json first.
-                  try:
-                      old_past = 0
-                      for c in ('games', 'wagers', 'challenges'):
-                          res = post(f'{base}:runQuery', {'structuredQuery': {'from': [{'collectionId': c}], 'where': {'fieldFilter': {'field': {'fieldPath': 'upd'}, 'op': 'GREATER_THAN', 'value': {'timestampValue': iso(snapf['T'])}}}}})
-                          old_past += sum(1 for row in res if row.get('document') and int(val(row['document'].get('fields', {}).get('season', {'integerValue': '0'})) or 0) < cur)
+              full = not snapf or snapf.get('season') != cur or not snapf.get('T') or now - (snapf.get('fullAt') or snapf.get('generatedAt') or 0) > 12 * 3600e3
+              if not full and cur:
+                  ch = {c: docs_since(c, snapf['T']) for c in SNAPC}
+                  n = sum(len(v) for v in ch.values())
+                  print(f'season.json: {n} documents changed since it was made')
+                  if n:
+                      # Edits to past-season games or bets only reach visitors through the "changed since" listeners until
+                      # the archive is rebuilt; moving the snapshot time forward would drop them, so rebuild the archive first.
+                      old_past = sum(1 for c in ('games', 'wagers', 'challenges') for d in ch[c] if int(d.get('season') or 0) < cur)
                       if old_past:
                           print(f'archive: {old_past} past-season change(s) since the last snapshot; rebuilding')
-                          rebuild_archive()
-                  except Exception as e:
-                      print('archive refresh skipped:', repr(e)[:200])
-              if rebuild and cur:
-                  T = int(now - 5 * 60e3)   # small overlap so nothing written during the build is missed
-                  out = {'season': cur, 'firstSeason': int(LG.get('firstSeason') or 0) or None, 'T': T, 'generatedAt': int(now)}
+                          try: rebuild_archive()
+                          except Exception as e: print('archive refresh skipped:', repr(e)[:200])
+                      for c in SNAPC:
+                          byid = {d['id']: d for d in snapf.get(c) or []}
+                          for d in ch[c]:
+                              if in_snap(c, d, cur): byid[d['id']] = slim({k: v for k, v in d.items() if k != 'upd'})
+                              else: byid.pop(d['id'], None)
+                          snapf[c] = sorted(byid.values(), key=lambda d: d['id'])
+                      snapf['T'] = int(now - 5 * 60e3); snapf['generatedAt'] = int(now)   # small overlap: nothing written meanwhile is missed
+                      json.dump(snapf, open('season.json', 'w'), separators=(',', ':'))
+                      print('season.json merged: ' + ', '.join(f'{c} {len(snapf[c])}' for c in SNAPC))
+              elif cur:
+                  if snapf.get('T') and snapf.get('season') == cur:
+                      try:
+                          old_past = sum(1 for c in ('games', 'wagers', 'challenges') for d in docs_since(c, snapf['T']) if int(d.get('season') or 0) < cur)
+                          if old_past:
+                              print(f'archive: {old_past} past-season change(s) since the last snapshot; rebuilding')
+                              rebuild_archive()
+                      except Exception as e:
+                          print('archive refresh skipped:', repr(e)[:200])
+                  T = int(now - 5 * 60e3)
+                  out = {'season': cur, 'firstSeason': int(LG.get('firstSeason') or 0) or None, 'T': T, 'generatedAt': int(now), 'fullAt': int(now)}
                   for c in SNAPC:
                       rows = season_docs(c, cur) if c in SEASONALC else docs(c)
                       out[c] = sorted((slim({k: v for k, v in d.items() if k != 'upd'}) for d in rows if not d.get('deleted')), key=lambda d: d['id'])

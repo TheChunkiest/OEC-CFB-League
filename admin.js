@@ -5,8 +5,8 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=182';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
+} from './core.js?v=183';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -96,7 +96,7 @@ let accT = 0; const queueAccSnap = () => { clearTimeout(accT); accT = setTimeout
 async function syncAccSnap() {
   try { if (!L().passStart) await put('meta', 'league', { passStart: L().season }, true);   // first run: the pass starts this season
     const snap = accSnapshot(L().season), old = L().accSnap, rec = recSnapshot();
-    if (JSON.stringify(old) !== JSON.stringify(snap) || JSON.stringify(L().recSnap) !== JSON.stringify(rec)) await put('meta', 'league', { accSnap: snap, recSnap: rec }, true); } catch (e) { console.warn('accolades snapshot', e); }
+    if (stableJSON(old) !== stableJSON(snap) || stableJSON(L().recSnap) !== stableJSON(rec)) await put('meta', 'league', { accSnap: snap, recSnap: rec }, true); } catch (e) { console.warn('accolades snapshot', e); }
 }
 function statusBar() {
   const lg = L(), p = projectedAdvance(), ext = lg.advExt || 0, clock = lg.phase === PHASES.REG || lg.phase === PHASES.CCG;
