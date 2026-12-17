@@ -39,6 +39,8 @@ jobs:
       DISCORD_DRAFT: ${{ secrets.DISCORD_DRAFT }}
       DISCORD_X: ${{ secrets.DISCORD_X }}
       DISCORD_RECAPS: ${{ secrets.DISCORD_RECAPS }}
+      # Game Times thread (or channel): "Chunky vs Kahuna 6:30pm Wed" becomes a kickoff for the commissioner to post.
+      DISCORD_SCHED: ${{ secrets.DISCORD_SCHED }}
       CARD: ${{ github.event.inputs.card }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     timeout-minutes: 8
@@ -125,6 +127,9 @@ jobs:
               f = {k: val(v) for k, v in x.get('fields', {}).items()}; f['id'] = x['name'].rsplit('/', 1)[1]; invites.append(f)
           first = 2026
           teams = {}
+          # Team names come from season.json first (no database read); CPU teams with no team doc use programs.js.
+          try: SNAPT = {t['id']: t for t in (json.load(open('season.json')).get('teams') or []) if t.get('id')}
+          except Exception: SNAPT = None
 
           # Latest accepted invite per game = its kickoff.
           kick = {}
@@ -148,7 +153,7 @@ jobs:
                   if _a: PALIAS.setdefault(_a.group(1).lower(), _id)
           def tname(tid):
               if str(tid or '').startswith('fcs-'): return fcs_name(tid)
-              if tid not in teams: teams[tid] = one(f'teams/{tid}')
+              if tid not in teams: teams[tid] = (SNAPT.get(tid) or ({} if tid in PROGN else one(f'teams/{tid}'))) if SNAPT is not None else one(f'teams/{tid}')
               if not teams.get(tid) and tid in PROGN: teams[tid] = dict(PROGN[tid])
               return (teams.get(tid) or {}).get('name') or tid
           def coach_of(g, side):
@@ -365,7 +370,7 @@ jobs:
               advkey = f"{lg.get('season')}|{lg.get('week')}|{lg.get('phase')}" + ('|pre' if lg.get('pre') else '')
               ann = (lg.get('announce') or {})
               link = site or './index.html'
-              def ab(tid): t = teams.get(tid) or one(f'teams/{tid}'); teams[tid] = t; return (t or {}).get('abbr') or tname(tid)
+              def ab(tid): tname(tid); return (teams.get(tid) or {}).get('abbr') or (PROGN.get(tid) or {}).get('abbr') or tname(tid)
               def uid_of(tid): tname(tid); return (teams.get(tid) or {}).get('uid')
 
               devices = None
@@ -431,6 +436,7 @@ jobs:
               DX = os.environ.get('DISCORD_X', '').strip() or DFEED
               DREC = os.environ.get('DISCORD_RECAPS', '').strip() or DFEED
               DDRAFT = os.environ.get('DISCORD_DRAFT', '').strip()
+              DSCHED = os.environ.get('DISCORD_SCHED', '').strip()
               def dcall(path, body=None, method=None, tries=2):
                   rq = urllib.request.Request('https://discord.com/api/v10' + path, data=json.dumps(body).encode() if body is not None else None, method=method,
                       headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
@@ -2355,6 +2361,100 @@ jobs:
                                            link.replace('index.html', '') + 'admin.html#rep', uids=commish, tag='rep' + g['id'], default=True)
                     except urllib.error.HTTPError as e: print('discord results skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('discord results skipped:', repr(e)[:200])
+                # Game Times thread: a coach posts an agreed kickoff ("Chunky vs Kahuna 6:30pm Wed", "PUR @ UNC 8 pm
+                # tomorrow", "Michigan vs Ohio State Sat 7:30 ET"). The bot matches the two teams (or coaches) to their open game,
+                # reads the time as Central unless another zone is named, saves it on the game as kickReq and tells the
+                # commissioners. The commissioner posts it with one tap on the Commissioner page. ✅ = read, ❓ = couldn't match.
+                # Games come from season.json (no database reads); one read-free Discord call when nothing was posted.
+                if DTOK and DSCHED:
+                    try:
+                        from zoneinfo import ZoneInfo
+                        import datetime as dtm
+                        CT = ZoneInfo('America/Chicago')
+                        last = st.get('schLast')
+                        if not last:   # first run: start from the newest message
+                            m0 = dcall(f'/channels/{DSCHED}/messages?limit=1') or []
+                            st['schLast'] = m0[0]['id'] if m0 else '0'
+                        else:
+                            raw = sorted(dcall(f'/channels/{DSCHED}/messages?after={last}&limit=50') or [], key=lambda m: int(m['id']))
+                            if raw: st['schLast'] = raw[-1]['id']
+                            msgs = [m for m in raw if not (m.get('author') or {}).get('bot')]
+                            if msgs:
+                                se = int(lg.get('season') or 0)
+                                try: gs = [g for g in (json.load(open('season.json')).get('games') or []) if not g.get('deleted') and g.get('homeScore') is None and int(g.get('season') or 0) == se]
+                                except Exception: gs = [g for g in query('games', 'season', 'EQUAL', se) if not g.get('deleted') and g.get('homeScore') is None]
+                                norm = lambda x: re.sub(r'[^a-z0-9]', '', str(x or '').lower())
+                                keys = {}
+                                for g in gs:
+                                    for tid in (g.get('home'), g.get('away')):
+                                        if tid in keys or not tid: continue
+                                        tname(tid); t = teams.get(tid) or {}
+                                        keys[tid] = {k for k in (norm(t.get('abbr')), norm(t.get('name')), norm(tid), norm(t.get('coach'))) if k and k != 'cpu'}
+                                        keys[tid] |= {norm(k) for k, v in PALIAS.items() if v == tid and len(norm(k)) >= 2}
+                                        hc = g.get('homeCoach') if g.get('home') == tid else g.get('awayCoach')
+                                        if hc and norm(hc) != 'cpu': keys[tid].add(norm(hc))
+                                def who(name):
+                                    n = norm(re.sub(r'(?i)\b(coach|the)\b', '', name))
+                                    if len(n) < 2: return None
+                                    hit = [t for t, ks in keys.items() if n in ks]
+                                    if len(hit) != 1: hit = [t for t, ks in keys.items() if len(n) >= 3 and any(k.startswith(n) for k in ks)]
+                                    return hit[0] if len(hit) == 1 else None
+                                DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+                                TZO = {'et': 1, 'est': 1, 'edt': 1, 'eastern': 1, 'mt': -1, 'mst': -1, 'mdt': -1, 'mountain': -1, 'pt': -2, 'pst': -2, 'pdt': -2, 'pacific': -2}
+                                TM = re.compile(r'\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|a|p)?\s*(ct|cst|cdt|central|et|est|edt|eastern|mt|mst|mdt|mountain|pt|pst|pdt|pacific)?\b', re.I)
+                                DY = re.compile(r'\b(today|tonight|tomorrow|tmrw|tmr|mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun)[a-z]*\b|\b(\d{1,2})/(\d{1,2})\b', re.I)
+                                VS = re.compile(r'\s+(?:vs\.?|v\.?|versus|@|at)\s+|\s*@\s*', re.I)
+                                def when(line):
+                                    d = DY.search(line)
+                                    times = [t for t in TM.finditer(line) if not (d and d.group(2) and t.start() >= d.start() and t.end() <= d.end())]
+                                    t = next((t for t in times if t.group(2) or t.group(3) or t.group(4)), None) or (times[-1] if times else None)
+                                    if not t or not d: return None, None
+                                    hh, mm = int(t.group(1)), int(t.group(2) or 0)
+                                    ap = (t.group(3) or '').lower()[:1]
+                                    if hh > 23 or mm > 59: return None, None
+                                    if ap == 'p' and hh < 12: hh += 12
+                                    elif ap == 'a' and hh == 12: hh = 0
+                                    elif not ap and 1 <= hh <= 11: hh += 12   # "6:30" with no am/pm: games are in the evening
+                                    hh -= TZO.get((t.group(4) or '').lower(), 0)   # a time given in another zone, moved to Central
+                                    nowc = dtm.datetime.now(CT); base_d = nowc.date()
+                                    w = (d.group(1) or '').lower()
+                                    if d.group(2): day = dtm.date(base_d.year + (1 if int(d.group(2)) < base_d.month - 6 else 0), int(d.group(2)), int(d.group(3)))
+                                    elif w in ('today', 'tonight'): day = base_d
+                                    elif w.startswith('tom') or w in ('tmrw', 'tmr'): day = base_d + dtm.timedelta(days=1)
+                                    else: day = base_d + dtm.timedelta(days=(DAYS.index(w[:3]) - base_d.weekday()) % 7)
+                                    dt = dtm.datetime(day.year, day.month, day.day, tzinfo=CT) + dtm.timedelta(hours=hh, minutes=mm)
+                                    if dt < nowc - dtm.timedelta(minutes=30) and not d.group(2) and w not in ('today', 'tonight'): dt += dtm.timedelta(days=7)   # a day name that's already past this week = next week
+                                    names = line[:min(t.start(), d.start())]
+                                    return int(dt.timestamp() * 1000), names
+                                commish = None
+                                for m in msgs:
+                                    ok, unsure = [], False
+                                    for line in (m.get('content') or '').splitlines():
+                                        if not line.strip(): continue
+                                        at, names = when(line)
+                                        parts = [p for p in VS.split(names or '') if p.strip()] if at else []
+                                        if len(parts) < 2:
+                                            if at or VS.search(line): unsure = True
+                                            continue
+                                        t1, t2 = who(parts[0]), who(parts[-1])
+                                        mine = sorted([g for g in gs if t1 and t2 and {g.get('home'), g.get('away')} == {t1, t2}], key=lambda g: abs(int(g.get('week') or 0) - int(lg.get('week') or 0)))
+                                        g = mine[0] if mine else None
+                                        if not g: unsure = True; continue
+                                        au = m.get('author') or {}; by = au.get('global_name') or au.get('username') or ''
+                                        call(f"{base}/games/{g['id']}?updateMask.fieldPaths=kickReq&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'kickReq': {'mapValue': {'fields': {
+                                            'at': {'integerValue': str(at)}, 'by': {'stringValue': by[:40]}, 'msg': {'stringValue': m['id']}, 'ts': {'integerValue': str(int(now))}, 'text': {'stringValue': line.strip()[:120]}}}}}}, method='PATCH')
+                                        ok.append((g, at, by))
+                                    for emo in (['✅'] if ok else []) + (['❓'] if unsure else []):
+                                        try: dcall(f"/channels/{DSCHED}/messages/{m['id']}/reactions/{urllib.parse.quote(emo)}/@me", method='PUT'); time.sleep(0.4)
+                                        except Exception as e: print('discord reaction failed', repr(e)[:150])
+                                    for g, at, by in ok:
+                                        if commish is None: commish = {u['id'] for u in docs_auth('users') if u.get('role') == 'commish'}
+                                        wtxt = dtm.datetime.fromtimestamp(at / 1000, CT).strftime('%a %b %-d, %-I:%M %p CT')
+                                        to('reports', f"🕗 Kickoff time to post: {ab(g.get('away'))} @ {ab(g.get('home'))}", f"{wtxt}" + (f', from {by}' if by else '') + '. Tap to post it.',
+                                           link.replace('index.html', '') + 'admin.html#rep', uids=commish, tag='ko' + g['id'], default=True)
+                                        print('kickoff request:', g['id'], wtxt)
+                    except urllib.error.HTTPError as e: print('discord game times skipped:', e.code, e.read().decode(errors='ignore')[:200])
+                    except Exception as e: print('discord game times skipped:', repr(e)[:200])
                 # Scores coaches reported on the hub (the "Report the final" box on their game page): the commissioner hears
                 # about each new one once, like a score posted in the Discord results thread. One small read per run.
                 try:

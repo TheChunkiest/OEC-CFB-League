@@ -6,7 +6,7 @@ import {
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=183';
+} from './core.js?v=184';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -507,6 +507,15 @@ document.addEventListener('input', e => {
 // Reported scores to confirm, earlier games missing a result, AI write-ups to review, finals with no broadcast linked,
 // and two-part broadcasts that may need a restart note. Each row has its one-tap action or a link to where it's done.
 let AIJ = null, aiLoading = false;
+// Close any open invites for a game, then record the agreed time as an accepted invite (that's what the site reads).
+function kickOps(g, time) {
+  const now = Date.now(), H = team(g.home), A = team(g.away);
+  const ops = D.invites.filter(i => i.gameId === g.id && (i.status === 'pending' || i.status === 'accepted'))
+    .map(i => ({ op: 'set', col: 'invites', id: i.id, data: { status: i.status === 'accepted' ? 'cancelled' : 'declined', respondedAt: now - 1, quiet: true } }));
+  ops.push({ op: 'set', col: 'invites', id: newId(), merge: false, data: { gameId: g.id, season: g.season, week: g.week, from: auth.user?.uid || '', to: '', fromName: 'Commissioner', toName: '',
+    homeUid: H.uid || '', awayUid: A.uid || '', times: [time], time, status: 'accepted', byCommish: true, ts: now, respondedAt: now } });
+  return ops;
+}
 function inboxItems() {
   const lg = L(), s = lg.season, G = D.games.filter(g => g.season === s && !g.deleted), out = [];
   const ab = id => esc(team(id).abbr || team(id).name), lbl = g => `${ab(g.away)} @ ${ab(g.home)}`;
@@ -515,6 +524,11 @@ function inboxItems() {
     out.push({ k: `rep-${g.id}-${r.at || 0}`, ic: r.src === 'site' ? '📝' : '💬', t: `${lbl(g)}: ${r.ff ? `${ab(g[r.ff])} force win` : `${ab(g.away)} ${esc(r.a)}, ${ab(g.home)} ${esc(r.h)}`}`,
       sub: `Reported${r.by ? ' by ' + esc(r.by) : ''} ${r.src === 'site' ? 'on the hub' : 'in Discord'} · ${esc(wkShort(g.week, g.season))}`,
       act: `<button class="sm gold" data-act="confirmReport" data-g="${esc(g.id)}">✓ Confirm</button><button class="sm ghost" data-act="dropReport" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button>` }); });
+  // Kickoff times posted in the Discord Game Times thread, waiting for a commissioner to post them.
+  G.filter(g => !played(g) && g.kickReq && g.kickReq.at).forEach(g => { const r = g.kickReq, cur = kickoffOf(g);
+    out.push({ k: `ko-${g.id}-${r.ts || r.at}`, ic: '🕗', t: `${lbl(g)}: ${esc(fmtKick(+r.at))}`,
+      sub: `Kickoff time posted${r.by ? ' by ' + esc(r.by) : ''} in Discord · ${esc(wkShort(g.week, g.season))}${cur ? ` · replaces ${esc(fmtKick(cur))}` : ''}${r.text ? ` · “${esc(r.text)}”` : ''}`,
+      act: `<button class="sm gold" data-act="postKick" data-g="${esc(g.id)}">✓ Post time</button><button class="sm ghost" data-act="dropKick" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button>` }); });
   if (lg.phase === PHASES.REG) {
     const late = G.filter(g => (g.type || 'reg') === 'reg' && g.week < lg.week && !played(g) && !hasReport(g));
     if (late.length) out.push({ k: 'late-' + ikey(late.map(g => g.id)), ic: '⚠️', t: `${late.length} earlier game${late.length === 1 ? '' : 's'} still need${late.length === 1 ? 's' : ''} a result`, sub: late.slice(0, 4).map(g => `${esc(wkShort(g.week, g.season))} ${lbl(g)}`).join(' · '), act: '<span class="muted small">Enter below ↓</span>' });
@@ -544,7 +558,7 @@ function inboxCard() {
   const { all, shown: it } = inboxShown(), nHid = all.length - it.length;
   const restore = nHid ? `<a href="javascript:void 0" class="small inbox-rs" data-act="inboxRestore">Show ${nHid} cleared</a>` : '';
   return `<div id="inbox">${it.length ? `<div class="card inbox"><div class="inbox-top"><h3 style="margin:0 0 4px">📥 Needs you <span class="inbox-n">${it.length}</span></h3>${it.length > 1 ? '<button class="sm ghost" data-act="inboxClear">Clear all</button>' : ''}</div>${it.map(x => `<div class="mom-row"><span class="inbox-ic">${x.ic}</span><div class="small"><b>${x.t}</b><div class="muted">${x.sub}</div></div><span class="row inbox-act">${x.act}${x.k.startsWith('rep-') ? '' : `<button class="sm ghost" data-act="inboxHide" data-k="${esc(x.k)}" aria-label="Clear this" title="Clear this">✕</button>`}</span></div>`).join('')}${restore ? `<div style="margin-top:6px">${restore}</div>` : ''}</div>`
-    : `<div class="card inbox inbox-clear"><span>✅</span> <b>Nothing needs you right now.</b> <span class="muted small">Reported scores, player ratings to check and missing broadcasts show up here.</span>${restore ? ' ' + restore : ''}</div>`}</div>`;
+    : `<div class="card inbox inbox-clear"><span>✅</span> <b>Nothing needs you right now.</b> <span class="muted small">Reported scores, kickoff times from Discord, player ratings to check and missing broadcasts show up here.</span>${restore ? ' ' + restore : ''}</div>`}</div>`;
 }
 // Async loads (ai.json, videos.json) refresh just the inbox and the tab count, so nothing typed below gets wiped.
 // Each advance makes the coach-checked ratings final (as if the commissioner marked them checked), so the inbox only
@@ -1442,14 +1456,16 @@ const ACT = {
     const g = D.games.find(x => x.id === t.dataset.g), day = $(`[data-kday="${g.id}"]`)?.value, w = $(`[data-kwin="${g.id}"]`)?.value, clock = $(`[data-kclock="${g.id}"]`)?.value;
     if (!day) return alert('Pick a day first.');
     if (w === 'exact' && !clock) return alert('Pick the exact time, or choose a time of day instead.');
-    const time = w === 'exact' ? new Date(`${day}T${clock}:00`).getTime() : windowTs(day, w), now = Date.now(), H = team(g.home), A = team(g.away);
-    // Close any open invites for this game, then record the agreed time as an accepted invite (that's what the site reads).
-    const ops = D.invites.filter(i => i.gameId === g.id && (i.status === 'pending' || i.status === 'accepted'))
-      .map(i => ({ op: 'set', col: 'invites', id: i.id, data: { status: i.status === 'accepted' ? 'cancelled' : 'declined', respondedAt: now - 1, quiet: true } }));
-    ops.push({ op: 'set', col: 'invites', id: newId(), merge: false, data: { gameId: g.id, season: g.season, week: g.week, from: auth.user?.uid || '', to: '', fromName: 'Commissioner', toName: '',
-      homeUid: H.uid || '', awayUid: A.uid || '', times: [time], time, status: 'accepted', byCommish: true, ts: now, respondedAt: now } });
-    await batch(ops); stay(`Kickoff set: ${team(g.away).abbr} @ ${team(g.home).abbr}, ${fmtKick(time)}. Both coaches get a notification.`);
+    const time = w === 'exact' ? new Date(`${day}T${clock}:00`).getTime() : windowTs(day, w);
+    await batch(kickOps(g, time)); stay(`Kickoff set: ${team(g.away).abbr} @ ${team(g.home).abbr}, ${fmtKick(time)}. Both coaches get a notification.`);
   },
+  // A time posted in the Discord Game Times thread (game.kickReq): post it as the kickoff, or dismiss it.
+  async postKick(t) {
+    const g = D.games.find(x => x.id === t.dataset.g); if (!g?.kickReq?.at) return;
+    await batch([...kickOps(g, +g.kickReq.at), { op: 'set', col: 'games', id: g.id, data: { kickReq: null } }]);
+    stay(`Kickoff posted: ${team(g.away).abbr} @ ${team(g.home).abbr}, ${fmtKick(+g.kickReq.at)}. Both coaches get a notification.`);
+  },
+  async dropKick(t) { await batch([{ op: 'set', col: 'games', id: t.dataset.g, data: { kickReq: null } }]); refreshInbox(); },
   async clearKick(t) {
     const g = D.games.find(x => x.id === t.dataset.g); if (!confirm('Clear the kickoff time for this game?')) return;
     const now = Date.now();
