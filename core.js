@@ -2175,9 +2175,13 @@ export function potwWins(season) {
   if (L.potw && L.potw.season === season && L.potw.week != null && !out[L.potw.week]) out[L.potw.week] = L.potw;
   return out;
 }
-// Player of the Week voting: for the week we're in (regular season or League Title week). The ballot fills in as that
-// week's games are played and their ratings published; voting closes when the league advances.
-export const potwWeek = () => { const L = D.league; return (L.phase === PHASES.REG || L.phase === PHASES.CCG) && L.week >= 0 ? L.week : null; };
+// Player of the Week voting (changed Dec 18, 2026): coaches vote on LAST week's players during the following week
+// (Week 1's players during Week 2), so every broadcast is rated before the ballot closes. Voting closes when the
+// league advances; the title-week players are voted on during the Postseason and close at Finalize.
+// A week whose winner is already frozen isn't reopened: in the week this changed, last week's vote had already closed
+// under the old schedule, so that week has no vote and the next one picks up the votes already cast.
+export const potwWeek = () => { const L = D.league; if (!((L.phase === PHASES.REG || L.phase === PHASES.CCG || L.phase === PHASES.POST) && L.week >= 1)) return null;
+  const w = L.week - 1; return ((L.potwBy || {})[L.season] || {})[w] ? null : w; };
 // The latest decided winner: the frozen one, or (before the league doc has it) last week's closed tally.
 export function potwLast() {
   const L = D.league, s = L.season, P = L.potw;

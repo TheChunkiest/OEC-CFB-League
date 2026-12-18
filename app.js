@@ -7,7 +7,7 @@ import {
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 , isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=186';
+} from './core.js?v=187';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -1139,7 +1139,7 @@ ${tiered(L.season) ? `      <li><b>User Game Win Totals.</b> Over/under on how m
       <li><b>Player ratings:</b> an AI watches each user-vs-user broadcast and rates the players who stood out from 1.0 to 10.0. Only the rating is shown (no stats, scores or write-ups), and the commissioner checks the names and ratings before they're published on the game page.</li>
       <li><b>Rosters:</b> each coach can confirm his players' names, positions and jersey numbers on his team's roster page (it shows up on his to-do list when the AI finds new players). The AI uses them from then on. Coaches can't change ratings.</li>
       <li><b>Game of the Week:</b> coaches vote during the week before it's played. It gets a +${Math.round((GOTW_BOOST - 1) * 100)}% betting boost.</li>
-      <li><b>Player of the Week:</b> during each week, coaches vote for the top-rated player from each team that played that week. The ballot fills in as games are played and their ratings are reviewed. Voting closes when the league advances; most votes wins (a tie goes to the higher rating), and the winner's coach earns the ⚡ Player of the Week accolade. <a href="#vote">Go vote →</a></li></ul></div>
+      <li><b>Player of the Week:</b> each week, coaches vote on the week before: the top-rated player from each team that played that week (Week 1's players are voted on during Week 2). The ballot fills in as the ratings are published. Voting closes when the league advances; most votes wins (a tie goes to the higher rating), and the winner's coach earns the ⚡ Player of the Week accolade. <a href="#vote">Go vote →</a></li></ul></div>
       ${(L.links || []).length ? `<h2>Links</h2><div class="card"><ul class="clean">${L.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}`;
   },
 
@@ -2694,8 +2694,8 @@ function openBallots() {
 }
 const myPotw = (s, w) => { const me = auth.profile; return me ? D.gotw.find(v => v.kind === 'potw' && v.season === s && v.week === w && v.uid === me.id) : null; };
 const UNIT_NAME = { O: 'Offense', D: 'Defense', ST: 'Special teams' };
-// Player of the Week: voted during the week we're in. The ballot is the ONE top-rated player from each team that played
-// that week, filling in as games finish and their ratings are published; voting closes when the league advances.
+// Player of the Week: voted during the week AFTER the games (potwWeek = last week). The ballot is the ONE top-rated player
+// from each team that played that week, filling in as ratings are published; voting closes when the league advances.
 const potwGames = (s, w) => D.games.filter(g => g.season === s && g.week === w && ['reg', 'ccg', 'cct'].includes(g.type || 'reg') && isUU(g) && !g.forfeit);
 function potwSection(s, me, canVote) {
   const pw = potwWeek(); if (pw == null) return '';
@@ -2753,7 +2753,7 @@ function todoCard(me, T) {
   if (L.awards?.open) { const v = D.ballots.some(b => b.season === s && b.uid === me.id);
     add('#vote/awards', I.trophy, '#f5b82e', v ? 'Awards ballot is in' : 'Vote for the season awards', v ? 'You can change it until voting closes after bowl season' : 'Voting closes after bowl season', v); }
   const nw = L.week + 1, nextG = L.phase === PHASES.REG ? D.games.filter(x => x.season === s && x.week === nw && (x.type || 'reg') === 'reg' && (!tiered(s) || isUU(x))) : [];
-  // Voting: Game of the Week (next week's games) and Player of the Week (this week's players) in one item.
+  // Voting: Game of the Week (next week's games) and Player of the Week (last week's players) in one item.
   { const gOpen = nextG.length > 1, gV = gOpen && D.gotw.some(x => !x.kind && x.season === s && x.week === nw && x.uid === me.id);
     const pw = potwWeek(), pOpen = pw != null && potwGames(s, pw).length > 0, pN = pOpen ? potwCandidates(s, pw).length : 0, pV = pOpen && !!myPotw(s, pw);
     const left = [gOpen && !gV ? 'Game' : '', pN && !pV ? 'Player' : ''].filter(Boolean);

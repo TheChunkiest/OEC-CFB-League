@@ -1,12 +1,12 @@
 import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
   team, teamColor, teamColor2, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
-  orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, potwResult, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
+  orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, potwResult, potwWeek, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, crewOf, CREW_ROLES, bonusList, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=186';
+} from './core.js?v=187';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -511,6 +511,11 @@ document.addEventListener('input', e => {
 // Reported scores to confirm, earlier games missing a result, AI write-ups to review, finals with no broadcast linked,
 // and two-part broadcasts that may need a restart note. Each row has its one-tap action or a link to where it's done.
 let AIJ = null, aiLoading = false;
+// Player of the Week: close the open vote (last week's players) and keep its winner on the league doc.
+async function freezePotw() {
+  const lg = L(), w = potwWeek(); if (w == null) return;
+  const pr = potwResult(lg.season, w); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [w]: pr } } });
+}
 // Close any open invites for a game, then record the agreed time as an accepted invite (that's what the site reads).
 function kickOps(g, time) {
   const now = Date.now(), H = team(g.home), A = team(g.away);
@@ -1115,8 +1120,8 @@ const ACT = {
     const desk = dr.desk.on && dr.desk.text ? { show: true, text: dr.desk.text, ...deskSig() } : { show: false, text: '' };
     if (dr.poll && pollChanged(dr.poll, W)) await put('meta', 'league', { polls: { [pollKey(W + 1)]: dr.poll } });
     const early = last && D.games.find(g => g.season === lg.season && g.type === 'ccg');
-    // Player of the Week voting (for the week we're leaving) closes with this advance: freeze the winner.
-    const pr = potwResult(lg.season, W); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [W]: pr } } });
+    // Player of the Week voting (last week's players) closes with this advance: freeze the winner.
+    await freezePotw();
     await finalizeChecked(lg.season);
     if (last) {
       // If the title game was posted early, championship week goes live now: betting stays open and voting opens.
@@ -1153,8 +1158,8 @@ const ACT = {
     if (missing.length && !confirm(`${missing.length} game(s) have no score. Advance anyway? Wagers on them stay open.`)) return;
     await saveScoresAndSettle(games);
     const desk = deskValue();
-    // Player of the Week for the week we're leaving closes here too, and coach-checked ratings become final.
-    const pr = potwResult(lg.season, W); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [W]: pr } } });
+    // Player of the Week voting (last week's players) closes here too, and coach-checked ratings become final.
+    await freezePotw();
     await finalizeChecked(lg.season);
     if (W >= lg.finalWeek) {
       const early = D.games.find(g => g.season === lg.season && g.type === 'ccg');
@@ -1189,7 +1194,7 @@ const ACT = {
     await saveScoresAndSettle(games);
     const fin = D.games.find(g => g.id === ccg.id);
     await batch(settleFuturesOps(lg.season, +fin.homeScore > +fin.awayScore ? fin.home : fin.away));
-    const pr = potwResult(lg.season, lg.week); if (pr) await put('meta', 'league', { potw: pr, potwBy: { [lg.season]: { ...((lg.potwBy || {})[lg.season] || {}), [lg.week]: pr } } });
+    await freezePotw();
     await finalizeChecked(lg.season);
     await put('meta', 'league', { phase: PHASES.POST, week: ccg.week + 1, bettingOpen: false, desk: deskValue() });
     try { await loadBallots(true); } catch (e) { }
@@ -1224,6 +1229,7 @@ const ACT = {
   },
   async finalize() {
     const lg = L(), s = lg.season;
+    await freezePotw();   // the title week's Player of the Week vote ran through the Postseason
     const post = D.games.filter(g => g.season === s && (g.type === 'bowl' || g.type === 'cfp'));
     await saveScoresAndSettle(post);
     const ccg = D.games.find(g => g.season === s && g.type === 'ccg' && played(g));

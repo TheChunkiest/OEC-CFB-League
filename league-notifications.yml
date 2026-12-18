@@ -707,13 +707,13 @@ jobs:
                           ps = [p for p in ((AIG_.get(g['id']) or {}).get('r') or {}).get('pl') or [] if isinstance(p, dict) and p.get('n') and isinstance(p.get('g'), (int, float))]
                           if ps: p = max(ps, key=lambda p: p['g']); tops.append((g.get(p.get('s')), p, g.get('away') if p.get('s') == 'home' else g.get('home')))
                       pw_ = LG.get('potw') or {}
-                      pw_ = pw_ if pw_.get('season') == S and int(pw_.get('week') if pw_.get('week') is not None else -1) == W and pw_.get('name') else None
+                      pw_ = pw_ if pw_.get('season') == S and int(pw_.get('week') if pw_.get('week') is not None else -1) in (W, W - 1) and pw_.get('name') else None   # voted the week after (Dec 18, 2026)
                       if tops or pw_:
                           c.chyron('TOP RATED'); c.y += 2
                           if pw_:
                               y = c.y; d.rounded_rectangle([pad, y, Wd - pad, y + 64], radius=12, fill=(40, 30, 12), outline=GOLD)
                               if pw_.get('team') in T: c.plate(pad + 14, y + 10, pw_['team'], w=76, h=44, fs=22)
-                              f = font2('x', 27); d.text((pad + 104, y + 9), c.fit(f"PLAYER OF THE WEEK: {clean(pw_['name'])}", f, Wd - 2 * pad - 260), font=f, fill=GOLD)
+                              f = font2('x', 27); d.text((pad + 104, y + 9), c.fit(f"{'WEEK ' + str(pw_['week']) + ' ' if int(pw_['week']) != W else ''}PLAYER OF THE WEEK: {clean(pw_['name'])}", f, Wd - 2 * pad - 260), font=f, fill=GOLD)
                               d.text((pad + 104, y + 38), c.fit(clean(pw_.get('line') or ''), font2('m', 19), Wd - 2 * pad - 260), font=font2('m', 19), fill=SOFT)
                               if pw_.get('votes'): c.rtext(Wd - pad - 16, y + 16, f"{int(pw_['votes'])} vote{'s' if int(pw_['votes']) != 1 else ''}", font2('sb', 22), SOFT)
                               c.y += 76
