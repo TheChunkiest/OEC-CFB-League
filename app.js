@@ -3611,7 +3611,7 @@ PAGES.game = function (id) {
   return `<p><a href="#schedule/${g.week}">← ${esc(gWeek(g))} schedule</a></p>
     <div class="card gp-head${isGotw || g.type === 'ccg' ? ' gotw' : ''}">${g.type === 'ccg' ? `<span class="ribbon">${champRibbon()}</span>` : isGotw ? '<span class="ribbon">★ Game of the Week</span>' : ''}
       <div class="muted small" style="text-transform:uppercase;letter-spacing:.8px;font-weight:800">Season ${seasonNum(s)} · ${g.type === 'ccg' ? 'League Championship' : g.type === 'bowl' ? esc(g.note || 'Bowl Season') : wkName(g.week, g.season)}${done ? ' · Final' : ''}</div>
-      ${(() => { const tg = gameTags(g, { noRv: true }), rv = rivalryOf(g); return tg || rv ? `<div class="gp-tags">${tg}${rv ? `<span class="gp-rv">🔔 ${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}</span>` : ''}</div>` : ''; })()}
+      ${(() => { const tg = gameTags(g, { noRv: true }), rv = rivalryOf(g); return tg || rv ? `<div class="gp-tags">${tg}${rv ? `<span class="gp-rv">${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}</span>` : ''}</div>` : ''; })()}
       <div class="gp-vs">${side(A, coachA, g.awayScore, !hw)}<div class="gp-at">${g.neutral ? 'vs' : '@'}</div>${side(H, coachH, g.homeScore, hw)}</div>
       ${ko.meta}
       ${l && !g.forfeit ? (done ? probBar(g, l, done) + finalLines(g, l, A, H) : `<div class="gp-odds"><div><span>Spread</span><b>${l.spread === 0 ? 'PK' : esc(fav.abbr || fav.name) + ' ' + fmtLine(-Math.abs(l.spread))}</b></div><div><span>Total</span><b>O/U ${l.total}</b></div>
