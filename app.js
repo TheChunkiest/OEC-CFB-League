@@ -3832,7 +3832,13 @@ function runItBack(label = 'INSTANT REPLAY', after = 'BACK FROM THE REPLAY') {
   try { sessionStorage.setItem('oecReplay', after); } catch (e) { }
   const r = document.createElement('div'); r.id = 'replay'; r.setAttribute('aria-hidden', 'true');
   // Just the red-and-gold wipe across the screen, then the normal loading screen.
-  r.innerHTML = '<div class="rp-wipe"></div>';
+  // A giant saltine with a bitten leading edge sweeps across, then the normal loading screen.
+  const H = Math.max(innerHeight, 400), bites = [];
+  // Bites of different sizes along the front edge, each with tooth marks on its rim.
+  for (let y = 10, k = 0; y < H + 60; k++) { const r = 30 + (k * 7 % 15), cx = -r * 0.3; bites.push(`<circle cx="${cx}" cy="${y}" r="${r}"/>`);
+    for (let t = -3; t <= 3; t++) { const a = t * 0.36; bites.push(`<circle cx="${(cx + r * Math.cos(a)).toFixed(1)}" cy="${(y + r * Math.sin(a)).toFixed(1)}" r="${(r * 0.17).toFixed(1)}"/>`); }
+    y += r * 2 + 18 + (k * 11 % 30); }
+  r.innerHTML = `<div class="rp-wipe"><svg class="rp-ck" width="150" height="${H}" viewBox="0 0 150 ${H}" preserveAspectRatio="none"><defs><pattern id="rpHoles" width="34" height="34" patternUnits="userSpaceOnUse" x="20" y="6"><circle cx="17" cy="17" r="3.4" fill="#8a5414" opacity=".55"/></pattern><mask id="rpBites" maskUnits="userSpaceOnUse" x="0" y="0" width="150" height="${H}"><rect width="150" height="${H}" fill="#fff"/><g fill="#000">${bites.join('')}</g></mask></defs><g mask="url(#rpBites)"><rect width="150" height="${H}" fill="#e7c27c"/><rect width="150" height="${H}" fill="url(#rpHoles)"/><rect x="138" width="12" height="${H}" fill="#b98634"/></g></svg><div class="rp-dark"></div></div>`;
   document.body.appendChild(r);
   setTimeout(() => location.reload(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 520);
 }
@@ -3885,11 +3891,11 @@ window.runItBack = runItBack;
 // Pull down to refresh: Home Screen apps on iPhone don't have it, so pulling down at the top of a page reloads.
 function pullToRefresh() {
   if (pullToRefresh.on || !(isStandalone() || window.__forcePTR)) return; pullToRefresh.on = true;
-  const ind = document.createElement('div'); ind.id = 'ptr'; ind.innerHTML = '<span class="ptr-ic" aria-hidden="true">🏈</span><span class="ptr-t">Pull to refresh</span>'; document.body.appendChild(ind);
+  const ind = document.createElement('div'); ind.id = 'ptr'; ind.innerHTML = '<span class="ptr-ic" aria-hidden="true"><i class="ccoin"></i></span><span class="ptr-t">Pull to refresh</span>'; document.body.appendChild(ind);
   let y0 = null, dy = 0;
   addEventListener('touchstart', e => { y0 = scrollY <= 0 && !$('#modal .modal') && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
   addEventListener('touchmove', e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (scrollY > 0) { dy = 0; y0 = null; }
-    const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Release for a fresh snap' : 'Pull to refresh'; ind.querySelector('.ptr-ic').style.transform = `rotate(${Math.min(dy, 120) * 3}deg)`; }, { passive: true });
+    const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Let go for a fresh one' : 'Pull to refresh'; ind.querySelector('.ptr-ic').style.transform = `rotate(${Math.min(dy, 120) * 3}deg)`; }, { passive: true });
   addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Running it back…'; setTimeout(() => runItBack('INSTANT REPLAY', 'BACK FROM THE REPLAY'), 120); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
 }
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('chal-other')) { e.preventDefault(); const b = e.target.parentElement.querySelector('[data-other]'); if (b) challengeAct(b); } });
@@ -4168,13 +4174,12 @@ document.addEventListener('submit', async e => {
   // Phones fire a resize whenever the address bar slides in or out; only rebuild when the screen got taller than the field.
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (Math.ceil(innerHeight / TEN) + 2 > slots.length / 2) { build(); move(); } }, 200); });
 })();
-// Loading screen: the play clock runs while data loads, then a "tunnel run-out" clears it (a plain fade for people
-// who turn off motion). It stays at least a moment so it never just flickers.
+// Loading screen: the cracker gets bitten while data loads, then the last bite and the logo run-out clear it (a plain
+// fade for people who turn off motion). It stays at least a moment so it never just flickers.
 const SPLASH_T0 = Date.now();
-const splashClock = setInterval(() => { const c = $('#spClock'); if (!c) return clearInterval(splashClock); const n = Math.max(0, 40 - Math.floor((Date.now() - SPLASH_T0) / 250)); c.textContent = ':' + String(n).padStart(2, '0'); }, 125);
 function hideSplash() {
   const sp = $('#splash'); if (!sp || sp.classList.contains('out')) return;
-  setTimeout(() => { clearInterval(splashClock); const c = $('#spClock'); if (c) c.textContent = ':00'; sp.classList.add('out'); setTimeout(() => sp.remove(), 1000); }, Math.max(0, 700 - (Date.now() - SPLASH_T0)));
+  setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 1000); }, Math.max(0, 700 - (Date.now() - SPLASH_T0)));
 }
 setTimeout(hideSplash, 9000);   // never trap anyone behind it
 document.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.todo) UI.todoOpen = { sig: d.dataset.todo, open: d.open }; }, true);
@@ -4186,7 +4191,7 @@ let loadWatch = setTimeout(function stuck() {
   // Fix what it was waiting on before reloading: the database connection, or the Firebase code itself.
   try { const s = DIAG.step; if (s === 'league' || s === 'listeners' || s === 'season.json') localStorage.setItem('oecLP', Date.now()); if (s === 'firebase' || s === 'start') sessionStorage.setItem('oecFresh', '1'); localStorage.setItem('oecLastStall', s + ' ' + new Date().toISOString()); } catch (e) { }
   if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } runItBack('RESETTING THE CLOCK', 'SECOND SNAP'); return; }
-  $('#view').innerHTML = `<div class="card review"><div class="rv-ball" aria-hidden="true">🏈</div><div class="rv-tag">UNDER REVIEW</div><p>The connection is slow right now. The officials are still looking at it.</p><button onclick="runItBack('RUNNING IT BACK', 'BACK FROM THE REVIEW')">Run it back</button><p class="muted small" style="margin:10px 0 0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
+  $('#view').innerHTML = `<div class="card review"><div class="rv-ball" aria-hidden="true"><i class="ccoin bitten"></i></div><div class="rv-tag">UNDER REVIEW</div><p>The connection is slow right now. The officials are still looking at it.</p><button onclick="runItBack('RUNNING IT BACK', 'BACK FROM THE REVIEW')">Run it back</button><p class="muted small" style="margin:10px 0 0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
 }, 12000);
 (async function init() {
   try {

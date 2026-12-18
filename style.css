@@ -2719,3 +2719,50 @@ details.card.rulesec>summary b{flex:1;text-align:left;font-size:16px}
 details.card.rulesec>summary .fold-go{color:var(--gold);transition:transform .15s}
 details.card.rulesec[open]>summary .fold-go{transform:rotate(180deg)}
 @media (prefers-reduced-motion:reduce){details.card.rulesec>summary .fold-go{transition:none}}
+
+/* ---- Cracker loading (Dec 18, 2026) ----
+   The loading screen is a saltine that gets bitten while the league loads: one bite at a time, crumbs falling from
+   each. When the data is in, a last bite finishes it and the logo rushes forward. */
+#splash{gap:18px}
+#splash .sp-cracker{width:min(190px,48vw);height:auto;overflow:visible;transition:transform .35s cubic-bezier(.5,0,.8,.4),opacity .3s ease .1s}
+#splash .sp-cracker .bt,#splash .sp-cracker .bt-last{transform-box:fill-box;transform-origin:center;transform:scale(0)}
+#splash .sp-cracker .bt{animation:spBite .18s cubic-bezier(.3,1.5,.55,1) forwards}
+#splash .sp-cracker .cr{opacity:0;transform-box:fill-box;transform-origin:center;animation:spCrumb .9s cubic-bezier(.35,0,.7,1) forwards}
+#splash .sp-ck{animation:spJolt 6s linear both}
+@keyframes spBite{0%{transform:scale(.35)}100%{transform:scale(1)}}
+@keyframes spCrumb{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot))}}
+/* a small nudge with each bite (at .25s, 1.1s, 2.2s, 3.5s and 5s) */
+@keyframes spJolt{0%,3.6%,5.6%,17.8%,19.8%,36.2%,38.2%,57.8%,59.8%,82.8%,84.8%,100%{transform:none}4.4%,18.6%,37%,58.6%,83.6%{transform:translate(-2px,2px) rotate(-1.2deg)}}
+#splash .sp-status{letter-spacing:5px}
+/* the last bite */
+#splash.out .sp-cracker .bt-last{animation:spBite .32s cubic-bezier(.6,0,.9,.6) forwards}
+#splash.out .sp-cracker .cr{animation:none;opacity:0}
+#splash.out .sp-cracker{transform:scale(.9);opacity:0}
+@media (prefers-reduced-motion:reduce){
+  #splash .sp-cracker .bt,#splash .sp-ck,#splash.out .sp-cracker .bt-last{animation:none}
+  #splash .sp-cracker .bt:first-child{transform:none}
+  #splash .sp-cracker .cr{display:none}
+  #splash.out .sp-cracker{transform:none}
+}
+/* Reload on purpose: a giant saltine with a bitten front edge sweeps across the screen. */
+#replay .rp-wipe{left:100%!important;width:calc(100% + 150px)!important;display:flex;background:none!important;transform:none;animation:rpCk .5s cubic-bezier(.75,0,.25,1) forwards!important}
+#replay .rp-ck{display:block;flex:none;height:100%;width:150px}
+#replay .rp-dark{flex:1;background:#0d0a0b}
+@keyframes rpCk{to{transform:translateX(-100%)}}
+@media (prefers-reduced-motion:reduce){#replay .rp-wipe{left:-150px!important;animation:none!important}}
+/* Pull to refresh: the cracker turns as you pull and has a bite taken out once letting go will refresh. */
+#ptr .ptr-ic .ccoin{font-size:18px;margin:0;display:block}
+.ccoin.bitten,#ptr.go .ptr-ic .ccoin{-webkit-mask:radial-gradient(circle at 100% 0,transparent 0 .3em,#000 .31em);mask:radial-gradient(circle at 100% 0,transparent 0 .3em,#000 .31em)}
+#ptr.spin .ptr-ic{animation:ptrspin .8s linear infinite}
+/* Still loading: a turning cracker */
+.rv-ball .ccoin{font-size:34px;margin:0}
+/* Phones: keep the tab bar pinned. iPhone Safari can let a fixed bar that is centered with a transform and has a
+   frosted blur come loose and scroll with the page, so it's centered with margins instead and drawn nearly solid. */
+@media (max-width:767px){
+  nav.tabbar{left:0!important;right:0!important;margin:0 auto!important;transform:none!important;
+    -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:rgba(14,10,12,.96)!important}
+}
+@media (max-width:767px){
+  .parlaybar{left:0!important;right:0!important;margin:0 auto!important;transform:none!important;
+    -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:rgba(24,16,18,.97)!important}
+}
