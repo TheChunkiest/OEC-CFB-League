@@ -2685,10 +2685,14 @@ nav.tabbar a.mid svg{border-radius:13px!important;color:#4a2c06;stroke:#4a2c06;
 nav.tabbar a.mid.on svg{box-shadow:inset 0 0 0 2px var(--saltine-edge),0 0 0 3px var(--cracker-gold-hi),0 6px 16px rgba(0,0,0,.5)!important}
 
 @media (prefers-reduced-motion:reduce){.ccoin{transition:none}}
-/* Phones: the score bug and the account row share one line. */
+/* Phones: the score bug, the greeting and the account row are centered under the logo. */
 @media (max-width:767px){
-  .hdr-right{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;flex-wrap:wrap;gap:8px 10px!important;width:100%}
-  .hdr-right .badges{order:0}.hdr-right .acct{order:1;flex:1 1 auto;min-width:0}
+  .hdr-right{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:8px!important;width:100%}
+  .hdr-right .badges{order:0;margin:0 auto}
+  .hdr-right .acct{order:1;width:100%;justify-content:center!important;align-items:center!important;flex-wrap:wrap!important;gap:6px 8px!important}
+  .hdr-right .greet{display:contents}
+  .hdr-right .greet .hello{flex:1 1 100%;text-align:center!important}
+  .hdr-right .gsub{flex:0 1 auto;min-width:0;margin:0;justify-content:center!important;-webkit-mask-image:none;mask-image:none}
 }
 .mt-bal b .ccoin{font-size:.62em;vertical-align:.08em}
 
@@ -2766,3 +2770,10 @@ details.card.rulesec[open]>summary .fold-go{transform:rotate(180deg)}
   .parlaybar{left:0!important;right:0!important;margin:0 auto!important;transform:none!important;
     -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:rgba(24,16,18,.97)!important}
 }
+/* Slow load: a saltine-colored tag instead of a referee's. */
+.rv-tag{background:var(--saltine)!important;border-color:var(--saltine-edge)!important;color:#4a2c06!important}
+.rv-ball{animation-duration:1.6s}
+.rv-ball{display:block;width:max-content;margin:0 auto}
+/* Search: the results list scrolls inside the pop-up (it can shrink to the space left above the keyboard). */
+.qsearch{max-height:min(80vh,calc(var(--vvh,100vh) - 24px))!important;overflow:hidden!important}
+.qsearch .qs-out{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}

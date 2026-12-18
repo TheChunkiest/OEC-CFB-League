@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-, isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
+, isConfGame, fbsConf, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
 } from './core.js?v=187';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
@@ -67,9 +67,13 @@ function gameTags(g, o = {}) {
   // conference game); Cracker Clash Series games are marked as such.
   const rv = !o.noRv && rivalryOf(g), rvT = rv ? `<span class="h2h rvtag" title="${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}">RIVALRY</span>` : '';
   if (tiered(g.season)) {
-    if (cpu('home') || cpu('away')) return '<span class="h2h cputag">CPU GAME</span>' + rvT;
+    // A CPU conference game also carries its conference.
+    // The name comes from the coach's team (its tier conference), else the teams' shared conference.
+    const cn = (g.type || 'reg') === 'reg' && isConfGame(g) ? ((!cpu('home') && h.conf) || (!cpu('away') && a.conf) || (h.conf && h.conf === a.conf ? h.conf : fbsConf(g.home, g.season)) || '') : '';
+    const cnT = cn ? `<span class="h2h divtag" title="${esc(cn)} conference game">${esc(cn.toUpperCase())}</span>` : '';
+    if (cpu('home') || cpu('away')) return '<span class="h2h cputag">CPU GAME</span>' + cnT + rvT;
     if (g.ccs) return '<span class="h2h ccstag" title="Cracker Clash Series: a cross-tier game between coaches">CRACKER CLASH</span>' + rvT;
-    if ((g.type || 'reg') === 'reg' && isConfGame(g) && h.conf) return `<span class="h2h divtag" title="${esc(h.conf)} conference game">${esc(h.conf.toUpperCase())}</span>` + rvT;
+    if (cnT) return cnT + rvT;
     return rvT;
   }
   if (cpu('home') || cpu('away')) out.push('<span class="h2h cputag">CPU GAME</span>');
@@ -2092,7 +2096,7 @@ async function checkVersion() {
     const mine = new URL(import.meta.url).searchParams.get('v');
     const html = await (await fetch('index.html?t=' + Date.now(), { cache: 'no-store' })).text();
     const live = (/app\.js\?v=(\d+)/.exec(html) || [])[1];
-    if (live && mine && live !== mine && sessionStorage.getItem('oecReloaded') !== live) { sessionStorage.setItem('oecReloaded', live); runItBack('NEW PLAYBOOK INSTALLED', 'NEW PLAYBOOK INSTALLED'); }
+    if (live && mine && live !== mine && sessionStorage.getItem('oecReloaded') !== live) { sessionStorage.setItem('oecReloaded', live); runItBack('FRESH FROM THE OVEN', 'FRESH FROM THE OVEN'); }
   } catch (e) { }
 }
 async function placeBet() {
@@ -3825,9 +3829,9 @@ function searchResults(q) {
     return `<a class="qs-it" href="#game/${esc(g.id)}"><span class="qs-wk">${g.season !== L.season ? `S${seasonNum(g.season)}<br>` : ''}${esc(g.type === 'reg' || !g.type ? 'Wk ' + g.week : gWeek(g))}</span><span><b>${esc(A.abbr || A.name)}${done ? ' ' + g.awayScore : ''} @ ${esc(H.abbr || H.name)}${done ? ' ' + g.homeScore : ''}</b><small>${done ? (g.forfeit ? 'Final · forfeit' : 'Final') : 'Upcoming'}${g.season !== L.season ? ' · ' + g.season : ''}</small></span></a>`; }).join('');
   return html || `<p class="muted" style="padding:6px 4px">Nothing matches "${esc(q)}". Try a team, coach or abbreviation, like "Purdue vs FIU" or "week 3".</p>`;
 }
-// Reloading on purpose (pull to refresh, Try again, a stalled load, a new version) plays a quick broadcast
-// "instant replay" wipe first, and the loading screen that follows says it's back from the replay.
-function runItBack(label = 'INSTANT REPLAY', after = 'BACK FROM THE REPLAY') {
+// Reloading on purpose (pull to refresh, Try again, a stalled load, a new version) sweeps a giant saltine across the
+// screen first, and the loading screen that follows says why (a fresh sleeve, a new batch from the oven).
+function runItBack(label = 'FRESH SLEEVE', after = 'FRESH SLEEVE OPENED') {
   if (document.getElementById('replay')) return;
   try { sessionStorage.setItem('oecReplay', after); } catch (e) { }
   const r = document.createElement('div'); r.id = 'replay'; r.setAttribute('aria-hidden', 'true');
@@ -3866,7 +3870,9 @@ window.runItBack = runItBack;
     if (e.target.classList && e.target.classList.contains('modal') && e.cancelable) { e.preventDefault(); return; }
     // Inside a sheet that has nothing to scroll, don't let the drag pass through to the page either.
     const c0 = e.target.closest && e.target.closest('#modal .modal > .card');
-    const stuck = () => { if (c0 && c0.scrollHeight <= c0.clientHeight + 1 && e.cancelable && !e.target.closest('input[type=range]')) e.preventDefault(); };
+    // A list inside the sheet that scrolls on its own (search results) keeps its scrolling.
+    const innerScroll = () => { for (let el = e.target; el && el !== c0; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true; } return false; };
+    const stuck = () => { if (c0 && c0.scrollHeight <= c0.clientHeight + 1 && e.cancelable && !e.target.closest('input[type=range]') && !innerScroll()) e.preventDefault(); };
     if (!card) { if (vert) stuck(); return; }
     const ny = e.touches[0].clientY - y0, nx = e.touches[0].clientX - x0;
     if (mode === 0) { if (Math.abs(ny) < 8 && Math.abs(nx) < 8) return; vert = Math.abs(ny) > Math.abs(nx);
@@ -3896,7 +3902,7 @@ function pullToRefresh() {
   addEventListener('touchstart', e => { y0 = scrollY <= 0 && !$('#modal .modal') && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
   addEventListener('touchmove', e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (scrollY > 0) { dy = 0; y0 = null; }
     const k = Math.min(dy, 120); ind.style.transform = `translate(-50%, ${k - 50}px)`; ind.style.opacity = Math.min(1, k / 60); ind.classList.toggle('go', dy > 80); ind.querySelector('.ptr-t').textContent = dy > 80 ? 'Let go for a fresh one' : 'Pull to refresh'; ind.querySelector('.ptr-ic').style.transform = `rotate(${Math.min(dy, 120) * 3}deg)`; }, { passive: true });
-  addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Running it back…'; setTimeout(() => runItBack('INSTANT REPLAY', 'BACK FROM THE REPLAY'), 120); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
+  addEventListener('touchend', () => { if (y0 != null && dy > 80) { ind.classList.add('spin'); ind.querySelector('.ptr-t').textContent = 'Opening a fresh sleeve…'; setTimeout(() => runItBack('FRESH SLEEVE', 'FRESH SLEEVE OPENED'), 120); } else { ind.style.transform = ''; ind.style.opacity = 0; } y0 = null; dy = 0; }, { passive: true });
 }
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('chal-other')) { e.preventDefault(); const b = e.target.parentElement.querySelector('[data-other]'); if (b) challengeAct(b); } });
 document.addEventListener('click', e => { const ch = e.target.closest('[data-chal]'); if (ch) { e.preventDefault(); e.stopPropagation(); challengeAct(ch); return; } route.leaveY = scrollY; if (e.target.closest('[data-search]')) { e.preventDefault(); openSearch(); } else if (e.target.closest('.qs-it')) setTimeout(() => { $('#modal').innerHTML = ''; }, 0); }, true);
@@ -3981,7 +3987,7 @@ document.addEventListener('click', async e => {
   else if (t.dataset.act === 'place') placeBet();
   else if (t.dataset.act === 'saveSlip') saveSlip();
   else if (t.dataset.act === 'copyTail') copyTail();
-  else if (t.dataset.act === 'hardReload') { sessionStorage.removeItem('oecReloaded'); runItBack('RUNNING IT BACK', 'BACK FROM THE REPLAY'); }
+  else if (t.dataset.act === 'hardReload') { sessionStorage.removeItem('oecReloaded'); runItBack('FRESH SLEEVE', 'FRESH SLEEVE OPENED'); }
   else if (t.dataset.act === 'cheat') showCheat();
   else if (t.dataset.pname) {
     const [tid, cur] = t.dataset.pname.split('|');
@@ -4190,8 +4196,8 @@ let loadWatch = setTimeout(function stuck() {
   let last = 0; try { last = +sessionStorage.getItem('oecStuck') || 0; } catch (e) { }
   // Fix what it was waiting on before reloading: the database connection, or the Firebase code itself.
   try { const s = DIAG.step; if (s === 'league' || s === 'listeners' || s === 'season.json') localStorage.setItem('oecLP', Date.now()); if (s === 'firebase' || s === 'start') sessionStorage.setItem('oecFresh', '1'); localStorage.setItem('oecLastStall', s + ' ' + new Date().toISOString()); } catch (e) { }
-  if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } runItBack('RESETTING THE CLOCK', 'SECOND SNAP'); return; }
-  $('#view').innerHTML = `<div class="card review"><div class="rv-ball" aria-hidden="true"><i class="ccoin bitten"></i></div><div class="rv-tag">UNDER REVIEW</div><p>The connection is slow right now. The officials are still looking at it.</p><button onclick="runItBack('RUNNING IT BACK', 'BACK FROM THE REVIEW')">Run it back</button><p class="muted small" style="margin:10px 0 0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
+  if (Date.now() - last > 120e3) { try { sessionStorage.setItem('oecStuck', Date.now()); } catch (e) { } runItBack('SECOND HELPING', 'SECOND HELPING'); return; }
+  $('#view').innerHTML = `<div class="card review"><div class="rv-ball" aria-hidden="true"><i class="ccoin bitten"></i></div><div class="rv-tag">STILL IN THE OVEN</div><p>The connection is slow right now, so the league is taking a while to load.</p><button onclick="runItBack('FRESH SLEEVE', 'OUT OF THE OVEN')">Try again</button><p class="muted small" style="margin:10px 0 0">Stuck at: ${esc(DIAG.step || '?')}</p></div>`;
 }, 12000);
 (async function init() {
   try {
