@@ -273,12 +273,12 @@ function playersWatchCard(A, H, s) {
   const col = t => {
     const all = AI.moms ? teamPlayers(t.id, s).filter(x => x.grade) : [], ok = all.filter(x => !isOut(t.id, x.name)).slice(0, 2), hurt = all.slice(0, 3).filter(x => isOut(t.id, x.name));
     if (!ok.length && !hurt.length) { const ro = topOvrOf(t, s); if (!ro.length) return ''; usedOvr = true;
-      return `<div class="rt-col"><div class="rt-h">${chip(t.id, { rank: false })}</div><ul class="rt-list">${ro.slice(0, 5).map(p => `<li><span class="ovr-chip">${esc(p.ovr ?? '–')}</span><div><b>${esc(shortName(p.n))}</b>${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${isOut(t.id, p.n) ? ' <span class="inj-out small">out</span>' : ''}${p.yr ? `<div class="muted small">${esc(p.yr)}</div>` : ''}</div></li>`).join('')}</ul></div>`; }
+      return `<div class="rt-col"><div class="rt-h">${chip(t.id, { rank: false })}</div><ul class="rt-list">${ro.slice(0, 3).map(p => `<li><span class="ovr-chip">${esc(p.ovr ?? '–')}</span><div><b>${esc(shortName(p.n))}</b>${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}${isOut(t.id, p.n) ? ' <span class="inj-out small">out</span>' : ''}${p.yr ? `<div class="muted small">${esc(p.yr)}</div>` : ''}</div></li>`).join('')}</ul></div>`; }
     usedAI = true;
     return `<div class="rt-col"><div class="rt-h">${chip(t.id, { rank: false })}</div><ul class="rt-list">${ok.map(p => `<li>${rateChip(Math.round(p.grade * 10) / 10)}<div><a class="plink" href="#team/${esc(t.id)}"><b>${esc(shortName(p.name))}</b></a>${p.pos ? ` <span class="muted small">${esc(p.pos)}</span>` : ''}<div class="muted small">${p.games > 1 ? `${fmtRate(p.grade)} average over ${p.games} games${p.lines[0] ? ` · last: ${esc(p.lines[0].l)} (${esc(wkShort(p.lines[0].w, s))})` : ''}` : p.lines[0] ? `${esc(p.lines[0].l)} (${esc(wkShort(p.lines[0].w, s))})` : ''}</div></div></li>`).join('')}</ul>${hurt.length ? `<p class="small" style="margin:4px 0 0">🩹 ${hurt.map(p => `<span class="inj-out">${esc(shortName(p.name))}</span> (${fmtRate(p.grade)} avg) is out`).join(', ')}.</p>` : ''}</div>`;
   };
   const a = col(A), h = col(H);
-  return a || h ? `<div class="card"><h3 style="margin-top:0">Players to watch</h3><div class="rt-grid">${a}${h}</div><p class="muted small" style="margin:8px 0 0">${usedOvr ? (usedAI ? 'Rated teams: highest-rated healthy players from the broadcasts (1.0-10.0). Others: the top 5 by overall from the season-start roster, until their broadcasts are rated.' : 'Top 5 by overall from the season-start roster. Broadcast ratings take over once a team\'s games are rated.') : 'Highest-rated healthy players this season, from the broadcast ratings (1.0-10.0).'}</p></div>` : '';
+  return a || h ? `<div class="card"><h3 style="margin-top:0">Players to watch</h3><div class="rt-grid">${a}${h}</div><p class="muted small" style="margin:8px 0 0">${usedOvr ? (usedAI ? 'Rated teams: highest-rated healthy players from the broadcasts (1.0-10.0). Others: the top 3 by overall from the season-start roster, until their broadcasts are rated.' : 'Top 3 by overall from the season-start roster until broadcast ratings take over.') : 'Highest-rated healthy players this season, from the broadcast ratings (1.0-10.0).'}</p></div>` : '';
 }
 // "Taylor Coleman" -> "T. Coleman"; a last name alone stays as is. (Recaps and previews keep full names.)
 // Story helpers for player ratings: "Jim Battles (QB)", "a 7.4" / "an 8.1", and a wording choice fixed by the game.
@@ -422,7 +422,7 @@ function gameCard(g, opts = {}) {
     if (l.total != null) chips.push(chip2(`O/U ${l.total} · <b>${tot > l.total ? 'Over' : tot < l.total ? 'Under' : 'Push'}</b>`));
   }
   if (done) foot = `<span class="bf-top"><span class="bf-st">${esc(gWeek(g))} · Final</span>${videoOf(g) ? '<span class="bf-vid">▶ Broadcast</span>' : ''}</span>${chips.length ? `<span class="bf-chips">${chips.join('')}</span>` : ''}`;
-  else { const ko = kickoffOf(g); foot = `${esc(gWeek(g))} · ${ko ? '🕗 ' + esc(fmtKick(ko, true)) : 'Kickoff not set'}${l && l.total != null ? ` · O/U ${l.total}` : ''}${l && !g.lines ? ' · projected' : ''}`; const ch = challengeOf(g.id); if (ch && ch.status === 'accepted') foot += ` · <b class="chal-tag">⚔️ ${Number(ch.amount).toLocaleString()}</b>`; }
+  else { const ko = kickoffOf(g); foot = `${esc(gWeek(g))} · ${ko ? '🕗 ' + esc(fmtKick(ko, true)) : 'Kickoff not set'}${l && l.total != null ? ` · O/U ${l.total}` : ''}`; const ch = challengeOf(g.id); if (ch && ch.status === 'accepted') foot += ` · <b class="chal-tag">⚔️ ${Number(ch.amount).toLocaleString()}</b>`; }
   return `<div class="card game bug clickable${opts.gotw || champ ? ' gotw' : ''}${mine ? ' mine' : ''}" data-game="${esc(g.id)}">${champ ? `<span class="ribbon">${champRibbon()}</span>` : opts.gotw ? '<span class="ribbon">★ Game of the Week</span>' : ''}
     ${strip.length || tags ? `<div class="bugstrip">${strip.join('')}${tags}</div>` : ''}
     ${row(a, 'away', ca, aw)}${row(h, 'home', ch, hw)}
@@ -593,9 +593,9 @@ function tieredStandings() {
     return `<div class="card stcard tiercard"><div class="tierhead">${tierBadge(x.t)}<h3>${esc(x.conf)}</h3></div><div class="tablewrap"><table class="standings">
       <tr>${sortTh(st, 'place', '#')}${sortTh(st, 'name', 'Team')}${sortTh(st, 'upct', 'vs Users', 'num')}${sortTh(st, 'cpct', 'Conf', 'num')}${sortTh(st, 'opct', 'Overall', 'num hide-xs')}${sortTh(st, 'diff', '+/−', 'num hide-xs')}</tr>
       ${rows.map(r => `<tr class="${myTeam()?.id === r.id ? 'me' : ''}"><td class="rank">${r.place}</td><td>${chip(r.id)}${crown(r)}<div class="muted small">${zoneTag(r)}${coachLinkT(r.coach)}</div></td><td class="num"><b>${r.uw}-${r.ul}</b></td><td class="num">${r.cw}-${r.cl}</td><td class="num hide-xs">${r.w}-${r.l}</td><td class="num hide-xs">${r.diff > 0 ? '+' : ''}${r.diff}</td></tr>`).join('') || `<tr><td colspan="6" class="empty">No coaches in the ${esc(x.conf)} yet.</td></tr>`}
-    </table></div>${champ && champ.coach ? `<p class="small muted tiernote">${champ.final ? '🥇 <b>Tier Champion:</b> ' : '<b>Leading:</b> '}${chip(champ.teamId)} <span class="muted">${esc(champ.coach)}</span> · ${champ.confWon ? `🏆 ${esc(x.conf)} Champion` : esc(champ.how)}</p>` : ''}</div>`;
+    </table></div>${champ && champ.coach ? `<p class="small muted tiernote">${champ.final ? '🥇 <b>Tier Champion:</b> ' : '<b>Leading:</b> '}${chip(champ.teamId)} <span class="muted">${esc(champ.coach)}</span><span class="tn-how">${champ.confWon ? `🏆 ${esc(x.conf)} Champion` : esc(champ.how)}</span></p>` : ''}</div>`;
   });
-  return `<h2>${esc(SN(s))} Standings</h2><p class="h2sub">Four tiered conferences. <b>vs Users</b> counts every user game (Cracker Clash games too); <b>Conf</b> includes CPU conference games and decides the conference title game. <span class="zone up">▲</span> promotion and <span class="zone down">▼</span> relegation spots go by finish: the tier's top finisher (the Tier Champion) moves up and its last-place coach moves down. Tap a column to sort.</p>
+  return `<h2>${esc(SN(s))} Standings</h2><p class="h2sub"><b>vs Users</b> is the record against other coaches; <b>Conf</b> includes CPU conference games and decides the title game. <span class="zone up">▲</span> moves up a tier, <span class="zone down">▼</span> moves down. Tap a column to sort.</p>
     <div class="tiergrid">${cards.join('')}</div>${zoneLegend()}`;
 }
 const zoneLegend = () => `<div class="card small"><b>Promotion &amp; relegation:</b> at season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier moves down (Tier 1 has no promotion spot and Tier 4 no relegation spot). Only those two can move, and the moves happen at the in-game realignment stage. <a href="#rules">Full rules →</a></div>`;
@@ -607,7 +607,7 @@ function postseasonPage() {
   // Tier Champion cards: team on top, coach under it, then the title tags. A coach who also won the conference title
   // game gets a separate Conference Champion tag; otherwise the card says how he got it.
   html += `<div class="tierchamps">${oc.tiers.map(x => `<div class="card tc"><div class="tc-conf">${esc(x.conf)}</div>${x.teamId ? `<a class="tc-team" href="#team/${esc(x.teamId)}">${teamPlate(team(x.teamId))}<span><b>${esc(team(x.teamId).name)}</b><small>Coach ${esc(x.coach)}</small></span></a>
-    <div class="tc-tags">${x.final ? '<span class="tc-tag gold">🥇 Tier Champion</span>' : '<span class="tc-tag">Leading</span>'}${x.confWon ? `<span class="tc-tag">🏆 ${esc(x.conf)} Champion</span>` : ''}</div>${x.confWon ? '' : `<div class="muted small">${esc(x.how)}</div>`}` : '<div class="muted small">No coaches yet.</div>'}</div>`).join('')}</div>`;
+    <div class="tc-tags">${x.final ? '<span class="tc-tag gold">🥇 Tier Champion</span>' : '<span class="tc-tag">Leading</span>'}${x.confWon ? `<span class="tc-tag">🏆 ${esc(x.conf)} Champion</span>` : ''}</div>${x.confWon || (!x.final && /so far$/.test(x.how || '')) ? '' : `<div class="muted small">${esc(x.how)}</div>`}` : '<div class="muted small">No coaches yet.</div>'}</div>`).join('')}</div>`;
   const ch = oc.champ;
   const anyPost = post.some(played);
   if (!anyPost) html += `<div class="card small">🏆 <b>League champion:</b> the national champion. If a CPU team wins the national title, the coach who went furthest takes it; ties go to the better record, then the bigger margin of victory in user games. ${D.league.phase === PHASES.REG ? '<a href="#odds">Title odds →</a>' : ''}</div>`;
@@ -929,8 +929,8 @@ const PAGES = {
       <div class="card" style="border-left:6px solid ${esc(teamColor(t))}"><h2>${pr ? '#' + pr.rank + ' ' : ''}${esc(t.name)}${past ? ` <span class="muted" style="font-size:.7em">· Season ${seasonNum(s)}</span>` : ''}</h2>
         <div class="muted">${esc(tiered(s) ? (past ? (pastConfs(s)?.[id] || (isUserTeam(t) ? t.conf : '')) : t.conf) || '' : past ? (seasonMembers(s).has(t.id) ? D.league.conference : t.conf) : t.conf)}${divOf(t, s) && !past && !tiered(s) ? ' ' + esc(divOf(t, s)) : ''} · ${coachLine}${tchamp ? ` · <span class="tag">🥇 ${esc(tchamp.conf)} Tier Champion</span>` : ''}${champ ? ' · <span class="tag gold">🏆 League champion</span>' : ccg ? ' · <span class="tag">Title game</span>' : ''}</div>
         ${tAw.length ? `<div class="small" style="margin-top:6px">${tAw.map(a => `<span class="tag">${/coach of the year/i.test(a.award || '') ? '🏅' : '🏆'} ${esc(a.award)}${/coach of the year/i.test(a.award || '') && coachName(a.winner) ? ` · <a href="#coach/${slug(coachName(a.winner))}">${esc(coachName(a.winner))}</a>` : ''}</span>`).join(' ')}</div>` : ''}
-        <div class="stat" style="margin-top:10px"><div><span>Record</span><b>${rec(r)}</b></div><div><span>Conf</span><b>${(() => { const c = confRecOf(t.id, s); return c.w + '-' + c.l; })()}</b></div><div><span>PF / PA</span><b>${r.pf} / ${r.pa}</b></div><div><span>${past ? 'Finished on' : 'Streak'}</span><b>${streak(r)}</b></div>
-          ${place ? `<div><span>Finish</span><b>${ordinal(place)}</b></div>` : ''}${past ? '' : `<div><span>OVR / OFF / DEF</span><b>${t.ovr || '–'} / ${t.off || '–'} / ${t.def || '–'}</b></div>`}${pb ? `<div><span>Offense playbook</span><b>${esc(pb.off || '–')}</b></div><div><span>Defense playbook</span><b>${esc(pb.def || '–')}</b></div>` : ''}${sim ? `<div><span>Likely record</span><b>${sim.likely}</b></div><div><span>Title odds</span><b>${pctStr(sim.titlePct)}</b></div>${sim.tierPct != null ? `<div><span>Tier Champion odds</span><b>${pctStr(sim.tierPct)}</b></div>` : ''}` : ''}</div></div>
+        <div class="stat hstat" style="margin-top:10px"><div><span>Record</span><b>${rec(r)}</b></div><div><span>Conf</span><b>${(() => { const c = confRecOf(t.id, s); return c.w + '-' + c.l; })()}</b></div><div><span>PF / PA</span><b>${r.pf} / ${r.pa}</b></div><div><span>${past ? 'Finished on' : 'Streak'}</span><b>${streak(r)}</b></div>
+          ${place ? `<div><span>Finish</span><b>${ordinal(place)}</b></div>` : ''}${past ? '' : `<div><span>OVR / OFF / DEF</span><b>${t.ovr || '–'} / ${t.off || '–'} / ${t.def || '–'}</b></div>`}${pb ? `<div><span>Off. playbook</span><b>${esc(pb.off || '–')}</b></div><div><span>Def. playbook</span><b>${esc(pb.def || '–')}</b></div>` : ''}${sim ? `<div><span>Likely record</span><b>${sim.likely}</b></div><div><span>Title odds</span><b>${pctStr(sim.titlePct)}</b></div>${sim.tierPct != null ? `<div><span>Tier odds</span><b>${pctStr(sim.tierPct)}</b></div>` : ''}` : ''}</div></div>
       ${teamStatsCard(id, s)}
       ${past ? '' : scoutCard(t, s)}
       <div class="card"><h3 style="margin-top:0">${SN(s)} Schedule</h3><div class="tablewrap"><table><tr><th>Wk</th><th>Opponent</th><th>Line</th><th class="num">Result</th></tr>
@@ -966,8 +966,8 @@ const PAGES = {
       <div class="card" ${t ? `style="border-left:6px solid ${esc(teamColor(t))}"` : ''}><h2 style="margin-top:0">Coach ${esc(name)}</h2>
         <div class="muted">${t ? 'Current team: ' + chip(t.id) : 'Not currently coaching in the league'}</div>
         ${stops.length ? `<div class="cpath">${stops.map(p => `<span class="cstop">${chip(p.team, { abbr: true, rank: false, season: p.to })}<em>${seasonNum(p.from) === seasonNum(p.to) ? 'S' + seasonNum(p.from) : `S${seasonNum(p.from)}–${seasonNum(p.to)}`}</em></span>`).join('<span class="carr">→</span>')}</div>` : ''}
-        <div class="stat" style="margin-top:12px"><div><span>Career</span><b>${c ? c.w + '-' + c.l : '0-0'}</b></div><div><span>Win %</span><b>${c ? pct(c.w, c.l) : '–'}</b></div>
-<div><span>League titles</span><b>${titles}</b></div><div><span>Title game apps</span><b>${apps}</b></div><div><span>Seasons</span><b>${seasons.length || (c ? c.seasons.size : 0)}</b></div></div></div>`;
+        <div class="stat hstat" style="margin-top:12px"><div><span>Career</span><b>${c ? c.w + '-' + c.l : '0-0'}</b></div><div><span>Win %</span><b>${c ? pct(c.w, c.l) : '–'}</b></div>
+<div><span>League titles</span><b>${titles}</b></div><div><span>Title games</span><b>${apps}</b></div><div><span>Seasons</span><b>${seasons.length || (c ? c.seasons.size : 0)}</b></div></div></div>`;
     html += coachStatsCard(name);
     html += `<div class="card"><h3 style="margin-top:0">Season by season</h3>${seasons.length ? `<div class="tablewrap"><table class="cseason">
       <tr><th>Season</th><th>Team</th><th class="num">W-L</th><th class="num hide-sm">vs Users</th><th class="num hide-sm">PF / G</th><th class="num hide-sm">PA / G</th><th>Finish</th></tr>
@@ -1213,7 +1213,7 @@ function bankStrip(me, s, bk = bankroll(me.id)) {
   const nOpen = D.wagers.filter(w => w.uid === me.id && w.season === s && w.status === 'open' && !w.deleted).length;
   const onMine = (location.hash.slice(1) || '').split('/')[0] === 'mybets';
   return `<div class="bankstrip card">
-    <div class="bk"><span><i class="bk-long">Crackers </i>to bet</span><b>${bk.balance.toLocaleString()}</b><small>${bk.acc ? `+${bk.acc.toLocaleString()} from accolades` : `${(START_CREDITS + (bk.relief || 0)).toLocaleString()} to start`}</small></div>
+    <div class="bk"><span><i class="bk-long">Crackers </i>to bet</span><b><i class="ccoin" aria-hidden="true"></i>${bk.balance.toLocaleString()}</b><small>${bk.acc ? `+${bk.acc.toLocaleString()} from accolades` : `${(START_CREDITS + (bk.relief || 0)).toLocaleString()} to start`}</small></div>
     <${onMine ? 'div' : 'a href="#mybets"'} class="bk"><span>Open bets</span><b>${nOpen}</b><small>${bk.open ? bk.open.toLocaleString() + ' riding' : 'nothing riding'}${onMine ? '' : ' ›'}</small></${onMine ? 'div' : 'a'}>
     <div class="bk"><span>Season profit</span><b class="${bk.net > 0 ? 'win' : bk.net < 0 ? 'loss' : ''}">${bk.net > 0 ? '+' : ''}${bk.net.toLocaleString()}</b><small>${bk.w}-${bk.l}${bk.p ? '-' + bk.p : ''} record</small></div></div>`;
 }
@@ -2253,7 +2253,7 @@ function kickoffCard(g) {
   const slots = i => i.times.map(t => esc(fmtKick(t))).join(' · ');
   const lines = [];
   if (inv) lines.push(`<div class="gpm"><span class="gpi">🕗</span><span><b>${esc(fmtKick(inv.time))}</b></span></div>`);
-  if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.city ? ` <span class="muted">· ${esc(v.city)}</span>` : ''}${v.nick ? `<span class="snick">“${esc(v.nick)}”</span>` : ''}</span></div>`);
+  if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.city ? `<span class="gpm-city muted">${esc(v.city)}</span>` : ''}${v.nick ? `<span class="snick">“${esc(v.nick)}”</span>` : ''}</span></div>`);
   if (crewOf(g)) lines.push(`<div class="gpm"><span class="gpi">🎙️</span><span>${esc(crewText(g))}</span></div>`);
   let ctl = '';
   if (!done && inv) {
@@ -2348,7 +2348,7 @@ function winChart(g, A, H) {
   const when = `${done ? 'Matchup open to kickoff' : 'Since the matchup opened'} · ${n} point${n === 1 ? '' : 's'}`;
   return `<div class="card wpchart" data-wp="${data}" data-when="${esc(when)}"><div class="row spread" style="align-items:flex-end;gap:6px 14px"><div><h3 style="margin:0">Win chance</h3><div class="muted small wph-when">${esc(when)}</div></div>
     <div class="wph">${head(A, ca, fa(last), fa(first))}${head(H, ch, fh(last), fh(first))}</div></div>
-    <div class="wpwrap">${svg}</div><p class="muted small" style="margin:6px 0 0">${done ? "The model's chance for each team from when the matchup opened until kickoff, updated whenever the lines re-priced." : "The model's chance for each team, updated whenever lines re-price (new scores, an advance or rating changes)."} Weeks before tracking started are rebuilt from the model as of each week. Touch or hover to see each point.</p></div>`;
+    <div class="wpwrap">${svg}</div><p class="muted small" style="margin:6px 0 0">${done ? 'How the model saw it from open to kickoff.' : 'Moves each time the lines re-price.'} Touch a point for details.</p></div>`;
 }
 // Crosshair + header readout for the win-chance chart.
 function wpHover(e) {
@@ -2507,7 +2507,7 @@ function confRecOf(tid, season) {
   return { w, l };
 }
 // Over/under record as "13 O, 8 U" (plus pushes).
-const fmtOU = a => a[0] + a[1] + (a[2] || 0) ? `${a[0]} O, ${a[1]} U${a[2] ? `, ${a[2]} P` : ''}` : '–';   // no games yet: a dash, like the other rows
+const fmtOU = a => a[0] + a[1] + (a[2] || 0) ? `${a[0]}-${a[1]}${a[2] ? `-${a[2]}` : ''}` : '–';   // overs-unders(-pushes)   // no games yet: a dash, like the other rows
 // History: one Season Awards card with a centered season picker (newest first).
 // Award icon by category, and a player winner's name without the team and position typed after it.
 const awardIcon = a => { const n = String(a || '').toLowerCase(); return /coach/.test(n) ? '🏅' : /defens/.test(n) ? '🛡️' : /offens/.test(n) ? '⚡' : /special|kick|punt/.test(n) ? '🦶' : /player|mvp|heisman|freshman|rookie/.test(n) ? '⭐' : /game of the year/.test(n) ? '🎬' : '🏆'; };
@@ -2626,7 +2626,7 @@ function myTeamCard(me, T) {
   const g = nextGameOf(T.id), myCoach = canonCoach(T.coach || '');
   const head = `<div class="mt-head"><i class="plate big" style="${plateCss(T)}">${esc(T.abbr || T.name)}</i>
     <div class="mt-name"><a href="#team/${esc(T.id)}">${rk ? `<span class="rk">#${rk}</span> ` : ''}${esc(T.name)}</a><span>Coach ${esc(T.coach)} · ${R.w}-${R.l}${T.ovr ? ` · ${T.ovr} OVR` : ''}</span></div>
-    <div class="mt-bal"><b>${bal.toLocaleString()}</b><span>Crackers</span></div></div>`;
+    <div class="mt-bal"><b><i class="ccoin" aria-hidden="true"></i>${bal.toLocaleString()}</b><span>Crackers</span></div></div>`;
   let next = '';
   if (!g) next = `<div class="mt-next"><div class="mt-k">Next game</div><div class="mt-v">${L.phase === PHASES.PRE ? 'The season is over. Next season starts when it is published.' : 'No games left on your schedule.'}</div></div>`;
   else {
@@ -3493,7 +3493,7 @@ PAGES.game = function (id) {
       if (P.gp && ppgRank[t.id] && papgRank[o.id] && ppgRank[t.id] <= 3 && papgRank[o.id] <= 3) F.push([78, `Strength on strength: ${possN(t.name)} offense (${ord(ppgRank[t.id])} in scoring) against ${possN(o.name)} defense (${ord(papgRank[o.id])} in points allowed).`]);
       const f = formOf(t); if (f != null && Math.abs(f) >= 5) F.push([50, f > 0 ? pick([`${Cap(nick(t))} have been playing ${f.toFixed(1)} points a game better than expected over their last three.`, `Nobody's been hotter than ${t.name} lately: ${f.toFixed(1)} points a game better than the model expected over three weeks.`]) : `${t.name} has been ${Math.abs(f).toFixed(1)} points a game worse than expected over its last three.`]);
       if (P.ats[0] + P.ats[1] >= 4 && Math.abs(P.ats[0] - P.ats[1]) >= 2) F.push([40, P.ats[0] > P.ats[1] ? `${t.name} has been a bettor's friend at ${P.ats[0]}-${P.ats[1]} against the spread.` : `${t.name} is ${P.ats[0]}-${P.ats[1]} against the spread, which bettors have noticed.`]);
-      if (P.ou[0] + P.ou[1] >= 4 && Math.abs(P.ou[0] - P.ou[1]) >= 3) F.push([38, `${possN(t.name)} games have gone ${fmtOU(P.ou)} against the total.`]);
+      if (P.ou[0] + P.ou[1] >= 4 && Math.abs(P.ou[0] - P.ou[1]) >= 3) F.push([38, `${possN(t.name)} games have gone ${P.ou[0] > P.ou[1] ? 'over' : 'under'} the total in ${Math.max(P.ou[0], P.ou[1])} of ${P.ou[0] + P.ou[1] + (P.ou[2] || 0)}.`]);
       if (dog === t && P.dog[0] + P.dog[1] >= 2) F.push([45, `As an underdog, ${t.name} is ${P.dog[0]}-${P.dog[1]} straight up this season.`]);
       if (hasCoach(t)) { const n = careerWins(coachOfT(t), true); if (n >= 5) F.push([28, `${coachOfT(t)} has ${n} career wins in the league${(n + 1) % 5 === 0 ? `, so a win here would be No. ${n + 1}` : ''}.`]); }
     });
@@ -3647,7 +3647,7 @@ function header() {
   const reg = L.phase === PHASES.REG;
   $('#bWeek').textContent = reg ? L.week : wl;
   $('#bWeek').classList.toggle('word', !reg);
-  $('#bWeekLbl').textContent = reg ? 'Current Week' : 'Phase';
+  $('#bWeekLbl').textContent = reg ? 'Week' : '';
   const adv = projectedAdvance();
   $('#bAdv').hidden = !adv;
   if (adv) { $('#bAdvT').textContent = new Date(adv).setHours(23, 59, 59, 999) < Date.now() ? 'Any day now' : fmtAdvance(adv); const hol = L.advancedAt ? advanceDue(L.advancedAt).holidays : []; $('#bAdv').title = `Advances are 3 days apart${hol.length ? `, +${hol.length} day${hol.length > 1 ? 's' : ''} for ${hol.join(' and ')}` : ''}.`; }
@@ -3670,7 +3670,7 @@ function acctHtml(p) {
   const T = p?.teamId ? team(p.teamId) : null, name = (T && T.coach) || p?.name || '';
   const hello = `${greeting()}${name ? `, <b>Coach ${esc(name)}</b>` : ''}`;
   const bits = [];
-  if (T) bits.push(`<span class="bal"><b>${bankroll(p.id).balance.toLocaleString()}</b> Crackers</span>`);
+  if (T) bits.push(`<span class="bal"><i class="ccoin" aria-hidden="true"></i><b>${bankroll(p.id).balance.toLocaleString()}</b> Crackers</span>`);
   const g = T && nextGameOf(T.id);
   if (g) {
     const home = g.home === T.id, opp = team(home ? g.away : g.home);
@@ -3760,7 +3760,7 @@ function edgeHint(n) {
 function miniBar() {
   const L = D.league, p = auth.profile, T = p?.teamId ? team(p.teamId) : null;
   const wk = $('#mbWk'); if (wk) wk.textContent = `S${seasonNum()} · ${L.phase === PHASES.REG ? 'Week ' + L.week : weekLabel()}`;
-  const b = $('#mbBal'); if (b) { b.hidden = !T; if (T) b.innerHTML = `<b>${bankroll(p.id).balance.toLocaleString()}</b> Crackers`; }
+  const b = $('#mbBal'); if (b) { b.hidden = !T; if (T) b.innerHTML = `<i class="ccoin" aria-hidden="true"></i><b>${bankroll(p.id).balance.toLocaleString()}</b>`; }
   if (!miniBar.obs && 'IntersectionObserver' in window && $('.hero')) {
     miniBar.obs = new IntersectionObserver(es => document.body.classList.toggle('mini-on', !es[0].isIntersecting), { rootMargin: '-40px 0px 0px 0px' });
     miniBar.obs.observe($('.hero'));

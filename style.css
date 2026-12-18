@@ -2641,3 +2641,81 @@ table.carousel td:first-child,table.carousel th:first-child{position:sticky;left
 .bugtag.rv{color:#ff7a66}
 .gp-tags{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;margin:8px 0 2px}.gp-tags .h2h{margin:0}
 .gp-rv{font:800 12.5px/1 var(--cond);letter-spacing:.6px;color:#ff7a66;text-transform:uppercase;border:1px solid rgba(255,122,102,.45);border-radius:999px;padding:5px 10px;white-space:nowrap}
+
+/* ===================== OEC brand polish (Dec 18, 2026) =====================
+   Taken from the logo: OEC red, the chrome of the "EC", the gold of "CRACKERS", and the saltine itself.
+   One signature device: the Cracker coin (a toasted saltine with its dock holes) marks every Cracker amount and
+   the Pass button. Everything else stays quiet. */
+:root{
+  --oec-red:#d3121c; --oec-red-deep:#7a0a10;
+  --chrome-hi:#ffffff; --chrome-lo:#a9adb4;
+  --cracker-gold-hi:#ffd54a; --cracker-gold-lo:#f2a516;
+  --saltine:#e7c27c; --saltine-edge:#b98634; --saltine-hole:rgba(122,74,18,.55);
+}
+/* The saltine: toasted square, slightly rounded, 3x3 dock holes. */
+.ccoin{display:inline-block;width:.95em;height:.95em;vertical-align:-.12em;margin-right:.32em;border-radius:.16em;flex:none;
+  background:radial-gradient(circle,var(--saltine-hole) 0 .055em,transparent .07em) 0 0/.32em .32em,linear-gradient(150deg,#f4d79b,var(--saltine) 55%,#d5a556);
+  background-position:.0em .0em,0 0;box-shadow:inset 0 0 0 .06em var(--saltine-edge),0 1px 2px rgba(0,0,0,.45)}
+.bal .ccoin,.mb-bal .ccoin{font-size:13px}
+.bk b .ccoin{font-size:.7em;vertical-align:.05em}
+
+/* Masthead: the wordmark reads like the logo (red O, chrome EC); season and week sit in one score bug. */
+.wm i{font-style:inherit}
+.wm-o{color:#ff2a33!important}
+.wm-ec{background:linear-gradient(180deg,var(--chrome-hi) 0%,#e3e4e7 45%,var(--chrome-lo) 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;padding-right:.08em}
+.badges{gap:0!important;align-self:center}
+.badges{width:auto!important;flex:none}
+.badges .badge:not(.adv){display:flex!important;flex-direction:row!important;align-items:baseline!important;justify-content:center;flex:none!important;gap:5px;min-width:0!important;padding:7px 12px!important;border-radius:0;box-shadow:none;
+  background:#0d0a0b!important;border:1px solid rgba(220,222,228,.28)!important;color:var(--text)}
+.badges .badge:not(.adv):first-child{border-radius:10px 0 0 10px;border-right:0!important;background:linear-gradient(160deg,var(--oec-red),var(--oec-red-deep))!important;border-color:rgba(255,120,120,.35)!important}
+.badges .badge.gold{border-radius:0 10px 10px 0}
+.badges .badge:not(.adv) span{display:inline;font-size:12px!important;letter-spacing:.2px!important;text-transform:none;font-weight:600;color:rgba(255,255,255,.78)!important;opacity:1}
+.badges .badge:not(.adv) b{display:inline;font-family:var(--cond);font-style:italic;font-weight:800;font-size:21px!important;line-height:1;color:#fff}
+.badges .badge.gold b{color:var(--cracker-gold-hi)!important}
+.badges .badge.gold b.word{font-size:16px!important;font-family:var(--cond)}
+.badges .badge.adv{border-radius:10px;margin-left:8px}
+
+/* Page titles pick up the logo's chrome. */
+#pageTitle{background:linear-gradient(180deg,#fff 0%,#e4e5e8 50%,#9ea2aa 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;padding-right:.1em}
+
+/* The Pass button is a Cracker. */
+nav.tabbar a.mid svg{border-radius:13px!important;color:#4a2c06;stroke:#4a2c06;
+  background:radial-gradient(circle,var(--saltine-hole) 0 1.6px,transparent 2.2px) 5px 5px/10.5px 10.5px,linear-gradient(150deg,#f6dda6,var(--saltine) 55%,#cf9c48)!important;
+  box-shadow:inset 0 0 0 2px var(--saltine-edge),0 6px 16px rgba(0,0,0,.5),0 0 0 3px rgba(0,0,0,.35)!important}
+nav.tabbar a.mid.on svg{box-shadow:inset 0 0 0 2px var(--saltine-edge),0 0 0 3px var(--cracker-gold-hi),0 6px 16px rgba(0,0,0,.5)!important}
+
+@media (prefers-reduced-motion:reduce){.ccoin{transition:none}}
+/* Phones: the score bug and the account row share one line. */
+@media (max-width:767px){
+  .hdr-right{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;flex-wrap:wrap;gap:8px 10px!important;width:100%}
+  .hdr-right .badges{order:0}.hdr-right .acct{order:1;flex:1 1 auto;min-width:0}
+}
+.mt-bal b .ccoin{font-size:.62em;vertical-align:.08em}
+
+/* ---- Page polish (Dec 18, 2026) ---- */
+/* Home: the week's games sit straight on the page, not in a card inside a card. */
+.card.matchbox{background:transparent!important;border:0!important;padding:0!important;box-shadow:none!important}
+.card.matchbox .card.game{background:var(--card)!important;margin-bottom:12px}
+/* Game page: the city sits under the stadium name instead of wrapping off its end. */
+.gpm-city{display:block;font-size:13px}
+/* Standings: the tier leader's reason on its own line, no stray dot. */
+.tiernote .tn-how{display:block;margin-top:2px}
+/* Postseason: the four tier cards sit two by two on a phone, each one compact. */
+.tierchamps{grid-template-columns:1fr 1fr!important;gap:10px!important;margin-bottom:14px}
+.tierchamps .card.tc{margin:0;padding:12px}
+.tierchamps .tc-team b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tierchamps .tc-team span{flex:1}
+.tierchamps .tc-tags{margin:0}
+@media (max-width:340px){.tierchamps{grid-template-columns:1fr!important}}
+/* Team and coach headers: key numbers on an even grid, so no value is left alone on a row. */
+.stat.hstat{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:12px 14px}
+.stat.hstat>div{min-width:0}
+.stat.hstat>div b{display:block;font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+@media (max-width:480px){.stat.hstat{grid-template-columns:repeat(3,minmax(0,1fr))}.stat.hstat>div b{font-size:17px}}
+/* Rules: one marker per section (the turning arrow on the right), titles left-aligned. */
+details.card.rulesec>summary::before{content:none}
+details.card.rulesec>summary{justify-content:space-between;flex-wrap:nowrap;text-align:left}
+details.card.rulesec>summary b{flex:1;text-align:left;font-size:16px}
+details.card.rulesec>summary .fold-go{color:var(--gold);transition:transform .15s}
+details.card.rulesec[open]>summary .fold-go{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){details.card.rulesec>summary .fold-go{transition:none}}
