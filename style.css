@@ -2777,3 +2777,17 @@ details.card.rulesec[open]>summary .fold-go{transform:rotate(180deg)}
 /* Search: the results list scrolls inside the pop-up (it can shrink to the space left above the keyboard). */
 .qsearch{max-height:min(80vh,calc(var(--vvh,100vh) - 24px))!important;overflow:hidden!important}
 .qsearch .qs-out{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}
+/* Header score bug: Season and Week sit in the middle of their boxes, and Next advance matches their height with
+   room between its label and date. */
+.badges{align-items:stretch!important}
+.badges .badge:not(.adv){align-items:center!important;min-height:46px;padding:0 14px!important}
+.badges .badge:not(.adv) span{line-height:1!important;position:relative;top:1px}
+.badges .badge:not(.adv) b{line-height:1!important}
+.badges .badge.adv{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:6px!important;
+  min-height:46px;padding:6px 14px!important;flex:none!important;background:#0d0a0b!important;border:1px solid rgba(220,222,228,.28)!important;box-shadow:none!important}
+.badges .badge.adv span{font-size:10px!important;letter-spacing:1px!important;line-height:1!important;color:rgba(255,255,255,.7)!important}
+.badges .badge.adv b{font-family:var(--body)!important;font-style:normal!important;font-weight:700!important;font-size:14px!important;line-height:1.1!important;letter-spacing:0!important;color:#fff}
+@media (max-width:340px){.badges .badge:not(.adv){padding:0 10px!important}.badges .badge.adv{padding:6px 10px!important}.badges .badge.adv b{font-size:13px!important}}
+/* A long week name (bowl season, playoff rounds) pushes Next advance onto its own centered line instead of off the screen. */
+@media (max-width:767px){.badges{flex-wrap:wrap!important;justify-content:center!important;row-gap:6px!important;max-width:100%}
+  .badges .badge.adv{margin-left:8px}}
