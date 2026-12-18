@@ -41,6 +41,8 @@ jobs:
       DISCORD_RECAPS: ${{ secrets.DISCORD_RECAPS }}
       # Game Times thread (or channel): "Chunky vs Kahuna 6:30pm Wed" becomes a kickoff for the commissioner to post.
       DISCORD_SCHED: ${{ secrets.DISCORD_SCHED }}
+      # Booth thread (or channel) in #streams-and-broadcasts: broadcast crews and commentary requests.
+      DISCORD_BOOTH: ${{ secrets.DISCORD_BOOTH }}
       CARD: ${{ github.event.inputs.card }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     timeout-minutes: 8
@@ -437,6 +439,7 @@ jobs:
               DREC = os.environ.get('DISCORD_RECAPS', '').strip() or DFEED
               DDRAFT = os.environ.get('DISCORD_DRAFT', '').strip()
               DSCHED = os.environ.get('DISCORD_SCHED', '').strip()
+              DBOOTH = os.environ.get('DISCORD_BOOTH', '').strip()
               def dcall(path, body=None, method=None, tries=2):
                   rq = urllib.request.Request('https://discord.com/api/v10' + path, data=json.dumps(body).encode() if body is not None else None, method=method,
                       headers={'Authorization': 'Bot ' + DTOK, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
@@ -1798,6 +1801,15 @@ jobs:
                     # Remember this week's Game of the Week, so the results card can still mark it after the league moves on.
                     gw0 = lg.get('gotw') or {}
                     if gw0.get('gameId'): st['gotwLast'] = {'season': gw0.get('season'), 'week': gw0.get('week'), 'gameId': gw0.get('gameId')}
+                    # One-time Cracker bonuses (league.bonuses): the coach (or everyone) hears about it, with the reason.
+                    bl = [b for b in ((lg.get('bonuses') or {}).get(str(lg.get('season'))) or (lg.get('bonuses') or {}).get(lg.get('season')) or []) if isinstance(b, dict) and b.get('id')]
+                    if 'bonusSeen' not in st: st['bonusSeen'] = [b['id'] for b in bl]   # first run: nothing old is announced
+                    for b in bl:
+                        if b['id'] in st['bonusSeen']: continue
+                        st['bonusSeen'] = (st['bonusSeen'] + [b['id']])[-200:]
+                        amt = int(float(b.get('amt') or 0)); why = str(b.get('why') or 'A bonus from the commissioners')[:150]
+                        if b.get('to') == 'all': to('advance', f'🎁 {amt:,} bonus Crackers for everyone', why, link + '#mybets', tag='bonus')
+                        elif b.get('to'): to('advance', f'🎁 You got {amt:,} bonus Crackers', why, link + '#mybets', uids={b['to']}, tag='bonus' + b['id'], default=True)
                     # Commissioner announcement
                     if ann.get('id') and ann.get('id') != st.get('ann'):
                         to('advance', '📣 From the Commissioner', ann.get('text', ''), link + '#home', tag='news')
@@ -2219,6 +2231,54 @@ jobs:
                     try: draft_tick()
                     except urllib.error.HTTPError as e: print('team draft skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('team draft skipped:', repr(e)[:200])
+                # Teams thread: the league's coach lineup (coach and team, by conference) once each season starts, and again when
+                # a coach joins mid-season, with a welcome for each new coach. Read-free: teams come from season.json; users are
+                # read only when there is something to post (for @mentions).
+                def teams_tick():
+                    # Only while a season is being played (lineups change all offseason); a new season's lineup posts in its first week.
+                    if str(LG.get('phase') or '') not in ('Regular Season', 'Conference Championship', 'Postseason'): return
+                    se = int(LG.get('season') or 0)
+                    if not se or SNAPT is None: return
+                    cur = {}
+                    for t in SNAPT.values():
+                        c = str(t.get('coach') or '').strip()
+                        if not c or c.upper() == 'CPU' or t.get('deleted'): continue
+                        cur[f"{c}|{t['id']}"] = {'c': c, 'tid': t['id'], 'name': t.get('name') or tname(t['id']), 'conf': str(t.get('conf') or '')}
+                    if not cur: return
+                    tl = st.setdefault('teamsLine', {})
+                    prev = tl.get('keys') if tl.get('s') == se else None
+                    new_season = tl.get('s') != se
+                    if not new_season and prev is not None and set(prev) == set(cur): return
+                    added = [] if prev is None and not tl.get('keys') else [cur[k] for k in cur if k not in set(prev or tl.get('keys') or [])]
+                    users_ = [u for u in docs_auth('users') if not u.get('deleted')]
+                    U_ = {str(u.get('name') or '').strip().lower(): u for u in users_}
+                    ids_ = (st.get('draft') or {}).get('ids') or {}
+                    def tagc(c):
+                        did = (U_.get(c.lower()) or {}).get('discord') or ids_.get(c.lower())
+                        return f'<@{did}>' if did else f'**{c}**'
+                    def post(text):
+                        dcall(f'/channels/{DDRAFT}/messages', {'content': text[:1990], 'allowed_mentions': {'parse': ['users']}}); time.sleep(0.5)
+                    n = se - int(LG.get('firstSeason') or 2026) + 1
+                    order = [x['conf'] for x in sorted(TLIST, key=lambda x: x['t'])] if TIERS.get('from') else []
+                    by = {}
+                    for x in cur.values(): by.setdefault(x['conf'] or 'Other teams', []).append(x)
+                    lines = [f"🏈 **Season {n} coaches{' (updated)' if not new_season else ''}**"]
+                    for conf in order + sorted(k for k in by if k not in order):
+                        if conf not in by: continue
+                        t_ = TCONF.get(conf)
+                        lines.append(f"**{conf}{f' · Tier {t_['t']}' if t_ else ''}**: " + ', '.join(f"{x['c']} ({x['name']})" for x in sorted(by[conf], key=lambda x: x['c'].lower())))
+                    for x in added:
+                        conf = x['conf']; t_ = TCONF.get(conf)
+                        post(f"👋 Welcome to the OEC, {tagc(x['c'])}! You're coaching **{x['name']}**" + (f" in the {conf}{f' (Tier {t_['t']})' if t_ else ''}" if conf else '') + ". "
+                             f"Start with #rules, agree game times in #scheduling (then post them in Game Times), report your finals in Results, and sign in on the league hub: {link}")
+                    post('\n'.join(lines))
+                    st['teamsLine'] = {'s': se, 'keys': sorted(cur)}
+                    print('teams thread: lineup posted', len(cur), 'coaches; welcomed', [x['c'] for x in added])
+                if DTOK and DDRAFT:
+                    try: teams_tick()
+                    except urllib.error.HTTPError as e: print('teams thread skipped:', e.code, e.read().decode(errors='ignore')[:200])
+                    except Exception as e: print('teams thread skipped:', repr(e)[:200])
+
                 # ---- Screenshot imports: read the commissioner's uploaded pictures with Gemini ----
                 # Commissioner Tools → Screenshots saves each picture (a shrunk JPEG) as an `imports` doc with status
                 # 'pending'. This reads a few per run and saves what it found as JSON text (`out`); the commissioner checks
@@ -2455,6 +2515,95 @@ jobs:
                                         print('kickoff request:', g['id'], wtxt)
                     except urllib.error.HTTPError as e: print('discord game times skipped:', e.code, e.read().decode(errors='ignore')[:200])
                     except Exception as e: print('discord game times skipped:', repr(e)[:200])
+                # Booth thread (commentary): "Indiana vs Miami, PBP: Chunky, Color: Kahuna, Sideline: Clay" saves the game's crew
+                # (shown on the game page; each named coach gets a heads-up). "Request: Indiana vs Miami Sat 8pm" (or "need
+                # commentary ...") asks for a crew: the commissioners get a notification and an inbox item. ✅ = read, ❓ = no match.
+                # Games come from season.json (no database reads); one read-free Discord call when nothing was posted.
+                if DTOK and DBOOTH:
+                    try:
+                        last = st.get('boothLast')
+                        if not last:
+                            m0 = dcall(f'/channels/{DBOOTH}/messages?limit=1') or []
+                            st['boothLast'] = m0[0]['id'] if m0 else '0'
+                        else:
+                            raw = sorted(dcall(f'/channels/{DBOOTH}/messages?after={last}&limit=50') or [], key=lambda m: int(m['id']))
+                            if raw: st['boothLast'] = raw[-1]['id']
+                            msgs = [m for m in raw if not (m.get('author') or {}).get('bot')]
+                            if msgs:
+                                se = int(lg.get('season') or 0)
+                                try: gs = [g for g in (json.load(open('season.json')).get('games') or []) if not g.get('deleted') and g.get('homeScore') is None and int(g.get('season') or 0) == se]
+                                except Exception: gs = [g for g in query('games', 'season', 'EQUAL', se) if not g.get('deleted') and g.get('homeScore') is None]
+                                norm = lambda x: re.sub(r'[^a-z0-9]', '', str(x or '').lower())
+                                keys = {}
+                                for g in gs:
+                                    for tid in (g.get('home'), g.get('away')):
+                                        if tid in keys or not tid: continue
+                                        tname(tid); t = teams.get(tid) or {}
+                                        keys[tid] = {k for k in (norm(t.get('abbr')), norm(t.get('name')), norm(tid), norm(t.get('coach'))) if k and k != 'cpu'}
+                                        keys[tid] |= {norm(k) for k, v in PALIAS.items() if v == tid and len(norm(k)) >= 2}
+                                        hc = g.get('homeCoach') if g.get('home') == tid else g.get('awayCoach')
+                                        if hc and norm(hc) != 'cpu': keys[tid].add(norm(hc))
+                                def who(name):
+                                    n = norm(re.sub(r'(?i)\b(coach|the|request(ing)?|need(s|ing)?|commentary|for|booth)\b', '', name))
+                                    if len(n) < 2: return None
+                                    hit = [t for t, ks in keys.items() if n in ks]
+                                    if len(hit) != 1: hit = [t for t, ks in keys.items() if len(n) >= 3 and any(k.startswith(n) for k in ks)]
+                                    return hit[0] if len(hit) == 1 else None
+                                VS = re.compile(r'\s+(?:vs\.?|v\.?|versus|@|at)\s+|\s*@\s*', re.I)
+                                LBL = re.compile(r'\b(pbp|play[\s-]*by[\s-]*play|colou?r|analyst|sidelines?)\b\s*[:=\-–]?\s*', re.I)
+                                ROLE = lambda w: 'pbp' if w.lower().startswith(('pbp', 'play')) else 'side' if w.lower().startswith('side') else 'color'
+                                TAIL = re.compile(r'\s+(?:on\s+)?(?:today|tonight|tomorrow|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b.*$|\s+\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?\b.*$|\s+\d{1,2}/\d{1,2}.*$', re.I)
+                                def game_of(text):
+                                    parts = [p for p in VS.split(TAIL.sub('', text.strip(' ,;:|-–'))) if p.strip()]
+                                    if len(parts) < 2: return None
+                                    t1, t2 = who(parts[0]), who(parts[-1])
+                                    mine = sorted([g for g in gs if t1 and t2 and {g.get('home'), g.get('away')} == {t1, t2}], key=lambda g: abs(int(g.get('week') or 0) - int(lg.get('week') or 0)))
+                                    return mine[0] if mine else None
+                                users_ = None
+                                for m in msgs:
+                                    ok, unsure = False, False
+                                    au = m.get('author') or {}; by = (au.get('global_name') or au.get('username') or '')[:40]
+                                    for line in (m.get('content') or '').splitlines():
+                                        line = line.strip()
+                                        if not line: continue
+                                        labs = list(LBL.finditer(line))
+                                        if labs:
+                                            g = game_of(line[:labs[0].start()])
+                                            if not g: unsure = True; continue
+                                            crew = {}
+                                            for i, mt in enumerate(labs):
+                                                v = line[mt.end():labs[i + 1].start() if i + 1 < len(labs) else len(line)].strip(' ,;|/&-–')
+                                                if v: crew[ROLE(mt.group(1))] = v[:30]
+                                            if not crew: unsure = True; continue
+                                            f = {k: {'stringValue': v} for k, v in crew.items()}; f['by'] = {'stringValue': by}; f['at'] = {'integerValue': str(int(now))}
+                                            call(f"{base}/games/{g['id']}?updateMask.fieldPaths=crew&updateMask.fieldPaths=boothReq&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'boothReq': {'nullValue': None}, 'crew': {'mapValue': {'fields': f}}}}, method='PATCH')
+                                            ok = True
+                                            # Each crew member who is a league coach gets a heads-up.
+                                            if users_ is None: users_ = docs_auth('users')
+                                            names = {norm(v): k for k, v in crew.items()}
+                                            for u in users_:
+                                                for nm_ in (u.get('name'), (teams.get(u.get('teamId')) or {}).get('coach')):
+                                                    if nm_ and norm(nm_) in names:
+                                                        lbl_ = {'pbp': 'play-by-play', 'color': 'color', 'side': 'sideline'}[names[norm(nm_)]]
+                                                        to('reports', f"🎙️ You're on the call: {ab(g.get('away'))} @ {ab(g.get('home'))}", f'You have {lbl_}. The crew is on the game page.', link + f"#game/{g['id']}", uids={u['id']}, tag='crew' + g['id'], default=True)
+                                                        break
+                                            print('booth crew:', g['id'], crew)
+                                        elif re.search(r'\b(request|need|looking for|want|anyone)\b', line, re.I) and VS.search(line):
+                                            mt = re.search(r'(?i)\b(?:request(?:ing)?|need(?:s|ing)?|looking for|want(?:s|ing)?|anyone)\b[^:]*?:?\s*', line)
+                                            g = game_of(line[mt.end():] if mt and VS.search(line[mt.end():]) else line)
+                                            if not g: unsure = True; continue
+                                            call(f"{base}/games/{g['id']}?updateMask.fieldPaths=boothReq&updateMask.fieldPaths=upd", {'fields': {'upd': {'timestampValue': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, 'boothReq': {'mapValue': {'fields': {
+                                                'by': {'stringValue': by}, 'ts': {'integerValue': str(int(now))}, 'text': {'stringValue': line[:120]}}}}}}, method='PATCH')
+                                            ok = True
+                                            if users_ is None: users_ = docs_auth('users')
+                                            to('reports', f"🎙️ Commentary wanted: {ab(g.get('away'))} @ {ab(g.get('home'))}", (f'From {by}. ' if by else '') + 'Post the crew in the Booth thread.', link.replace('index.html', '') + 'admin.html#rep', uids={u['id'] for u in users_ if u.get('role') == 'commish'}, tag='bo' + g['id'], default=True)
+                                            print('booth request:', g['id'])
+                                    for emo in (['✅'] if ok else []) + (['❓'] if unsure else []):
+                                        try: dcall(f"/channels/{DBOOTH}/messages/{m['id']}/reactions/{urllib.parse.quote(emo)}/@me", method='PUT'); time.sleep(0.4)
+                                        except Exception as e: print('discord reaction failed', repr(e)[:150])
+                    except urllib.error.HTTPError as e: print('discord booth skipped:', e.code, e.read().decode(errors='ignore')[:200])
+                    except Exception as e: print('discord booth skipped:', repr(e)[:200])
+
                 # Scores coaches reported on the hub (the "Report the final" box on their game page): the commissioner hears
                 # about each new one once, like a score posted in the Discord results thread. One small read per run.
                 try:

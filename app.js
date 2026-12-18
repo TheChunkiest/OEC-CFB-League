@@ -1,13 +1,13 @@
 import {
   $, $$, esc, D, DEMO, PHASES, START_CREDITS, loadAll, put, del, batch, newId, loadBallots, auth, isCommish, myTeam, watchAuth, login, signup, logout, PUSH_PREFS, pushDefaults, pushLocal, pushSupported, pushEnable, pushPrefs, pushDisable,
-  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, rivalryOf, rivalryName, rivalryRecords, rivalrySeries, winsLabel, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
+  resetPassword, refreshProfile, team, teamColor, isUserTeam, leagueTeams, teamIn, seasonCoaches, pastSeason, rivalryOf, rivalryName, rivalryRecords, rivalrySeries, winsLabel, crewOf, crewText, userTeams, played, seasonGames, coachOf, slug, fmtOdds, fmtLine,
   pctStr, weekLabel, chip, lineOf, records, streak, rec, orderGroup, raceSim, divisions, simulate, oddsHistory, currentPower, bankroll, wagerLabel,
   gotwTally, coachStats, coachPct, pastConfs, onLiveChange, vary, mascotOf, cashOutValue, CASHOUT_SHARE, coachSeasons, coachStops, awardGame, seasonPlaces, ordinal, kickoffOf, KICK_WINDOWS, windowTs, kickWindow, kickoffInvite, canSchedule, pendingInvites, invitesFor, fmtKick, KICK_SLOTS, projectedAdvance, fmtAdvance, wkName, gWeek, champOpen, titleSet, DIAG, storylines, seasonStorylines, RELIEF, seasonNum, futuresBoard, futuresOpen, futuresPosted, ensureFutures, friendlyError, refreshLive, juiceOf, nowUpto, gotwGameId, boostFor, winProfit, GOTW_BOOST, MAX_LEGS, parlayOdds, parlayProfit, winsBoard, winsPosted, legsHtml, bettors, isSpectator, titleOut, CCG_BOOST, boostName, divOf, oneConference, GAME_MARKETS, lineVal, AI, aiRecap, loadAI, teamPlayers, teamScouting, playerName, aiEditOf, topPlayers, fixText, fixName, aiPending, aiLive, fmtTime, profit, refreshWagers, selKey, rankName, rankOf, ownGame, ownLeg, OWN_BET_MSG, freshGames, ratings, powerRankings, lastPlayedWeek, clinchScenarios, winHistory, legLabel
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
 , isConfGame, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=184';
+} from './core.js?v=186';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -60,12 +60,12 @@ const lineText = (g, l = lineOf(g)) => {
   return `${l.spread === 0 ? 'PK' : esc(team(fav).abbr || team(fav).name) + ' ' + fmtLine(-Math.abs(l.spread))}${fj !== -110 ? ` (${fmtOdds(fj)})` : ''} · O/U ${l.total} · ${esc(team(g.away).abbr)} ${fmtOdds(l.mlAway)} / ${esc(team(g.home).abbr)} ${fmtOdds(l.mlHome)}`;
 };
 // Badges for a matchup: CPU GAME (a coach vs a CPU team) and the division when both teams share one.
-function gameTags(g) {
+function gameTags(g, o = {}) {
   const h = team(g.home), a = team(g.away), out = [];
   const cpu = side => { const c = coachOf(g, side); return !c || String(c).toUpperCase() === 'CPU'; };
   // Tiered seasons: a CPU game gets the CPU tag; a game between coaches gets only its conference (if it's a
   // conference game); Cracker Clash Series games are marked as such.
-  const rv = rivalryOf(g), rvT = rv ? `<span class="h2h rvtag" title="${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}">RIVALRY</span>` : '';
+  const rv = !o.noRv && rivalryOf(g), rvT = rv ? `<span class="h2h rvtag" title="${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}">RIVALRY</span>` : '';
   if (tiered(g.season)) {
     if (cpu('home') || cpu('away')) return '<span class="h2h cputag">CPU GAME</span>' + rvT;
     if (g.ccs) return '<span class="h2h ccstag" title="Cracker Clash Series: a cross-tier game between coaches">CRACKER CLASH</span>' + rvT;
@@ -281,6 +281,10 @@ function playersWatchCard(A, H, s) {
   return a || h ? `<div class="card"><h3 style="margin-top:0">Players to watch</h3><div class="rt-grid">${a}${h}</div><p class="muted small" style="margin:8px 0 0">${usedOvr ? (usedAI ? 'Rated teams: highest-rated healthy players from the broadcasts (1.0-10.0). Others: the top 5 by overall from the season-start roster, until their broadcasts are rated.' : 'Top 5 by overall from the season-start roster. Broadcast ratings take over once a team\'s games are rated.') : 'Highest-rated healthy players this season, from the broadcast ratings (1.0-10.0).'}</p></div>` : '';
 }
 // "Taylor Coleman" -> "T. Coleman"; a last name alone stays as is. (Recaps and previews keep full names.)
+// Story helpers for player ratings: "Jim Battles (QB)", "a 7.4" / "an 8.1", and a wording choice fixed by the game.
+const rName = p => `${p.n}${p.pos && p.pos !== '?' ? ` (${p.pos})` : ''}`;
+const aR = v => (/^8/.test(fmtRate(v)) ? 'an' : 'a');
+const gpick = g => { let h = 0; for (const c of String(g.id)) h = (h * 31 + c.charCodeAt(0)) | 0; let k = 0; return arr => arr[(Math.abs(h) + k++) % arr.length]; };
 const shortName = n => { const w = String(n).trim().split(/\s+/); return w.length < 2 ? w[0] : `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}`; };
 // Team page: the team's top 3 players on offense and defense this season (from the broadcasts the AI watched and the
 // commissioner's edits), and what's been working / where the team struggles.
@@ -704,7 +708,9 @@ async function draftPick(id) {
   route();
 }
 // The rulebook: sections with headings. league.rulebook = [{ h, items: [] }] once the commissioner saves one.
-const rulebook = () => Array.isArray(D.league.rulebook) && D.league.rulebook.length ? D.league.rulebook : RULEBOOK_S5;
+// Tiered seasons read the rules from the site files (RULEBOOK_S5 in core.js), so a rule change ships with the code and
+// nobody edits them by hand. Older seasons keep whatever was published.
+const rulebook = () => tiered() || !(Array.isArray(D.league.rulebook) && D.league.rulebook.length) ? RULEBOOK_S5 : D.league.rulebook;
 function rulebookHtml() {
   return `<h2>League Rules</h2><p class="h2sub">How the league is set up and run. Tap a section to open it.</p>` + rulebook().map((sec, i) => `<details class="card rulesec"${i === 0 ? ' open' : ''}><summary><b>${esc(sec.h)}</b><span class="fold-go" aria-hidden="true">▾</span></summary><ul class="clean">${(sec.items || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>`).join('');
 }
@@ -1020,6 +1026,7 @@ const PAGES = {
     if (!me) return html + `<div class="card empty"><a href="#account">Log in</a> to see your bets.</div>`;
     const bk = bankroll(me.id);
     html += bankStrip(me, s, bk) + artifactStrip(me.id, s) + `<h2>Season ${seasonNum()} Bets</h2><p class="h2sub">${open ? 'Open bets can be cashed out early from here when the cash-out shows.' : 'Every bet you made this season.'}</p>`;
+    if (bk.bonuses?.length) html += `<div class="card small" style="margin:-4px 0 10px"><b>🎁 Cracker bonuses</b> <span class="muted">(in your balance, not your Net)</span><ul class="clean" style="margin:6px 0 0">${bk.bonuses.map(x => `<li><b class="win">+${Math.round(+x.amt).toLocaleString()}</b> ${esc(x.why || 'Bonus')}${x.to === 'all' ? ' <span class="muted">(everyone)</span>' : ''}</li>`).join('')}</ul></div>`;
     if (bk.relief) html += `<p class="muted small" style="margin:-4px 0 10px">🪙 Your balance includes ${bk.relief} relief Crackers (${bk.reliefN} advance${bk.reliefN === 1 ? '' : 's'}). Relief isn't winnings, so it's not in your Net.</p>`;
     return html + myWagersHtml(me, s, open);
   },
@@ -2247,6 +2254,7 @@ function kickoffCard(g) {
   const lines = [];
   if (inv) lines.push(`<div class="gpm"><span class="gpi">🕗</span><span><b>${esc(fmtKick(inv.time))}</b></span></div>`);
   if (v) lines.push(`<div class="gpm"><span class="gpi">📍</span><span><b>${esc(v.name)}</b>${v.city ? ` <span class="muted">· ${esc(v.city)}</span>` : ''}${v.nick ? `<span class="snick">“${esc(v.nick)}”</span>` : ''}</span></div>`);
+  if (crewOf(g)) lines.push(`<div class="gpm"><span class="gpi">🎙️</span><span>${esc(crewText(g))}</span></div>`);
   let ctl = '';
   if (!done && inv) {
     ctl = (mineTeam || commish) && can ? `<div class="kcal"><button class="kresched" data-kcan="${esc(inv.id)}">${commish && !mineTeam ? 'Clear kickoff time' : 'Reschedule kickoff'}</button></div>` : '';
@@ -3280,6 +3288,12 @@ PAGES.game = function (id) {
   // reads the same way (no reshuffling on reload), but no two games read alike.
   const rng = (() => { let h = 2166136261; for (const c of String(g.id) + (done ? 'r' : 'p')) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } let a = h >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; })();
   const pick = arr => arr[Math.floor(rng() * arr.length)];
+  // Across a week: the stock lines (coach banter, "one play away"...) rotate by the game's place in its week, so the
+  // games of one week don't all read alike, and the banter shows up in only some of them. Neither uses rng(), so the
+  // rest of each story is unchanged.
+  const wkIds = D.games.filter(x => x.season === g.season && x.week === g.week && (x.type || 'reg') === (g.type || 'reg') && (played(x) === done)).map(x => x.id).sort();
+  const slot = Math.max(0, wkIds.indexOf(g.id)), hsh = k => { let h = 0; for (const c of k) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+  const rot = (k, arr) => arr[(hsh(k) + slot) % arr.length], sometimes = (k, n) => (hsh(k) + slot) % n === 0;
   const shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const coachOfT = t => t === H ? coachH : coachA, hasCoach = t => coachOfT(t) && coachOfT(t) !== 'CPU';
   const who = t => hasCoach(t) ? `${possN(coachOfT(t))} ${t.name}` : t.name;          // "Kahuna's FIU"
@@ -3301,7 +3315,7 @@ PAGES.game = function (id) {
   const paras = []; let stake = null;
   const divRec = t => { let w = 0, l = 0; D.games.filter(x => x.season === s && played(x) && (x.type || 'reg') === 'reg' && (x.home === t.id || x.away === t.id)).forEach(x => {
     const o = team(x.home === t.id ? x.away : x.home); if (!divOf(t, s) || divOf(o, s) !== divOf(t, s) || o.conf !== t.conf) return; const won = (x.home === t.id) === (+x.homeScore > +x.awayScore); won ? w++ : l++; }); return `${w}-${l}`; };
-  const recTxt = t => { const r = recs[t.id]; if (tiered(s)) return tierOfTeam(t) ? `${r.w}-${r.l} (${r.cw}-${r.cl} ${t.conf})` : 'CPU team'; if (t.conf !== L.conference) return `${r.w}-${r.l}`; return `${r.cw}-${r.cl} ${L.conference}${divOf(t, s) ? `, ${divRec(t)} ${divOf(t, s)}` : ''}`; };
+  const recTxt = t => { const r = recs[t.id]; if (tiered(s)) return tierOfTeam(t) ? `${r.w}-${r.l}, ${r.cw}-${r.cl} ${t.conf}` : 'CPU team'; if (t.conf !== L.conference) return `${r.w}-${r.l}`; return `${r.cw}-${r.cl} ${L.conference}${divOf(t, s) ? `, ${divRec(t)} ${divOf(t, s)}` : ''}`; };
   const cTxt = c => c && c !== 'CPU' ? `${possN(c)} ` : '';
   // ----- voice: what each team is about, from its playbook and its season so far -----
   // Playbooks give the scheme ("Air Raid", "Spread Option", "3-3-5 Tite"); scoring gives the identity. Lines built
@@ -3346,7 +3360,7 @@ PAGES.game = function (id) {
     else lead.push(pick([`${Cap(who(w))} beat ${who(lo)} ${ws}-${ls} in ${wkOf(g)}.`, `${wkOf(g)} went to ${who(w)}, ${ws}-${ls} over ${who(lo)}.`, `${Cap(who(w))} took care of ${who(lo)}, ${ws}-${ls}.`,
       `${Cap(who(w))} handled its business, ${ws}-${ls} over ${who(lo)}.`, `Final from ${wkOf(g)}: ${w.name} ${ws}, ${lo.name} ${ls}.${cw !== 'CPU' ? ` ${cw} will take it.` : ''}`, `${Cap(who(w))} got the job done against ${who(lo)}, ${ws}-${ls}.`]));
     if (g.type === 'ccg') lead.push(`That makes ${w.name} the Season ${seasonNum(s)} league champion${cw !== 'CPU' ? ` and puts ${cw} in the record books` : ''}.`);
-    if (upset) lead.push(pick([`The model gave ${w.name} just a ${pw}% chance before kickoff.`, `Going in, ${w.name} had a ${pw}% shot according to the model. So much for that.`, `Only ${pw}% of simulations had ${w.name} winning this one.`]));
+    if (upset) lead.push(rot('upset', [`The model gave ${w.name} just a ${pw}% chance before kickoff.`, `Going in, ${w.name} had a ${pw}% shot according to the model. So much for that.`, `Only ${pw}% of simulations had ${w.name} winning this one.`, `${w.name} won at ${pw}% odds. That's why they play the games.`]));
     // Color: what the score says about how it went, in the voice of someone who watched the scoreboard all night.
     {
       const sw_ = styleOf(w), cwN = cName(w), clN = cName(lo);
@@ -3360,10 +3374,19 @@ PAGES.game = function (id) {
       else if (ws >= 28 && mar >= 8) c = sw_ === 'air' ? pick([`${Cap(theirO(w))} made enough plays to keep ${lo.name} at arm's length.`, `${Cap(theirO(w))} did its thing, and ${nick(lo)} never quite caught up.`, `${Cap(theirO(w))} kept stretching the field, and ${lo.name} kept running out of answers.`])
         : sw_ === 'ground' ? pick([`${Cap(theirO(w))} kept the chains moving and the clock running, exactly how it's drawn up.`, `${Cap(theirO(w))} wore ${lo.name} down. Not flashy, just effective.`])
         : pick([`It was a steady, professional win for ${w.name}.`, `${w.name} never really let ${lo.name} get comfortable.`, `Solid all around for ${w.name}: score when you need to, get stops when it counts.`]);
-      else if (mar <= 7 && clN) c = pick([`${clN} was one play away. That's the kind of loss that keeps a coach up at night.`, `${Cap(who(lo))} had its chances. It just couldn't close.`]);
+      else if (mar <= 7 && clN) c = rot('close', [`${clN} was one play away.`, `${Cap(who(lo))} had its chances. It just couldn't close.`, `${lo.name} had it within reach and couldn't finish.`, `A play or two the other way and this one flips.`]);
       if (c) lead.push(c);
     }
     paras.push(lead.join(' '));
+    // Top performers from the broadcast's player ratings (published ratings only). The wording is picked from the game
+    // id, not the story's random draw, so the rest of the story stays the same once the ratings load.
+    { const rr = aiLive(g) ? aiRecap(g) : null, rp = side => (rr?.pl || []).filter(p => p.s === side && p.g).sort((a, b) => b.g - a.g);
+      if (rr) { const wS = g.home === w.id ? 'home' : 'away', lS = wS === 'home' ? 'away' : 'home', bw = rp(wS)[0], bl = rp(lS)[0];
+        const dw = rp(wS).find(p => p !== bw && p.u === 'D' && p.g >= 7.5), bits = [], hp = gpick(g);
+        if (bw) bits.push(hp([`${rName(bw)} led ${w.name} with ${aR(bw.g)} ${fmtRate(bw.g)} rating.`, `${w.name}'s best player on the field was ${rName(bw)}, rated ${fmtRate(bw.g)}.`, `${rName(bw)} graded out at ${fmtRate(bw.g)}, tops for ${w.name}.`]));
+        if (dw) bits.push(hp([`On defense, ${rName(dw)} earned ${aR(dw.g)} ${fmtRate(dw.g)}.`, `${rName(dw)} anchored the defense at ${fmtRate(dw.g)}.`]));
+        if (bl) bits.push(hp([`For ${lo.name}, ${rName(bl)} was the bright spot at ${fmtRate(bl.g)}.`, `${rName(bl)} did what he could for ${lo.name}, rated ${fmtRate(bl.g)}.`]));
+        if (bits.length) paras.push(bits.join(' ')); } }
     if (chr) paras.push(chr.winner === chx.from
       ? pick([`⚔️ ${chx.fromName} put ${chA} Crackers on this one before kickoff and challenged ${chx.toName} to match it. ${chx.toName} did, and now ${chx.toName} is paying up.`, `⚔️ The side bet: ${chx.fromName} challenged ${chx.toName} for ${chA} Crackers, and called it. That's ${chA} Crackers changing hands.`])
       : pick([`⚔️ ${chx.fromName} challenged ${chx.toName} for ${chA} Crackers before this one. ${chx.toName} accepted, won, and gets to collect.`, `⚔️ ${chx.fromName} picked the wrong coach to challenge. ${chx.toName} took the ${chA}-Cracker bet and cashed it.`]));
@@ -3392,11 +3415,11 @@ PAGES.game = function (id) {
     if (cw !== 'CPU') { const n = careerWins(cw, true) + 1; if (n && (n % 5 === 0 || n === 1)) F.push([50, `It's career win No. ${n} for ${cw} in the league.`]); }
     if (same && lastPlayedWeek(s) === g.week) { const ord2 = orderGroup(leagueTeams().filter(t => divOf(t, s) === dA).map(t => t.id), s); const pos = ord2.indexOf(w.id) + 1; if (pos) F.push([48, pos === 1 ? `${w.name} sits atop the ${dA} after this one.` : `${w.name} is ${ord(pos)} in the ${dA} now.`]); }
     // A little personality: the two coaches, the rosters on paper.
-    if (cw !== 'CPU' && cl !== 'CPU') F.push([52 + rng() * 20, mar >= 21 ? pick([`${cw} gets the bragging rights in the group chat this week, and it isn't close.`, `Somebody check on ${cl}. That one's going to sting for a few days.`, `${cl} will be studying the film and the schedule, probably in that order.`])
-      : mar <= 7 ? pick([`${cw} survives, ${cl} stews. Expect this one to come up again.`, `${cw} gets to talk a little trash this week. ${cl} gets to plan the rematch.`, `Tip of the cap to both coaches. ${cw} just made one more play than ${cl}.`])
-      : pick([`Tip of the cap to ${cw}, who had ${w.name} ready to go.`, `${cw} earned the right to talk a little trash this week. Don't be surprised if it shows up in the group chat.`, `${cl} will want this one back.`])]);
-    else if (cw !== 'CPU') F.push([40 + rng() * 15, pick([`Not a bad day at the office for ${cw}.`, `${cw} will take that and move on.`, `Business handled for ${cw}.`])]);
-    else if (cl !== 'CPU') F.push([45 + rng() * 15, pick([`Tough one for ${cl}. The computer doesn't care about feelings.`, `${cl} lost to the CPU, and the group chat will not let that go quietly.`])]);
+    if (cw !== 'CPU' && cl !== 'CPU' && sometimes('banter', 2)) F.push([52 + rng() * 20, mar >= 21 ? rot('b1', [`${cw} gets the bragging rights in the group chat this week, and it isn't close.`, `Somebody check on ${cl}. That one's going to sting for a few days.`, `${cl} will be studying the film and the schedule, probably in that order.`])
+      : mar <= 7 ? rot('b2', [`${cw} survives, ${cl} stews. Expect this one to come up again.`, `${cw} gets to talk a little trash this week. ${cl} gets to plan the rematch.`, `Tip of the cap to both coaches. ${cw} just made one more play than ${cl}.`])
+      : rot('b3', [`Tip of the cap to ${cw}, who had ${w.name} ready to go.`, `${cw} earned the right to talk a little trash this week. Don't be surprised if it shows up in the group chat.`, `${cl} will want this one back.`])]);
+    else if (cw !== 'CPU' && cl === 'CPU' && sometimes('cpuw', 2)) F.push([40 + rng() * 15, rot('b4', [`Not a bad day at the office for ${cw}.`, `${cw} will take that and move on.`, `Business handled for ${cw}.`])]);
+    else if (cl !== 'CPU' && cw === 'CPU' && sometimes('cpul', 2)) F.push([45 + rng() * 15, rot('b5', [`Tough one for ${cl}. The computer doesn't care about feelings.`, `${cl} lost to the CPU, and the group chat will not let that go quietly.`])]);
     if (w.ovr && lo.ovr && lo.ovr - w.ovr >= 3) F.push([50, pick([`On paper, ${lo.name} had the better roster (${lo.ovr} overall to ${w.ovr}). Games aren't played on paper.`, `${w.name} won with less talent on paper, ${w.ovr} overall against ${possN(lo.name)} ${lo.ovr}. That's coaching.`])]);
     // Always-true background facts so every recap has some depth.
     const rAfter = records(s, g.week + 1), rw = rAfter[w.id], rl = rAfter[lo.id];
@@ -3431,7 +3454,7 @@ PAGES.game = function (id) {
     // Lead.
     const ko = kickoffOf(g), v = venueOf(g);
     const opener = pick([
-      `${Cap(who(A))} (${recTxt(A)}) ${g.neutral ? 'meets' : 'travels to face'} ${who(H)} (${recTxt(H)}) ${g.type === 'ccg' ? ' in the league title game' : ` in ${wkOf(g)}`}${v && !g.neutral ? ` at ${v.nick ? `${v.name}, better known as ${v.nick}` : v.name}` : g.neutral ? ' at a neutral site' : ''}.`,
+      `${Cap(who(A))} (${recTxt(A)}) ${g.neutral ? 'meets' : 'travels to face'} ${who(H)} (${recTxt(H)})${g.type === 'ccg' ? ' in the league title game' : ` in ${wkOf(g)}`}${v && !g.neutral ? ` at ${v.nick ? `${v.name}, better known as ${v.nick}` : v.name}` : g.neutral ? ' at a neutral site' : ''}.`,
       `${g.type === 'ccg' ? 'The league title game' : `${wkOf(g)}`} brings ${who(A)} (${recTxt(A)}) ${g.neutral ? 'and' : 'to'} ${who(H)} (${recTxt(H)})${v && !g.neutral ? ` at ${v.name}` : ''}.`,
       `${Cap(who(H))} (${recTxt(H)}) ${g.neutral ? 'meets' : 'welcomes'} ${who(A)} (${recTxt(A)})${g.type === 'ccg' ? ' in the league title game' : ` in ${wkOf(g)}`}.`]);
     let line = '';
@@ -3439,6 +3462,12 @@ PAGES.game = function (id) {
     if (l && p) line = !fav || l.spread === 0 ? `The books can't separate them: it's a pick'em with a total of ${l.total}.` : pick([`${fav.name} is laying ${Math.abs(l.spread)} with ${an(Math.max(p.a, p.h))} ${Math.max(p.a, p.h)}% chance to win, and the total sits at ${l.total}.`, `The line has ${fav.name} by ${Math.abs(l.spread)} (${Math.max(p.a, p.h)}% to win), total ${l.total}.`, `${dog.name} is getting ${Math.abs(l.spread)} points. The model gives it ${an(Math.min(p.a, p.h))} ${Math.min(p.a, p.h)}% shot at the outright win, and the total is ${l.total}.`]);
     const tag = g.type === 'ccg' ? ` It's the league championship, and bets on it get a +${Math.round((CCG_BOOST - 1) * 100)}% profit boost.` : isOpener(g) ? ` It's a Week 0 game, and moneyline bets on either side get a +${Math.round((OPENER_BOOST - 1) * 100)}% profit boost.` : isGotw ? pick([` The league voted it Game of the Week, so bets on it get a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost.`, ` It's the Game of the Week, which means a +${Math.round((GOTW_BOOST - 1) * 100)}% profit boost on bets.`]) : '';
     paras.push(`${opener} ${line}${tag}${ko ? ` Kickoff is set for ${fmtKick(ko)}.` : ''}`.trim());
+    // Each team's top-rated healthy player this season, from the broadcasts' player ratings.
+    if (AI.moms) { const st = t => teamPlayers(t.id, s).filter(x => x.grade && !isOut(t.id, x.name))[0], sa = st(A), sh = st(H), hp = gpick(g);
+      const avg = x => `${aR(x.grade)} ${fmtRate(x.grade)} average rating${x.games > 1 ? ` over ${x.games} games` : ''}`, nm = x => rName({ n: x.name, pos: x.pos });
+      const bits = [sa && hp([`${A.name} runs through ${nm(sa)}, who carries ${avg(sa)}.`, `${nm(sa)} has been ${possN(A.name)} top performer, with ${avg(sa)}.`]),
+        sh && hp([`${H.name} leans on ${nm(sh)}, at ${avg(sh)}.`, `For ${H.name}, it's ${nm(sh)}: ${avg(sh)}.`])].filter(Boolean);
+      if (bits.length) paras.push(hp(['Players to watch: ', 'Keep an eye on the playmakers. ', '']) + bits.join(' ')); }
     if (chOn) { const fT = team(chx.fromTeam), favSide = l && l.spread ? (l.spread < 0 ? g.home : g.away) : null;
       paras.push(`⚔️ ${pick([`There's more than pride on this one.`, `This one's personal.`, `Side action:`])} ${chx.fromName} challenged ${chx.toName} to a ${chA}-Cracker bet on the game, and ${chx.toName} accepted. Winner takes the pot.${favSide ? ` The books ${favSide === fT.id ? `back ${chx.fromName}` : `say ${chx.fromName} might regret it`}.` : ''}`); }
     else if (chx && chx.status === 'pending') paras.push(`⚔️ ${chx.fromName} has challenged ${chx.toName} to a ${chA}-Cracker bet on this game. Still waiting on an answer.`);
@@ -3489,8 +3518,8 @@ PAGES.game = function (id) {
       else if (l && l.total >= 64) gs = pick([`The books set the total at ${l.total}, which tells you they expect points. Lots of them.`, `A ${l.total} total? The books are bracing for a shootout.`]);
       else if (l && l.total && l.total <= 46) gs = pick([`A total of just ${l.total} says the books expect a grind. Points will be precious.`, `With the total at ${l.total}, this one could turn into a rock fight.`]);
       if (gs) F.push([66 + rng() * 15, gs]);
-      if (l && fav && Math.abs(l.spread) >= 4) { const ds = styleOf(dog); F.push([52 + rng() * 15, `For ${dog.name} to pull this off, it probably needs to ${ds === 'ground' ? `run the ball, eat the clock and keep ${theirO(fav)} on the bench` : ds === 'air' ? 'hit some big plays early and turn this into a shootout' : 'win the turnover battle and hang around into the fourth quarter'}.`]); }
-      if (hasCoach(A) && hasCoach(H)) F.push([42 + rng() * 20, pick([`${coachA} and ${coachH} both know the group chat will be watching this one.`, `Bragging rights are on the line, and neither ${coachA} nor ${coachH} wants to hear about this one all week.`, `Somebody is going to be talking trash after this. ${coachA} and ${coachH} would both prefer it be them.`])]);
+      if (l && fav && Math.abs(l.spread) >= 4 && sometimes('pull', 2)) { const ds = styleOf(dog); F.push([52 + rng() * 15, `For ${dog.name} to pull this off, it probably needs to ${ds === 'ground' ? `run the ball, eat the clock and keep ${theirO(fav)} on the bench` : ds === 'air' ? 'hit some big plays early and turn this into a shootout' : 'win the turnover battle and hang around into the fourth quarter'}.`]); }
+      if (hasCoach(A) && hasCoach(H) && sometimes('chat', 3)) F.push([42 + rng() * 20, rot('b6', [`${coachA} and ${coachH} both know the group chat will be watching this one.`, `Bragging rights are on the line, and neither ${coachA} nor ${coachH} wants to hear about this one all week.`, `Somebody is going to be talking trash after this. ${coachA} and ${coachH} would both prefer it be them.`])]);
     }
     // Both teams' last results in one sentence.
     const lastTxt = t => { const lg = lastGame(t); if (!lg) return null; const my = scoreOf(lg, t), th = oppScore(lg, t), op = team(lg.home === t.id ? lg.away : lg.home); return { won: my > th, txt: my > th ? `${my}-${th} win over ${op.name}` : `${th}-${my} loss to ${op.name}` }; };
@@ -3499,7 +3528,7 @@ PAGES.game = function (id) {
     if (rk(A) || rk(H)) { const r = rk(A) ? A : H; if (!(rk(A) && rk(H))) F.push([40, `${r.name} comes in ranked #${rk(r)}, which puts a target on its back.`]); }
     // Always-true background facts so every preview has some depth.
     [[A, PA], [H, PH]].forEach(([t, P]) => { if (P.gp && ppgRank[t.id]) F.push([24 + rng() * 25, pick([`${t.name} averages ${(P.pf / P.gp).toFixed(1)} points (${ord(ppgRank[t.id])} in the league) and allows ${(P.pa / P.gp).toFixed(1)} (${ord(papgRank[t.id])}).`, `On the season, ${t.name} is scoring ${(P.pf / P.gp).toFixed(1)} a game and giving up ${(P.pa / P.gp).toFixed(1)}.`])]); });
-    if (l && l.pHome != null && l.total) { const hs = Math.round((l.total - l.spread) / 2), as = Math.round((l.total + l.spread) / 2); F.push([30 + rng() * 25, pick([`Put the spread and total together and the books see something like ${H.name} ${hs}, ${A.name} ${as}.`, `The numbers point to a final around ${Math.max(hs, as)}-${Math.min(hs, as)}${hs === as ? '' : `, ${hs > as ? H.name : A.name}`}.`])]); }
+    // (No projected score here: the Hub's take below gives one.)
     if (same) { const pa = divOrder.indexOf(A.id) + 1, ph = divOrder.indexOf(H.id) + 1; if (pa && ph) F.push([26 + rng() * 25, `In the ${dA} standings, ${A.name} sits ${ord(pa)} and ${H.name} ${ord(ph)}.`]); }
     const after = t => D.games.filter(x => x.season === s && x.week > g.week && (x.type || 'reg') === 'reg' && (x.home === t.id || x.away === t.id)).length;
     [A, H].forEach(t => { const n = after(t); if (n <= 1) F.push([20 + rng() * 20, n === 0 ? `It's the regular-season finale for ${t.name}.` : `${t.name} has just one game left after this one.`]); });
@@ -3522,8 +3551,8 @@ PAGES.game = function (id) {
     else {
       const lm = meetingWinner(meets[0]), wa = mw[coachA] || 0, wh = mw[coachH] || 0;
       const lead = wa === wh ? pick([`The series is tied ${wa}-${wh}`, `${wa}-${wh}, dead even`]) : `${wa > wh ? coachA : coachH} ${pick(['leads the all-time series', 'owns the series', 'has the edge in the series'])} ${Math.max(wa, wh)}-${Math.min(wa, wh)}`;
-      const tg = meets.filter(m => m.type === 'ccg').map(m => { const w = meetingWinner(m); return `the Season ${seasonNum(m.season)} title game, won by ${w.coach} ${w.ws}-${w.ls}`; });
-      const last = `Season ${seasonNum(meets[0].season)}${meets[0].type === 'ccg' ? ' title game' : `, ${wkOf(meets[0])}`}`;
+      const tg = meets.slice(1).filter(m => m.type === 'ccg').map(m => { const w = meetingWinner(m); return `the Season ${seasonNum(m.season)} title game, won by ${w.coach} ${w.ws}-${w.ls}`; });
+      const last = meets[0].type === 'ccg' ? `the Season ${seasonNum(meets[0].season)} title game` : `Season ${seasonNum(meets[0].season)}, ${wkOf(meets[0])}`;
       paras.push(pick([
         `${lead}${done ? ' going into this one' : ''}${tg.length ? `, including ${tg.join(' and ')}` : ''}. Last time (${last}), ${possN(lm.coach)} ${team(lm.team).name} won ${lm.ws}-${lm.ls}.`,
         `${coachA} vs. ${coachH}, meeting No. ${meets.length + 1}. ${lead}${tg.length ? `, and they've already met in ${tg.join(' and ')}` : ''}. ${lm.coach} won the last one, ${lm.ws}-${lm.ls} (${last}).`,
@@ -3536,13 +3565,18 @@ PAGES.game = function (id) {
   const is = done ? 'was' : 'is', has = done ? 'had' : 'has';
   [[A, PA], [H, PH]].forEach(([t, P]) => {
     if (P.ats[0] + P.ats[1] >= 3) trends.push(`${t.name} ${is} <b>${P.ats[0]}-${P.ats[1]}${P.ats[2] ? '-' + P.ats[2] : ''}</b> against the spread this season${done ? ' going in' : ''}.`);
-    if (P.ou[0] + P.ou[1] >= 3 && Math.abs(P.ou[0] - P.ou[1]) >= 2) trends.push(`${t.name} games ${done ? 'had gone' : 'have gone'} <b>${fmtOU(P.ou)}</b> against the total.`);
+    if (P.ou[0] + P.ou[1] >= 3 && Math.abs(P.ou[0] - P.ou[1]) >= 2) { const ov = P.ou[0] > P.ou[1], k = Math.max(P.ou[0], P.ou[1]), n = P.ou[0] + P.ou[1] + (P.ou[2] || 0);
+      trends.push(`${t.name} games ${done ? 'had gone' : 'have gone'} <b>${ov ? 'over' : 'under'}</b> the total ${k === n ? `in all ${n}` : `${k} of ${n} times`}.`); }
     if (P.dog[0] + P.dog[1] >= 2) trends.push(`${t.name} ${is} <b>${P.dog[0]}-${P.dog[1]}</b> straight up as an underdog.`);
     const st = streak(recs0[t.id]); if (/^[WL]\d+$/.test(st) && +st.slice(1) >= 3) trends.push(`${t.name} ${has} ${st[0] === 'W' ? 'won' : 'lost'} <b>${st.slice(1)} straight</b>.`);
   });
   // A preseason-picks tidbit on most games (same one each time the page opens), once picks are public.
   if (s === L.season && rng() < 0.65) { const f = [...pickFacts(A.id, s), ...pickFacts(H.id, s)]; if (f.length) trends.splice(Math.min(2, trends.length), 0, '🔮 ' + esc(pick(f))); }
   if (meets.length >= 2) { const wa = mw[coachA] || 0, wh = mw[coachH] || 0; trends.push(`${coachA} ${is} <b>${wa}-${wh}</b> all-time against ${coachH}${done ? ' going in' : ''}.`); }
+  // A trend the story already told (the series, a streak, the underdog record, the spread record) isn't repeated.
+  { const told = paras.join(' '), dup = x => (/all-time against/.test(x) && /series|meeting|met in|first time/i.test(told)) || (/ straight\.$/.test(x) && /in a row|straight|streak/i.test(told))
+      || (/underdog/.test(x) && /underdog/i.test(told)) || (/against the spread/.test(x) && /against the spread/i.test(told));
+    for (let i = trends.length - 1; i >= 0; i--) if (dup(trends[i].replace(/<[^>]+>/g, ''))) trends.splice(i, 1); }
 
   // ----- render -----
   const pr = done ? powerRankings(s, g.week) : currentPower(s), prOf = t => pr.find(x => x.id === t.id)?.rank;
@@ -3572,9 +3606,8 @@ PAGES.game = function (id) {
     series: coachA !== 'CPU' && coachH !== 'CPU' && meets.length ? `${coachA} vs. ${coachH}: ${mw[coachA] || 0}-${mw[coachH] || 0} all-time` + (() => { const w = meetingWinner(meets[0]); return `. Last: S${seasonNum(meets[0].season)} ${meets[0].type === 'ccg' ? 'title game' : wkShort(meets[0].week, meets[0].season)}, ${w.coach} won ${w.ws}-${w.ls}.`; })() : (coachA !== 'CPU' && coachH !== 'CPU' ? `First-ever meeting between ${coachA} and ${coachH}.` : '') };
   return `<p><a href="#schedule/${g.week}">← ${esc(gWeek(g))} schedule</a></p>
     <div class="card gp-head${isGotw || g.type === 'ccg' ? ' gotw' : ''}">${g.type === 'ccg' ? `<span class="ribbon">${champRibbon()}</span>` : isGotw ? '<span class="ribbon">★ Game of the Week</span>' : ''}
-      <div class="muted small" style="text-transform:uppercase;letter-spacing:.8px;font-weight:800">Season ${seasonNum(s)} · ${g.type === 'ccg' ? 'League Championship' : g.type === 'bowl' ? esc(g.note || 'Bowl Season') : wkName(g.week, g.season)}${done ? ' · Final' : ''}${gameTags(g) ? ' · ' + gameTags(g) : ''}</div>
-      ${rivalryOf(g) ? (() => { const RR = rivalryRecords().coach, rec = side => { const c = done ? coachOf(g, side) : (isUserTeam(team(g[side])) ? team(g[side]).coach : ''), r = c && RR[c.toLowerCase()]; return c && c !== 'CPU' ? `${esc(c)} ${r ? r.w + '-' + r.l : '0-0'}` : ''; }, recs = [rec('away'), rec('home')].filter(Boolean), sr = rivalrySeries(g);
-        return `<div class="gp-rv"><b>${esc(rivalryOf(g) === 'Rivalry' ? 'Rivalry game' : rivalryOf(g))}</b>${sr ? ` · ${esc(sr)} in the league` : ' · First league meeting'}${recs.length ? `<span class="muted"> · Rivalry games: ${recs.join(' · ')}</span>` : ''}</div>`; })() : ''}
+      <div class="muted small" style="text-transform:uppercase;letter-spacing:.8px;font-weight:800">Season ${seasonNum(s)} · ${g.type === 'ccg' ? 'League Championship' : g.type === 'bowl' ? esc(g.note || 'Bowl Season') : wkName(g.week, g.season)}${done ? ' · Final' : ''}</div>
+      ${(() => { const tg = gameTags(g, { noRv: true }), rv = rivalryOf(g); return tg || rv ? `<div class="gp-tags">${tg}${rv ? `<span class="gp-rv">🔔 ${esc(rv === 'Rivalry' ? 'Rivalry game' : rv)}</span>` : ''}</div>` : ''; })()}
       <div class="gp-vs">${side(A, coachA, g.awayScore, !hw)}<div class="gp-at">${g.neutral ? 'vs' : '@'}</div>${side(H, coachH, g.homeScore, hw)}</div>
       ${ko.meta}
       ${l && !g.forfeit ? (done ? probBar(g, l, done) + finalLines(g, l, A, H) : `<div class="gp-odds"><div><span>Spread</span><b>${l.spread === 0 ? 'PK' : esc(fav.abbr || fav.name) + ' ' + fmtLine(-Math.abs(l.spread))}</b></div><div><span>Total</span><b>O/U ${l.total}</b></div>

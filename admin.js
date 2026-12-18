@@ -5,8 +5,8 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=184';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, crewOf, CREW_ROLES, bonusList, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
+} from './core.js?v=186';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -223,9 +223,13 @@ function scoreRows(games, dr) {
       <button class="sm" data-act="setKick" data-g="${esc(g.id)}">${ko ? 'Update' : 'Set'}</button>${ko ? `<button class="sm ghost" data-act="clearKick" data-g="${esc(g.id)}">Clear</button>` : ''}</div>`;
     // Per-game bet lock: e.g. lock a game once it kicks off while the rest of the board (the title game) stays open.
     const lock = played(g) ? '' : `<div class="kickrow"><span class="muted small">${g.locked ? '🔒 Bets on this game are locked' : '🎟️ Bets on this game are open'}</span><button class="sm ${g.locked ? '' : 'ghost'}" data-act="gameLock" data-g="${esc(g.id)}">${g.locked ? 'Unlock' : 'Lock bets'}</button></div>`;
+    // Broadcast crew (the Booth): play-by-play, color and sideline, for user games.
+    const cr = crewOf(g) || {}, crew = played(g) || (tiered(g.season) && !isUU(g)) ? '' : `<div class="kickrow kickset"><span class="muted small">🎙️ Booth</span>
+      ${CREW_ROLES.map(([k, l]) => `<input data-crew="${esc(g.id)}" data-role="${k}" value="${esc(cr[k] || '')}" placeholder="${k === 'pbp' ? 'Play-by-play' : l[0].toUpperCase() + l.slice(1)}" aria-label="${l}" style="width:110px">`).join('')}
+      <button class="sm" data-act="crewSet" data-g="${esc(g.id)}">${crewOf(g) ? 'Update' : 'Save'}</button></div>`;
     // Kickoff, the per-game bet lock and the forfeit pick are occasional, so they sit in a dropdown under the scores
     // with a one-line summary of where they stand.
-    const sum = [played(g) ? '' : ko ? '🕗 ' + esc(fmtKick(ko, true)) : '🕗 No kickoff set', played(g) ? '' : g.locked ? '🔒 Bets locked' : '🎟️ Bets open', ff ? '⚠️ Forfeit win' : ''].filter(Boolean).join(' · ') || 'Final · mark a forfeit';
+    const sum = [played(g) ? '' : ko ? '🕗 ' + esc(fmtKick(ko, true)) : '🕗 No kickoff set', played(g) ? '' : g.locked ? '🔒 Bets locked' : '🎟️ Bets open', crewOf(g) && !played(g) ? '🎙️ Booth set' : '', ff ? '⚠️ Forfeit win' : ''].filter(Boolean).join(' · ') || 'Final · mark a forfeit';
     // A score a coach reported (Discord results thread or the game page): one tap confirms it or fills it in.
     const rp = !played(g) && hasReport(g) ? g.reported : null;
     const rpTxt = rp && (rp.ff ? `${esc(team(g[rp.ff]).abbr)} force win` : `${esc(team(g.away).abbr)} ${esc(rp.a)}, ${esc(team(g.home).abbr)} ${esc(rp.h)}`);
@@ -237,7 +241,7 @@ function scoreRows(games, dr) {
     const notes = uvu ? `<textarea class="gnote" data-gnote="${esc(g.id)}" rows="2" maxlength="500"${showN ? '' : ' hidden'} placeholder="Game notes for the AI (optional): who stood out, with names as F. Last (J. Smith ran wild; K. Riley had two picks), and whether it was called early">${esc(nv)}</textarea>` : '';
     return `<div class="card scorecard">${rep}${row('away', av)}${row('home', hv)}${notes}
       <div class="meta sc-line">${uvu && !showN ? `<a href="javascript:void 0" class="gnote-add" data-gnadd="${esc(g.id)}">＋ Notes</a> · ` : ''}${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b> · ` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
-      <details class="sc-more"${ff ? ' open' : ''}><summary><div class="sumrow"><em>${sum}</em><span>Edit</span></div></summary>${kick}${lock}
+      <details class="sc-more"${ff ? ' open' : ''}><summary><div class="sumrow"><em>${sum}</em><span>Edit</span></div></summary>${kick}${crew}${lock}
       <div class="kickrow"><span class="muted small">Result</span><select data-ff="${esc(g.id)}" style="font-size:13px;padding:4px 8px;width:auto"><option value="">Played</option><option value="away" ${ff === 'away' ? 'selected' : ''}>Away forfeit win</option><option value="home" ${ff === 'home' ? 'selected' : ''}>Home forfeit win</option></select></div></details></div>`;
   }).join('');
 }
@@ -529,6 +533,11 @@ function inboxItems() {
     out.push({ k: `ko-${g.id}-${r.ts || r.at}`, ic: '🕗', t: `${lbl(g)}: ${esc(fmtKick(+r.at))}`,
       sub: `Kickoff time posted${r.by ? ' by ' + esc(r.by) : ''} in Discord · ${esc(wkShort(g.week, g.season))}${cur ? ` · replaces ${esc(fmtKick(cur))}` : ''}${r.text ? ` · “${esc(r.text)}”` : ''}`,
       act: `<button class="sm gold" data-act="postKick" data-g="${esc(g.id)}">✓ Post time</button><button class="sm ghost" data-act="dropKick" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button>` }); });
+  // Commentary requests from the Discord Booth thread: answer there with the crew (or set it in Scores & Schedule).
+  G.filter(g => !played(g) && g.boothReq && !crewOf(g)).forEach(g => { const r = g.boothReq;
+    out.push({ k: `bo-${g.id}-${r.ts || ''}`, ic: '🎙️', t: `${lbl(g)}: commentary wanted`,
+      sub: `Requested${r.by ? ' by ' + esc(r.by) : ''} in the Booth thread${r.text ? ` · “${esc(r.text)}”` : ''}. Reply there like “${esc(team(g.away).name)} vs ${esc(team(g.home).name)}, PBP: Name, Color: Name, Sideline: Name”, or fill in 🎙️ Booth under the game in Scores &amp; Schedule.`,
+      act: `<button class="sm ghost" data-act="dropBooth" data-g="${esc(g.id)}" aria-label="Dismiss">✕</button>` }); });
   if (lg.phase === PHASES.REG) {
     const late = G.filter(g => (g.type || 'reg') === 'reg' && g.week < lg.week && !played(g) && !hasReport(g));
     if (late.length) out.push({ k: 'late-' + ikey(late.map(g => g.id)), ic: '⚠️', t: `${late.length} earlier game${late.length === 1 ? '' : 's'} still need${late.length === 1 ? 's' : ''} a result`, sub: late.slice(0, 4).map(g => `${esc(wkShort(g.week, g.season))} ${lbl(g)}`).join(' · '), act: '<span class="muted small">Enter below ↓</span>' });
@@ -825,10 +834,22 @@ const views = {
       <svg viewBox="0 0 ${W} ${H}" class="bk-chart" role="img" aria-label="${esc(C[ck][0])} chart">${draw()}</svg>
       <p class="muted small" style="margin:4px 0 0;text-align:center">${esc(cap)}</p></div>`;
   },
+  // One-time Cracker bonuses, each with a reason the coach sees on My Bets (and in a notification).
+  bonus() {
+    const s = L().season, list = bonusList(s).slice().sort((a, b) => (b.at || 0) - (a.at || 0)), who = x => x.to === 'all' ? 'Everyone' : esc((D.users.find(u => u.id === x.to) || {}).name || 'A coach');
+    const users = D.users.filter(u => u.teamId && !u.deleted).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return `<div class="card"><h3 style="margin-top:0">🎁 Cracker bonuses</h3><p class="muted small" style="margin-top:0">A one-time gift of Crackers with a reason, for one coach or everyone. It goes into their balance (not their Net) and they get a notification with the reason.</p>
+      <div class="row" style="flex-wrap:wrap;gap:6px"><select id="bnTo" aria-label="Who gets it"><option value="">Pick a coach…</option><option value="all">Everyone</option>${users.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</select>
+        <input id="bnAmt" type="number" min="1" max="5000" step="1" placeholder="Crackers" style="width:100px" aria-label="Crackers">
+        <input id="bnWhy" maxlength="120" placeholder="Reason (e.g. Streamed every game in Week 3)" style="flex:1;min-width:180px" aria-label="Reason">
+        <button class="sm gold" data-act="bonusGive">Give</button></div>
+      ${list.length ? `<ul class="clean small" style="margin:10px 0 0">${list.map(x => `<li><b class="win">+${Math.round(+x.amt).toLocaleString()}</b> to ${who(x)}: ${esc(x.why || 'Bonus')} <span class="muted">· ${esc(fmtTime(x.at))}</span> <a href="javascript:void 0" data-act="bonusDel" data-id="${esc(x.id)}">Remove</a></li>`).join('')}</ul>` : ''}</div>`;
+  },
   betting() {
     const lg = L(), s = lg.season, wk = D.wagers.filter(w => w.season === s).sort((a, b) => b.week - a.week || (b.ts || 0) - (a.ts || 0));
     return `<div class="card"><h2>Sportsbook Controls</h2><div class="row">
       <button class="ghost" data-act="repost">Re-post lines for ${esc(weekLabel())}</button></div><p class="muted small">Re-posting recalculates lines for this week's unplayed games (use after adding games mid-week or fixing ratings). Existing wagers keep the line they were placed at.</p></div>
+      ${views.bonus()}
       ${views.books()}
       <div class="card"><h3 style="margin-top:0">${SN(s)} wagers (${wk.length})</h3>${(() => { const grp = w => w.status === 'void' ? 'push' : w.status, FL = [['open', 'Open'], ['all', 'All'], ['won', 'Won'], ['lost', 'Lost'], ['cashed', 'Cashed out'], ['push', 'Push / void']], cnt = k => k === 'all' ? wk.length : wk.filter(w => grp(w) === k).length, cur = ST.wf || 'open';
           ST.wfList = cur === 'all' ? wk : wk.filter(w => grp(w) === cur);
@@ -1465,6 +1486,25 @@ const ACT = {
     await batch([...kickOps(g, +g.kickReq.at), { op: 'set', col: 'games', id: g.id, data: { kickReq: null } }]);
     stay(`Kickoff posted: ${team(g.away).abbr} @ ${team(g.home).abbr}, ${fmtKick(+g.kickReq.at)}. Both coaches get a notification.`);
   },
+  async bonusGive() {
+    const to = $('#bnTo').value, amt = Math.round(+$('#bnAmt').value), why = $('#bnWhy').value.trim();
+    if (!to) return alert('Pick a coach, or Everyone.'); if (!(amt > 0 && amt <= 5000)) return alert('Give between 1 and 5,000 Crackers.'); if (!why) return alert('Add the reason. The coach sees it.');
+    const s = L().season, name = to === 'all' ? 'everyone' : (D.users.find(u => u.id === to) || {}).name || 'that coach';
+    if (!confirm(`Give ${amt.toLocaleString()} Crackers to ${name}?\n\n"${why}"`)) return;
+    await put('meta', 'league', { bonuses: { [s]: [...bonusList(s), { id: newId(), to, amt, why: why.slice(0, 120), at: Date.now() }] } });
+    flash(`${amt.toLocaleString()} Crackers given to ${name}. They'll get a notification.`); render();
+  },
+  async bonusDel(t) {
+    const s = L().season, x = bonusList(s).find(b => b.id === t.dataset.id); if (!x || !confirm(`Take back the ${x.amt} Crackers ("${x.why}")?`)) return;
+    await put('meta', 'league', { bonuses: { [s]: bonusList(s).filter(b => b.id !== x.id) } }); flash('Bonus removed.'); render();
+  },
+  async crewSet(t) {
+    const g = D.games.find(x => x.id === t.dataset.g); if (!g) return;
+    const c = {}; document.querySelectorAll(`[data-crew="${CSS.escape(g.id)}"]`).forEach(i => { c[i.dataset.role] = i.value.trim().slice(0, 30); });
+    await batch([{ op: 'set', col: 'games', id: g.id, data: { crew: { ...c, at: Date.now() }, boothReq: null } }]);
+    stay(CREW_ROLES.some(([k]) => c[k]) ? `Booth saved: ${team(g.away).abbr} @ ${team(g.home).abbr}. It shows on the game page.` : 'Booth cleared.');
+  },
+  async dropBooth(t) { await batch([{ op: 'set', col: 'games', id: t.dataset.g, data: { boothReq: null } }]); refreshInbox(); },
   async dropKick(t) { await batch([{ op: 'set', col: 'games', id: t.dataset.g, data: { kickReq: null } }]); refreshInbox(); },
   async clearKick(t) {
     const g = D.games.find(x => x.id === t.dataset.g); if (!confirm('Clear the kickoff time for this game?')) return;

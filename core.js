@@ -413,6 +413,11 @@ export const team = id => {
 // CPU opponents don't need a team doc: a game can name any FBS program by its id (the slug of its name).
 let _progIds = null;
 export const progById = id => { if (!id) return null; if (!_progIds) { _progIds = {}; Object.values(PROGRAMS).forEach(p => { if (!p.alias) _progIds[String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')] = p; }); } return _progIds[id] || null; };
+// Broadcast crew (the Booth): game.crew = { pbp, color, side } names, set by a commissioner on the site or from the
+// Discord Booth thread. crewText → "Chunky (PBP) · Kahuna (color) · Clay (sideline)".
+export const CREW_ROLES = [['pbp', 'PBP'], ['color', 'color'], ['side', 'sideline']];
+export const crewOf = g => { const c = g && g.crew; return c && typeof c === 'object' && CREW_ROLES.some(([k]) => String(c[k] || '').trim()) ? c : null; };
+export const crewText = g => { const c = crewOf(g); return c ? CREW_ROLES.filter(([k]) => String(c[k] || '').trim()).map(([k, l]) => `${String(c[k]).trim()} (${l})`).join(' · ') : ''; };
 export const mascotOf = t => (t && (t.mascot || lookupProgram(t.name)?.mascot)) || '';
 // Variety for generated text: after a team's first mention, some later mentions become its mascot
 // ("beat Purdue" → "beat the Boilermakers", "Purdue's defense" → "the Boilermakers' defense").
@@ -426,7 +431,7 @@ export function vary(text, state) {
     const m = mascotOf(t), nm = t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp('\\b' + nm + '\\b').test(text)) return;
     const S0 = state[t.id] || (state[t.id] = { seen: 0, n: 0 });
-    text = text.replace(new RegExp('(\\b(?:to|against|over|beat|beats|beating|beaten|with|at|by|from|of|vs\\.?|past|into|on|visits|hosts)\\s+)?([A-Z][A-Za-z0-9]*\'s?\\s+)?\\b' + nm + "\\b('s)?", 'g'), (all, prep, coach, poss, off, str) => {
+    text = text.replace(new RegExp('(\\b(?:to|against|over|beat|beats|beating|beaten|with|at|by|from|of|vs\\.?|past|into|on|visits|hosts)\\s+)?([A-Z][A-Za-z0-9]*\'s?\\s+)?\\b' + nm + "\\b(?!\\s+(?:Stadium|Field|Memorial|Coliseum|Bowl|Dome|Arena|State))('s)?", 'g'), (all, prep, coach, poss, off, str) => {
       S0.seen++;
       // Swap only after a preposition/object verb, or for a possessive; a coach's name ("Boss' ") may sit in between.
       if (S0.seen === 1 || (!prep && !poss) || (coach && !prep) || (S0.n++ % 2 === 1)) return prot(all);
@@ -673,18 +678,36 @@ function seasonCoach(t, season) {
 // Coach factor, in points of margin: how a coach has done head-to-head against other league coaches in earlier
 // seasons (average margin, pulled toward even until there's a real sample: 8 imaginary even games are mixed in),
 // weighted 0.8 and capped at ±12. Ratings already cover the roster; this covers who's holding the controller.
+// Opponent-adjusted (Dec 18, 2026): each coach's number is solved together with everyone else's (a ridge-regularized
+// least squares on margins, like a Massey rating), so beating a strong coach counts for more than beating a weak one.
+// Same shrink (8 imaginary even games), weight and cap as before. Backtested on Seasons 3-4 it predicted results
+// better than the plain average margin (Brier 0.180 vs 0.190 and 0.145 vs 0.161).
 export function coachEdge(name, season = D.league.season) {
   const key = canonCoach(name || '').toLowerCase(); if (!key || key === 'cpu') return 0;
-  return cached(`ce|${key}|${season}`, () => {
-    let sum = 0, n = 0;
+  const r = cached(`ceAll|${season}`, () => {
+    const G = [];
     D.games.forEach(g => {
       if (g.season >= season || !played(g) || g.forfeit) return;
-      const hc = String(coachOf(g, 'home')).toLowerCase(), ac = String(coachOf(g, 'away')).toLowerCase();
-      if (hc === 'cpu' || ac === 'cpu' || (hc !== key && ac !== key)) return;
-      const m = +g.homeScore - +g.awayScore; sum += hc === key ? m : -m; n++;
+      const hc = canonCoach(coachOf(g, 'home') || '').toLowerCase(), ac = canonCoach(coachOf(g, 'away') || '').toLowerCase();
+      if (!hc || !ac || hc === 'cpu' || ac === 'cpu' || hc === ac) return;
+      G.push([hc, ac, +g.homeScore - +g.awayScore]);
     });
-    return n ? clamp(0.8 * sum / (n + 8), -12, 12) : 0;
+    const R = {}, by = {}; G.forEach(([h, a], i) => { R[h] = 0; R[a] = 0; (by[h] ||= []).push(i); (by[a] ||= []).push(i); });
+    for (let it = 0; it < 60; it++) Object.keys(R).forEach(c => { let num = 0, den = 8;
+      by[c].forEach(i => { const [h, a, m] = G[i]; if (h === c) num += m + R[a]; else num += -m + R[h]; den++; }); R[c] = num / den; });
+    return R;
   });
+  return clamp(0.8 * (r[key] || 0), -12, 12);
+}
+// A CPU team's strength in tiered seasons: its ratings when the site has them (a team ratings screenshot, the FCS
+// teams), else its preseason Top 25 rank (#1 about 91 overall down to about 84 at #25), else CPU_OVR. The Season 5
+// realignment put strong programs (Clemson, Penn State, Florida...) in G5 conferences, so one number for every CPU
+// opponent misread blowouts and upsets alike.
+export function cpuStrength(id, season = D.league.season) {
+  const t = team(id), ovr = +t.ovr;
+  if (ovr) return { ovr, off: +t.off || ovr, def: +t.def || ovr };
+  const rk = pollFor(season, 0)[id]; const o = rk ? 91 - 0.3 * (rk - 1) : CPU_OVR;
+  return { ovr: o, off: o, def: o };
 }
 function expect(H, A, neutral) {
   const hf = neutral ? 0 : HFA;
@@ -698,8 +721,8 @@ export function ratings(season, upto) {
     D.teams.forEach(t => R[t.id] = baseRating(t, season));
     // Tiered seasons: coaches' teams also learn from their CPU games. Every CPU opponent counts as a fixed-strength
     // team (CPU_OVR, the weakest teams left in the tier conferences) and is never updated itself.
-    const cpuR = () => ({ o: (CPU_OVR - BASE) * SCALE, d: (CPU_OVR - BASE) * SCALE, perf: [], perfT: [], cpu: true });
-    const rOf = id => { if (!tr) return R[id]; const t = D.teams.find(x => x.id === id); return t && tierOfTeam(t) ? R[id] : (R['cpu:' + id] || (R['cpu:' + id] = cpuR())); };
+    const cpuR = id => { const c = cpuStrength(id, season); return { o: (c.off - BASE) * SCALE, d: (c.def - BASE) * SCALE, perf: [], perfT: [], cpu: true }; };
+    const rOf = id => { if (!tr) return R[id]; const t = D.teams.find(x => x.id === id); return t && tierOfTeam(t) ? R[id] : (R['cpu:' + id] || (R['cpu:' + id] = cpuR(id))); };
     D.games.filter(g => g.season === season && played(g) && !g.forfeit && g.week < upto).sort((a, b) => a.week - b.week).forEach(g => {
       const H = rOf(g.home), A = rOf(g.away); if (!H || !A) return;
       const e = expect(H, A, g.neutral);
@@ -1123,8 +1146,8 @@ function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79
 // Chance a coach's team beats a CPU team. The CPU teams left in the tier conferences are their weakest ones, so a
 // coach is usually favored; a better team and a coach with a better career record against users push it up.
 function cpuWinP(t, g) {
-  const ovr = +t.ovr || 80, cp = coachPct(t.coach);
-  return clamp(0.66 + (ovr - 80) * 0.02 + (cp - 0.5) * 0.4 + (g && !g.neutral ? (g.home === t.id ? 0.03 : -0.03) : 0), 0.4, 0.95);
+  const ovr = +t.ovr || 80, cp = coachPct(t.coach), opp = g ? cpuStrength(g.home === t.id ? g.away : g.home, g.season).ovr : CPU_OVR;
+  return clamp(0.66 + (ovr - 80) * 0.02 - (opp - CPU_OVR) * 0.02 + (cp - 0.5) * 0.4 + (g && !g.neutral ? (g.home === t.id ? 0.03 : -0.03) : 0), 0.3, 0.95);
 }
 // A coach's career win % in user vs user games, pulled toward .500 by 3 imaginary wins and 3 losses so a short record
 // doesn't swing it (the odds models' measure of coach skill; coach ratings were retired with the Season 5 restart).
@@ -1713,9 +1736,14 @@ export function accSnapshot(season = D.league.season) {
   const u = {}; ids.forEach(id => { const A = artifactPath(id, season); if (A.acc.n) u[id] = { n: A.acc.n, p: A.won, l: A.got.length, a: A.got.length ? A.got[A.got.length - 1].i + ' ' + A.got[A.got.length - 1].n : '' }; });
   return { season, u };
 }
+// One-time Cracker bonuses from the commissioners, each with its reason: league.bonuses = { [season]: [{ id, to: uid or
+// 'all', amt, why, at }] }. They live on the league doc every page already reads, so they cost no extra reads.
+export const bonusList = (season = D.league.season) => (((D.league.bonuses || {})[season]) || []).filter(b => b && b.id && +b.amt);
+export const bonusesFor = (uid, season = D.league.season) => bonusList(season).filter(b => b.to === uid || b.to === 'all');
 export function bankroll(uid, season = D.league.season) {
   const rl = reliefOf(uid, season), acc = accolades(uid, season).total;   // accolade Crackers are added to the balance, not to Net
-  const b = { balance: START_CREDITS + (rl.amt || 0) + acc, w: 0, l: 0, p: 0, net: 0, open: 0, risked: 0, n: 0, relief: rl.amt || 0, reliefN: rl.n || 0, acc };
+  const bn = bonusesFor(uid, season), bonus = bn.reduce((t, x) => t + Math.round(+x.amt), 0);   // bonuses too
+  const b = { balance: START_CREDITS + (rl.amt || 0) + acc + bonus, w: 0, l: 0, p: 0, net: 0, open: 0, risked: 0, n: 0, relief: rl.amt || 0, reliefN: rl.n || 0, acc, bonus, bonuses: bn };
   D.wagers.filter(x => x.uid === uid && x.season === season).forEach(x => {
     b.n++;
     if (x.status === 'open') { b.open += x.stake; b.balance -= x.stake; return; }
@@ -2990,19 +3018,19 @@ export async function postEarlyCcg() {
 
 // The Season 5 rulebook: the Rules page's sections until the commissioner publishes his own (league.rulebook).
 export const RULEBOOK_S5 = [
-  { h: 'League Basics', items: ['Cloud dynasty with active rosters and cross-play.', '19 coaches in four tiered conferences of four or five (see Tiers & Conferences).', 'Commissioners: Chunky, Clay and Kahuna. They run the league, the site and the draft.', 'Rules committee: Chunky, Clay, Kahuna, Winders, Dayce and Tai.', 'Want a rule changed? Post it in #proposals on Discord. The rules committee votes: a majority decision is posted in #announcements, and a 3-3 tie goes to a league vote in #voting.', 'All league communication happens in the league Discord.', 'The league advances every 3 days, no exceptions. Each holiday inside an advance window adds a day: Christmas Eve, Christmas, New Year\'s Eve, New Year\'s Day, Easter, Thanksgiving, July 4th, Memorial Day, Labor Day and Super Bowl Sunday. (A window that starts Friday night with New Year\'s Eve and New Year\'s Day on the weekend advances Tuesday night.)', 'Scheduling: use #scheduling on Discord for every conversation about game times, so there is a record.', 'Once you agree on a time, post it in the Game Times thread like "Chunky vs Kahuna 6:30pm Wed" (team or coach names, Central time unless you add ET, MT or PT). The bot reacts ✅ when it reads it, and a commissioner posts it to the site.', 'Games with no scheduling messages from either coach by the advance are simmed.', 'If only one coach tried to schedule (one-sided messages in #scheduling), the game is a forced win for the coach who reached out.'] },
+  { h: 'League Basics', items: ['Cloud dynasty with active rosters and cross-play.', '19 coaches in four tiered conferences of four or five (see Tiers & Conferences).', 'Commissioners: Chunky, Clay and Kahuna. They run the league and the site.', 'Rules committee: Chunky, Clay, Kahuna, Winders, Dayce and Tai.', 'Want a rule changed? Post it in #proposals on Discord. The rules committee votes: a majority decision is posted in #announcements, and a 3-3 tie goes to a league vote in #voting.', 'All league communication happens in the league Discord.', 'The league advances every 3 days, no exceptions. Each holiday inside an advance window adds a day: Christmas Eve, Christmas, New Year\'s Eve, New Year\'s Day, Easter, Thanksgiving, July 4th, Memorial Day, Labor Day and Super Bowl Sunday. (A window that starts Friday night with New Year\'s Eve and New Year\'s Day on the weekend advances Tuesday night.)', 'Scheduling: use #scheduling on Discord for every conversation about game times, so there is a record.', 'Once you agree on a time, post it in the Game Times thread in #scheduling like "Chunky vs Kahuna 6:30pm Wed" (team or coach names, Central time unless you add ET, MT or PT). The bot reacts ✅ when it reads it, and a commissioner posts it to the site.', 'Games with no scheduling messages from either coach by the advance are simmed.', 'If only one coach tried to schedule (one-sided messages in #scheduling), the game is a forced win for the coach who reached out.'] },
   { h: 'Game Settings', items: ["Sliders: Matt10's CFB 27 sliders with league tweaks (details are posted in Discord).", 'Difficulty: All-American', 'Coach firing: CPU coaches only', 'Coach XP: Simulation', 'Player edit: None', 'Injuries: Off', 'Manual progression penalty: 0%', 'Pre-order/membership bonuses: Off', 'Recruit flipping: On', 'Verbal commit influence: 25%', 'Playcall cooldown: 3', 'Playcall limit: Off', 'Quarter length: 10 minutes', 'Accelerated clock: 17 seconds', 'Coach mode: Off', 'Wear and tear: On', 'Max transfers per team: 20', 'Transfer chances: 55', 'Season experience: Full control', 'League advancement: Manual', 'Auto recruiting: Off', 'Auto progress players: On', 'User coach auto-progression: Off', 'CPU team management: Off', 'Team setting overrides: Keep individual'] },
   { h: 'Tiers & Conferences', items: ['Tier 1: ACC · Tier 2: Big 12 · Tier 3: SEC · Tier 4: Big Ten. The order is reversed on purpose for NIL: the newest and lowest-rated coaches get the richest conference.', 'Each conference has 9 teams: its 4 or 5 coaches plus CPU teams. With 8 conference games every team plays everyone in its conference, so the coaches in a conference meet every season. No protected conference opponents.', 'Conference title game: the top 2 by conference record, played where the real conference plays its title game (ACC: Bank of America Stadium, Big 12: AT&T Stadium, SEC: Mercedes-Benz Stadium, Big Ten: Lucas Oil Stadium).', 'New coaches start in Tier 4. Tiers stay as even as possible, with any extra spots filling from Tier 4 up: with 19 coaches the ACC has 4 and the Big 12, SEC and Big Ten have 5 each.'] },
-  { h: 'Schedule & the Cracker Clash Series', items: ['12 games: 8 conference games, your team\'s protected rivals and Cracker Clash Series games.', 'Protected rivals are set by the game. Most teams have one; some have two or more, like Michigan.', 'Cracker Clash Series games fill the free games left of your 12, up to 3. Most coaches have room for 3; a team with more protected rivals or other games the game locks in may only have room for 2 or 1.', 'Cracker Clash Series: cross-tier games against coaches in the paired tier (Tier 1 vs Tier 2, Tier 3 vs Tier 4).', 'When a coach still has an open game the paired tier can\'t fill, his last series game is the best available matchup from any other tier, closest tier and seed first. Tier 1 never plays Tier 4.', "If your team has no protected rival, the open slot is a game against a CPU team. A rival in your own conference is already one of your conference games, so that slot is a CPU game too.", 'A CPU slot can be one of the game\'s FCS teams. They always play on the road, and one FCS team can play several schools in the same week.', 'Rivalry games (named FBS rivalries, plus any game the commissioner marks as a rivalry, Cracker Clash and conference games included) are tagged on the site, and every coach\'s rivalry record is tracked.', 'The commissioner builds every schedule.', 'Report every final, CPU games included, in the Discord results thread or with "Report the final" on the game page.'] },
+  { h: 'Schedule & the Cracker Clash Series', items: ['12 games: 8 conference games, your team\'s protected rivals and Cracker Clash Series games.', 'Protected rivals are set by the game. Most teams have one; some have two or more, like Michigan.', 'Cracker Clash Series games fill the free games left of your 12, up to 3. Most coaches have room for 3; a team with more protected rivals or other games the game locks in may only have room for 2 or 1.', 'Cracker Clash Series: cross-tier games against coaches in the paired tier (Tier 1 vs Tier 2, Tier 3 vs Tier 4).', 'When a coach still has an open game the paired tier can\'t fill, his last series game is the best available matchup from any other tier, closest tier and seed first. Tier 1 never plays Tier 4.', "If your team has no protected rival, the open slot is a game against a CPU team. A rival in your own conference is already one of your conference games, so that slot is a CPU game too.", 'A CPU slot can be one of the game\'s FCS teams. They always play on the road, and one FCS team can play several schools in the same week.', 'Rivalry games (named FBS rivalries, plus any game the commissioner marks as a rivalry, Cracker Clash and conference games included) are tagged on the site, and every coach\'s rivalry record is tracked.', 'The commissioner builds every schedule.', 'Report every final, CPU games included, in the Discord Results thread or with "Report the final" on the game page.'] },
   { h: 'Standings, Promotion & Relegation', items: ['Standings show each coach\'s record against coaches and his conference record (CPU conference games included).', 'Forced wins and forced losses count in coach records and league history like any other result.', "At season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier's standings moves down. Only those two can move, and moving is mandatory. Tier 1 has no promotion spot and Tier 4 no relegation spot.", 'Moves happen at the in-game conference realignment stage.'] },
   { h: 'Titles', items: ['Tier Champion: the coach who wins his conference title game (the top two teams in the conference play it). If a CPU team wins it, the best-finishing coach in that conference is Tier Champion.', 'League Champion: the national champion. If a CPU team wins the national title, the coach who went furthest is league champion; ties go to the better record, then the bigger margin of victory in user games.'] },
   { h: 'Coaches & Teams', items: ['Coach firing is on for CPU coaches only. User coaches can\'t be fired.', 'Coaches may take any job offer. The new team replaces their old one in their tier\'s conference at that offseason\'s realignment.'] },
   { h: 'Playbooks', items: ["Your offensive playbook must match your OC's offensive scheme, and your defensive playbook your DC's defensive scheme.", "A team-specific playbook is allowed only at that school and only with a coordinator whose scheme matches it. Otherwise run the generic playbook of your coordinator's scheme.", "Your team's playbook isn't always allowed. Example: Oregon's playbook is Spread, but its OC runs Spread Option, so an Oregon coach runs the generic Spread Option playbook.", "Your required offensive and defensive playbooks are listed on your team's page.", "A coach whose playbooks aren't set correctly risks forced losses until they're changed."] },
   { h: 'Lag-outs & Restarts', items: ['If a game between coaches lags out, restart it and play only the time that was left, then add the two parts together for the final. Example: 14-10 at halftime, restart and play one half; the final is the first-half score plus the second game.', 'If the restarted game lags out again, it ends there: the coach who lagged out takes a forced loss and the other coach gets a forced win.', 'Two-part games may be streamed in two parts.'] },
   { h: 'Discipline', items: ['All discipline is discussed by the commissioners before a decision is made.', 'Activity: play more than half of your user games (games against other coaches) each season, or you can be removed from the league.', 'Discipline for rule violations ranges from a verbal warning to league expulsion, depending on severity.', 'Quitting a game against a coach on purpose is an automatic forced loss.', 'Quitting a game against a coach because of a technical problem: you may reschedule and retry it 1 more time.', 'If the technical problem happens while you\'re down by more than 4 possessions with 10 minutes or less left, it\'s a forced loss for the losing team.', 'A rage-quit forced loss applies only to the game that was rage quit.', 'Quitting a game against the CPU without proof of a technical problem is an automatic forced loss. With proof, you may retry it 1 more time.'] },
-  { h: 'Streaming & Broadcasts', items: ['We recommend streaming every user vs user game on the OEC YouTube channel. Ask a commissioner in Discord for the account login.', 'Set the stream to Public: the AI player ratings, Players to Watch and the game write-ups can only use public broadcasts.', 'Commentary: the coach who is NOT streaming usually commentates. He needs the stream shared to him in a party (Share Screen) to see the game.', 'Share Screen in a party is a PlayStation feature, and most of the league is on PlayStation. Xbox coaches may not be able to commentate this way.'] },
+  { h: 'Streaming & Broadcasts', items: ['We recommend streaming every user vs user game on the OEC YouTube channel. Ask a commissioner in Discord for the account login.', 'Set the stream to Public: the AI player ratings, Players to Watch and the game write-ups can only use public broadcasts.', 'Commentary: the coach who is NOT streaming usually commentates. He needs the stream shared to him in a party (Share Screen) to see the game.', 'Share Screen in a party is a PlayStation feature, and most of the league is on PlayStation. Xbox coaches may not be able to commentate this way.', 'Broadcast crews: want commentary on your game? Ask in the Booth thread in #streams-and-broadcasts, like "Request: Indiana vs Miami Sat 8pm". The commissioners post each game\'s crew there (play-by-play, color, sideline), and it shows on the game page.'] },
   { h: 'Sportsmanship', items: ['The Golden Rule: treat other coaches the way you want to be treated.'] },
-  { h: 'Season 5 Restart (one time)', items: ['Season 5 starts a new dynasty. All coach data and league history from Seasons 1–4 are kept.', 'Seeding for Season 5 is career win % against users (ties: more wins); new coaches go last in the order they joined. From the end of Season 5 on, finishing first or last in your tier decides promotion and relegation.', 'Team draft (done): coaches picked any FBS team in reverse seeding order, the newest coach first and the top seed last. The results are in the Discord Teams thread.', "Each tier conference was rebuilt around its coaches' teams plus CPU teams to make 9. Teams that were moved out went to G5 conferences that fit by location or rivals."] },
+  { h: 'Season 5 Restart (history)', items: ['Season 5 starts a new dynasty. All coach data and league history from Seasons 1–4 are kept.', 'Seeding for Season 5 is career win % against users (ties: more wins); new coaches go last in the order they joined. From the end of Season 5 on, finishing first or last in your tier decides promotion and relegation.', 'Team draft (done): coaches picked any FBS team in reverse seeding order, the newest coach first and the top seed last. The results are in the Discord Teams thread.', "Each tier conference was rebuilt around its coaches' teams plus CPU teams to make 9. Teams that were moved out went to G5 conferences that fit by location or rivals."] },
 ];
 
 /* ---------- Preview bar (demo mode only) ----------
