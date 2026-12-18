@@ -1315,7 +1315,7 @@ jobs:
 
               TW_FORMATS = ['a hot take', 'a one-liner', 'a fake poll with 2 or 3 options', 'a mock BREAKING report', 'a quick top-3 list', 'a question to the timeline',
                             'a quote from an unnamed source', 'a complete overreaction', 'a grade out of 10', 'a bold prediction', 'a fake correction or "update"',
-                            'a sarcastic "congrats"', 'a short thread opener ("1/")', 'a comparison to something that has nothing to do with football']
+                            'a sarcastic "congrats"', 'a comparison to something that has nothing to do with football']
               def tw_replier(R, pid):
                   # Who replies: picked here (not by the AI, which kept choosing the same account), rotating through everyone.
                   recent = st.get('replyHist', [])[-8:]
@@ -1359,6 +1359,8 @@ jobs:
                           txt = ''.join(p.get('text', '') for p in res['candidates'][0]['content']['parts'])
                           j = json.loads(re.sub(r'^```(?:json)?|```$', '', txt.strip()).strip())
                           if isinstance(j, dict) and str(j.get('text') or '').strip():
+                              # Each post stands alone, so drop thread numbering like "1/" or "1/3" if the AI adds it anyway.
+                              j['text'] = re.sub(r'^\s*(?:🧵\s*)?\d+/\d*(?=\s)(?!\s+of\b)\s*', '', str(j['text'])).strip() or str(j['text'])
                               rp = j.get('reply') if isinstance(j.get('reply'), dict) else None
                               j['reply'] = {'who': rp_by, 'text': str(rp.get('text') or '')} if rp_by and rp else None
                               return j
@@ -1536,6 +1538,7 @@ jobs:
                   for p in ps[:3]:
                       if not isinstance(p, dict): continue
                       who, text = str(p.get('who') or ''), str(p.get('text') or '').strip()
+                      text = re.sub(r'^\s*(?:🧵\s*)?\d+/\d*(?=\s)(?!\s+of\b)\s*', '', text).strip() or text   # no "1/" thread numbering
                       if who not in R:
                           hit = [k for k, v in R.items() if who.lower().lstrip('@') in (str(v.get('name')).lower(), str(v.get('handle')).lower())]   # it used a name instead of the key
                           who = hit[0] if hit else who
