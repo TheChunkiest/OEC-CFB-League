@@ -600,8 +600,104 @@ function tieredStandings() {
     </table></div>${champ && champ.coach ? `<p class="small muted tiernote">${champ.final ? '🥇 <b>Tier Champion:</b> ' : '<b>Leading:</b> '}${chip(champ.teamId)} <span class="muted">${esc(champ.coach)}</span><span class="tn-how">${champ.confWon ? `🏆 ${esc(x.conf)} Champion` : esc(champ.how)}</span></p>` : ''}</div>`;
   });
   return `<h2>${esc(SN(s))} Standings</h2><p class="h2sub"><b>vs Users</b> is the record against other coaches; <b>Conf</b> includes CPU conference games and decides the title game. <span class="zone up">▲</span> moves up a tier, <span class="zone down">▼</span> moves down. Tap a column to sort.</p>
-    <div class="tiergrid">${cards.join('')}</div>${zoneLegend()}`;
+    <div class="tiergrid">${cards.join('')}</div>${wbwCard()}${zoneLegend()}`;
 }
+// ---- Week by week (Standings): where each team stood in its conference after every week, and the Top 25 by week.
+// Everything is worked out from games and polls already on the page, so it costs no database reads. One team is
+// highlighted at a time (yours by default); tap a line or a name to switch, touch the chart to read any week.
+UI.wbw = UI.wbw || { mode: 'conf', conf: null, sel: null };
+function wbwOrderAt(ids, s, w) {
+  const R = records(s, w + 1), h2h = {};
+  D.games.filter(g => g.season === s && played(g) && (g.type || 'reg') === 'reg' && g.week <= w).forEach(g => {
+    const a = +g.homeScore > +g.awayScore ? g.home : g.away, b = a === g.home ? g.away : g.home; h2h[a + '|' + b] = (h2h[a + '|' + b] || 0) + 1; });
+  const pc = (w0, l0) => w0 + l0 ? w0 / (w0 + l0) : 0, z = { w: 0, l: 0, cw: 0, cl: 0, pf: 0, pa: 0 };
+  return { R, ord: ids.slice().sort((a, b) => { const A = R[a] || z, B = R[b] || z;
+    return pc(B.cw, B.cl) - pc(A.cw, A.cl) || (B.cw - A.cw) || ((h2h[b + '|' + a] || 0) - (h2h[a + '|' + b] || 0)) || pc(B.w, B.l) - pc(A.w, A.l) || ((B.pf - B.pa) - (A.pf - A.pa)) || team(a).name.localeCompare(team(b).name); }) };
+}
+function wbwData(s) {
+  const U = UI.wbw, me = myTeam(), lt = leagueTeams(s);
+  if (U.mode === 'conf') {
+    const confs = tierList().map(x => x.conf).filter(c => lt.some(t => t.conf === c));
+    const conf = confs.includes(U.conf) ? U.conf : (me && confs.includes(me.conf) ? me.conf : confs[0]);
+    const ids = lt.filter(t => t.conf === conf).map(t => t.id);
+    const weeks = [...new Set(D.games.filter(g => g.season === s && played(g) && (g.type || 'reg') === 'reg' && (ids.includes(g.home) || ids.includes(g.away))).map(g => +g.week))].sort((a, b) => a - b);
+    const series = {}; ids.forEach(id => series[id] = []);
+    const notes = {}; ids.forEach(id => notes[id] = []);
+    weeks.forEach(w => { const { R, ord } = wbwOrderAt(ids, s, w); ord.forEach((id, i) => { const r = R[id] || {}; series[id].push(i + 1);
+      notes[id].push(`${ordinal(i + 1)} in the ${conf} after Week ${w} · ${r.cw || 0}-${r.cl || 0} conf, ${r.w || 0}-${r.l || 0} overall`); }); });
+    return { confs, conf, ids, weeks, series, notes, max: ids.length, labelled: ids };
+  }
+  const P = D.league.polls || {}, weeks = Object.keys(P).map(k => k.split('_').map(Number)).filter(([ss]) => ss === s).map(([, w]) => w).sort((a, b) => a - b);
+  const series = {}, notes = {}, users = new Set(lt.map(t => t.id));
+  weeks.forEach((w, i) => (P[s + '_' + w] || []).forEach(x => { if (!x || !x.id || !x.r || x.r > 25) return; (series[x.id] || (series[x.id] = Array(weeks.length).fill(null)))[i] = +x.r; }));
+  Object.keys(series).forEach(id => notes[id] = series[id].map((r, i) => { const p = i ? series[id][i - 1] : null, d = r && p ? p - r : 0;
+    return r ? `#${r} entering Week ${weeks[i]}${d ? ` (${d > 0 ? '▲' : '▼'}${Math.abs(d)})` : ''}` : `Unranked entering Week ${weeks[i]}`; }));
+  const ids = Object.keys(series), last = weeks.length - 1;
+  return { ids, weeks, series, notes, max: 25, users, labelled: ids.filter(id => users.has(id) && series[id][last] != null) };
+}
+function wbwCard() {
+  const s = S(), U = UI.wbw, d = wbwData(s), me = myTeam(), conf = U.mode === 'conf';
+  const tabs = `<div class="seg wbw-seg" role="tablist"><button role="tab" aria-selected="${conf}" data-wbw-mode="conf" class="${conf ? 'on' : ''}">Conference standings</button><button role="tab" aria-selected="${!conf}" data-wbw-mode="poll" class="${conf ? '' : 'on'}">Top 25</button></div>`;
+  const confTabs = conf && d.confs.length > 1 ? `<div class="wbw-confs">${d.confs.map(c => `<button class="fchip${c === d.conf ? ' on' : ''}" data-wbw-conf="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : '';
+  const head = `<div class="card wbw"><h3 style="margin:0 0 4px">Week by week</h3><p class="muted small" style="margin:0 0 10px">${conf ? 'Where each team stood in its conference after every week.' : 'Each team\'s spot in the Top 25 as each week began. Coaches\' teams are named.'} Tap a line or name to follow a team; touch the chart to read any week.</p>${tabs}${confTabs}`;
+  const n = d.weeks.length;
+  if (!d.ids.length || !n) return head + `<p class="muted" style="margin:14px 0 4px">${conf ? 'Fills in once this conference has played its first games.' : 'Shows up once the commissioner adds a weekly Top 25.'}</p></div>`;
+  const pick = [U.sel, me && me.id, d.labelled[0], d.ids[0]].find(id => id && d.series[id] && d.series[id].some(v => v != null));
+  const narrow = innerWidth < 640, W = narrow ? 360 : 860, H = conf ? (narrow ? 60 + d.max * 34 : 70 + d.max * 40) : (narrow ? 400 : 460);
+  const P = { l: conf ? 26 : 30, r: narrow ? 52 : 66, t: 12, b: 26 }, bottom = conf ? d.max : 27;
+  const x = i => P.l + (n === 1 ? (W - P.l - P.r) / 2 : i * (W - P.l - P.r) / (n - 1)), y = v => P.t + (v - 1) * (H - P.t - P.b) / Math.max(1, bottom - 1);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${conf ? esc(d.conf) + ' standings by week' : 'Top 25 by week'}" class="wbwsvg">`;
+  const grid = conf ? Array.from({ length: d.max }, (_, i) => i + 1) : [1, 5, 10, 15, 20, 25];
+  grid.forEach(v => svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="${conf ? '#2b2024' : '#221a1d'}"/><text x="${P.l - 7}" y="${y(v) + 4}" fill="#a69a9c" font-size="11" text-anchor="end">${conf ? v : '#' + v}</text>`);
+  if (!conf) svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(27)}" y2="${y(27)}" stroke="#2b2024" stroke-dasharray="3 4"/><text x="${P.l - 7}" y="${y(27) + 4}" fill="#a69a9c" font-size="11" text-anchor="end">NR</text>`;
+  const step = Math.max(1, Math.ceil(n / (narrow ? 7 : 14)));
+  d.weeks.forEach((w, i) => { if (i % step && i !== n - 1) return; svg += `<text x="${x(i)}" y="${H - 7}" fill="#a69a9c" font-size="11" text-anchor="middle">${w}</text>`; });
+  const segs = id => { const v = d.series[id], out = []; let cur = '';
+    v.forEach((r, i) => { if (r == null) { if (cur) out.push(cur); cur = ''; return; } cur += `${cur ? 'L' : 'M'}${x(i).toFixed(1)},${y(r).toFixed(1)}`; }); if (cur) out.push(cur); return out.join(''); };
+  const isU = id => conf || d.users.has(id);
+  // Others first, quiet; coaches' teams a step brighter in the Top 25; the followed team last, in its own color.
+  d.ids.filter(id => id !== pick).sort((a, b) => isU(a) - isU(b)).forEach(id => svg += `<path d="${segs(id)}" fill="none" stroke="${isU(id) ? '#7d6e72' : '#33292c'}" stroke-width="${isU(id) ? 2.2 : 1.2}" stroke-linejoin="round" stroke-linecap="round"/>`);
+  const col = liftColor(teamColor(team(pick))), pv = d.series[pick];
+  svg += `<path d="${segs(pick)}" fill="none" stroke="${col}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+  pv.forEach((r, i) => svg += r == null ? `<circle cx="${x(i)}" cy="${y(27)}" r="3.5" fill="none" stroke="${col}" stroke-width="1.5"/>` : `<circle cx="${x(i)}" cy="${y(r)}" r="4" fill="${col}" stroke="#1a1416" stroke-width="2"/>`);
+  // Names at the right end, nudged apart where they would touch.
+  const lastI = n - 1, ends = [...new Set([...d.labelled, pick])].filter(id => d.series[id][lastI] != null).map(id => ({ id, yy: y(d.series[id][lastI]) })).sort((a, b) => a.yy - b.yy);
+  for (let i = 1; i < ends.length; i++) if (ends[i].yy - ends[i - 1].yy < 13) ends[i].yy = ends[i - 1].yy + 13;
+  ends.forEach(e => { const t = team(e.id), on = e.id === pick; svg += `<text x="${x(lastI) + 8}" y="${e.yy + 4}" fill="${on ? '#f3eeee' : '#a69a9c'}" font-size="12" font-weight="${on ? 800 : 600}" data-wbw-sel="${esc(e.id)}" style="cursor:pointer">${esc(t.abbr || t.name)}</text>`; });
+  svg += `<g class="wbwx" style="display:none"><line y1="${P.t}" y2="${H - P.b}" stroke="#a69a9c" stroke-width="1"/><circle r="6" fill="none" stroke="#f3eeee" stroke-width="2"/></g>`;
+  svg += `<rect x="${P.l - 10}" y="0" width="${W - P.l - P.r + 20}" height="${H}" fill="transparent" class="wbwhit"/>`;
+  // Wide invisible strokes so a line is easy to tap.
+  d.ids.forEach(id => svg += `<path d="${segs(id)}" fill="none" stroke="transparent" stroke-width="16" stroke-linecap="round" data-wbw-sel="${esc(id)}" style="cursor:pointer;pointer-events:stroke"/>`);
+  svg += '</svg>';
+  const t = team(pick), coach = isU(pick) ? (teamIn(pick, s).coach || '') : '';
+  const lastNote = d.notes[pick][lastI];
+  const data = esc(JSON.stringify({ W, n, xs: d.weeks.map((_, i) => +x(i).toFixed(1)), ys: pv.map(r => +y(r == null ? 27 : r).toFixed(1)), notes: d.notes[pick] }));
+  const names = conf ? `<div class="wbw-names">${d.series[pick] && d.ids.slice().sort((a, b) => d.series[a][lastI] - d.series[b][lastI]).map(id => `<button class="fchip${id === pick ? ' on' : ''}" data-wbw-sel="${esc(id)}">${esc(team(id).abbr || team(id).name)}</button>`).join('')}</div>` : '';
+  return head + `<div class="wbw-read"><i class="sw" style="background:${col}"></i><b>${esc(t.name)}</b>${coach ? `<span class="muted"> · ${esc(coach)}</span>` : ''}<div class="wbw-note" data-last="${esc(lastNote)}">${esc(lastNote)}</div></div>
+    <div class="wbwwrap" data-wbw="${data}">${svg}</div><div class="muted small wbw-x">${conf ? 'Week' : 'Poll entering week'}</div>${names}</div>`;
+}
+function wbwHover(e) {
+  const wrap = e.target.closest('.wbwwrap'); if (!wrap) return;
+  const D0 = JSON.parse(wrap.dataset.wbw), svg = wrap.querySelector('svg'), r = svg.getBoundingClientRect();
+  const vx = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * D0.W;
+  let i = 0; D0.xs.forEach((xx, k) => { if (Math.abs(xx - vx) < Math.abs(D0.xs[i] - vx)) i = k; });
+  const g = svg.querySelector('.wbwx'); g.style.display = '';
+  g.querySelector('line').setAttribute('x1', D0.xs[i]); g.querySelector('line').setAttribute('x2', D0.xs[i]);
+  g.querySelector('circle').setAttribute('cx', D0.xs[i]); g.querySelector('circle').setAttribute('cy', D0.ys[i]);
+  wrap.closest('.wbw').querySelector('.wbw-note').textContent = D0.notes[i];
+}
+document.addEventListener('pointermove', e => { if (e.target.closest && e.target.closest('.wbwwrap svg')) wbwHover(e); });
+document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.wbwwrap svg')) wbwHover(e); });
+document.addEventListener('pointerout', e => { const c = e.target.closest && e.target.closest('.wbwwrap svg'); if (!c || c.contains(e.relatedTarget)) return;
+  c.querySelector('.wbwx').style.display = 'none'; const nt = c.closest('.wbw').querySelector('.wbw-note'); nt.textContent = nt.dataset.last; });
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-wbw-mode],[data-wbw-conf],[data-wbw-sel]'); if (!b) return;
+  const card = b.closest('.wbw'); if (!card) return; e.preventDefault();
+  if (b.dataset.wbwMode) { UI.wbw.mode = b.dataset.wbwMode; UI.wbw.sel = null; }
+  if (b.dataset.wbwConf) { UI.wbw.conf = b.dataset.wbwConf; UI.wbw.sel = null; }
+  if (b.dataset.wbwSel) UI.wbw.sel = b.dataset.wbwSel;
+  card.outerHTML = wbwCard();
+});
 const zoneLegend = () => `<div class="card small"><b>Promotion &amp; relegation:</b> at season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier moves down (Tier 1 has no promotion spot and Tier 4 no relegation spot). Only those two can move, and the moves happen at the in-game realignment stage. <a href="#rules">Full rules →</a></div>`;
 // Postseason: Tier Champions, the coaches' road through the playoff, and who's league champion.
 function postseasonPage() {

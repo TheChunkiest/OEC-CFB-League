@@ -60,18 +60,50 @@ async function loadPushState(force) {
   if (!force && Date.now() - psAt < 60000) return; psAt = Date.now();
   try { const r = await fetch('push-state.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) PS = await r.json(); } catch (e) { return; }
   const el = $('#sendNow'); if (el) el.outerHTML = sendNowCard();
-  const sl = $('#storyList'); if (sl) sl.innerHTML = storyList();
+  const sl = $('#storyList'); if (sl && !sl.querySelector('[data-dirty]') && !sl.contains(document.activeElement)) sl.innerHTML = storyList();
 }
+// The accounts, keyed the way the bot keys them (its id, else its place in the list).
+const repList = () => { const rs = (L().reporters || []).filter(r => r && String(r.name || '').trim()); return (rs.length ? rs : DEFAULT_REPORTERS).map((r, i) => ({ key: String(r.id || i), name: r.name })); };
+const repSelect = f => `<select data-f="${f}">${repList().map(r => `<option value="${esc(r.key)}">${esc(r.name)}</option>`).join('')}</select>`;
 function storyList() {
-  // What the bot has running (from push-state.json, which the bot saves after each run).
+  // What the bot has running (from push-state.json, which the bot saves after each run), plus the hand controls:
+  // edit a storyline, post its next update yourself, end it, or delete it and its posts. Each change is saved on the
+  // league doc and the bot carries it out on its next run.
   if (!PS) return '<span class="muted small">Loading…</span>';
-  const S = PS.stories || {}, open = S.open || [], done = (S.done || []).slice(-5).reverse(), lg = L();
-  const idea = lg.stories?.idea, ideaWaiting = idea?.text && idea.id !== S.ideaUsed;
-  const ren = lg.stories?.titles || {};
-  return (open.length ? open.map(s => `<div class="story-row"><div class="story-name"><span>🧵</span><input value="${esc(ren[s.id] || s.title)}" maxlength="48" data-sid="${esc(s.id)}" aria-label="Storyline name"><button class="sm ghost" data-act="storyTitle" data-sid="${esc(s.id)}">Rename</button></div><span class="muted small">${s.arc === 'season' ? 'Season-long, wraps up in bowl season' : `Wraps up by ${wkName(s.closeWk)}`} · ${s.n || 0} update${s.n === 1 ? '' : 's'}${(s.cast || []).length ? ' · ' + esc(s.cast.join(', ')) : ''}</span>${s.summary ? `<span class="small">${esc(s.summary)}</span>` : ''}</div>`).join('')
-    : '<p class="muted small" style="margin:4px 0">No storyline running yet. The first one starts with an upcoming tweet during the regular season.</p>')
+  const S = PS.stories || {}, open = S.open || [], lg = L(), SL = lg.stories || {}, ops = S.ops || [];
+  const idea = SL.idea, ideaWaiting = idea?.text && idea.id !== S.ideaUsed, ren = SL.titles || {};
+  const waiting = sid => ['edit', 'post', 'drop'].filter(k => SL[k]?.[sid]?.at && !ops.includes(`${k}:${sid}:${SL[k][sid].at}`));
+  const what = (k, sid) => k === 'drop' ? (SL.drop[sid].how === 'delete' ? 'deleting it and its posts' : 'ending it') : k === 'post' ? 'your post' : 'your changes';
+  const pend = sid => { const w = waiting(sid); return w.length ? `<span class="small story-wait">⏳ Waiting for the bot: ${w.map(k => what(k, sid)).join(', ')}. It goes out on the next run, usually within 10 minutes.</span>` : ''; };
+  const row = s => `<div class="story-row" data-sid="${esc(s.id)}"><div class="story-name"><span>🧵</span><input value="${esc(ren[s.id] || s.title)}" maxlength="48" data-sid="${esc(s.id)}" aria-label="Storyline name"><button class="sm ghost" data-act="storyTitle" data-sid="${esc(s.id)}">Rename</button></div>
+    <span class="muted small">${s.arc === 'season' ? 'Season-long, wraps up in bowl season' : `Wraps up by ${wkName(s.closeWk)}`} · ${s.n || 0} update${s.n === 1 ? '' : 's'}${(s.cast || []).length ? ' · ' + esc(s.cast.join(', ')) : ''}${s.manual ? ' · started by you' : ''}</span>${s.summary ? `<span class="small">${esc(s.summary)}</span>` : ''}${pend(s.id)}
+    <details class="story-tools"><summary>Edit, post or remove</summary>
+      <label class="story-f">What's happened so far<textarea data-f="summary" rows="2" maxlength="400">${esc(s.summary || '')}</textarea></label>
+      <label class="story-f">Where it goes next <span class="muted">(only the writers see this)</span><textarea data-f="plan" rows="2" maxlength="500">${esc(s.plan || '')}</textarea></label>
+      <label class="story-f">Cast <span class="muted">(coaches, separated by commas)</span><input data-f="cast" value="${esc((s.cast || []).join(', '))}"></label>
+      <div class="row"><button class="sm gold" data-act="storyEdit" data-sid="${esc(s.id)}">Save changes</button></div>
+      <div class="story-sep"><b>Post the next update yourself</b><span class="muted small">It goes out as this storyline's next post, in its thread.</span></div>
+      <label class="story-f">From${repSelect('who')}</label>
+      <textarea data-f="text" rows="3" maxlength="400" placeholder="What the account posts"></textarea>
+      <label class="story-chk"><input type="checkbox" data-f="finale"> This is the finale (the storyline ends after it)</label>
+      <div class="row"><button class="sm" data-act="storyPost" data-sid="${esc(s.id)}">Post it</button></div>
+      <div class="story-sep"><b>Remove it</b><span class="muted small">End it stops new posts and keeps what's in Discord. Delete also removes its posts from Discord.</span></div>
+      <div class="row"><button class="sm ghost" data-act="storyDrop" data-how="end" data-sid="${esc(s.id)}">End it</button><button class="sm danger" data-act="storyDrop" data-how="delete" data-sid="${esc(s.id)}">Delete it and its posts</button></div>
+    </details></div>`;
+  const meta = (S.doneMeta || []).slice().reverse(), done = (S.done || []).slice(-5).reverse();
+  return (open.length ? open.map(row).join('') : '<p class="muted small" style="margin:4px 0">No storyline running right now.</p>')
     + (ideaWaiting ? `<p class="small" style="margin:6px 0">⏳ Next up, your idea: “${esc(idea.text)}”</p>` : '')
-    + (done.length ? `<p class="muted small" style="margin:8px 0 0">Finished: ${done.map(esc).join(' · ')}</p>` : '');
+    + (SL.start?.id && !ops.includes(`start:${SL.start.id}`) ? `<p class="small story-wait" style="margin:6px 0">⏳ Starting “${esc(SL.start.title)}” on the bot's next run.</p>` : '')
+    + (meta.length ? `<div class="story-done"><b class="small">Finished</b>${meta.map(x => `<div class="story-drow"><span class="small">${esc(x.title)}</span>${waiting(x.id).length ? '<span class="small story-wait">⏳ Deleting on the next run</span>' : `<button class="sm ghost" data-act="storyDrop" data-how="delete" data-sid="${esc(x.id)}">Delete its posts</button>`}</div>`).join('')}</div>` : '')
+    + (done.length && !meta.length ? `<p class="muted small" style="margin:8px 0 0">Finished: ${done.map(esc).join(' · ')}</p>` : '')
+    + `<details class="story-tools story-new"><summary>Start a storyline yourself</summary>
+      <label class="story-f">Name<input data-f="title" maxlength="48" placeholder="Like “The Punter Conspiracy”"></label>
+      <label class="story-f">Cast <span class="muted">(coaches, separated by commas)</span><input data-f="cast"></label>
+      <label class="story-f">First post from${repSelect('who')}</label>
+      <textarea data-f="text" rows="3" maxlength="400" placeholder="The post that breaks the story"></textarea>
+      <label class="story-f">Wraps up after<select data-f="weeks">${[2, 3, 4, 5, 6].map(n => `<option value="${n}"${n === 3 ? ' selected' : ''}>${n} weeks</option>`).join('')}</select></label>
+      <p class="muted small" style="margin:4px 0">After your first post the writers keep it going like any other storyline. Use Edit to steer it, or post every update yourself.</p>
+      <div class="row"><button class="sm gold" data-act="storyStart">Start it</button></div></details>`;
 }
 function pendingNotes() {
   const lg = L(); if (!lg.pushKey || !PS) return [];
@@ -1556,6 +1588,33 @@ const ACT = {
     const text = ($('#storyIdea')?.value || '').trim(); if (!text) return flash('Type a storyline idea first.');
     await put('meta', 'league', { stories: { idea: { id: Date.now().toString(36), text: text.slice(0, 300) } } }); flash('Saved. The next storyline post starts it (regular season only).');
   },
+  async storyEdit(t) {
+    const r = t.closest('.story-row'), sid = t.dataset.sid, f = k => r.querySelector(`[data-f="${k}"]`)?.value ?? '';
+    const title = (r.querySelector('.story-name input')?.value || '').trim().slice(0, 48);
+    await put('meta', 'league', { stories: { edit: { [sid]: { at: Date.now(), summary: f('summary').trim().slice(0, 400), plan: f('plan').trim().slice(0, 500), cast: f('cast').split(',').map(x => x.trim()).filter(Boolean).slice(0, 6), ...(title ? { title } : {}) } }, ...(title ? { titles: { [sid]: title } } : {}) } });
+    r.querySelectorAll('[data-dirty]').forEach(x => delete x.dataset.dirty); flash('Saved. The bot uses it from its next run.'); loadPushState(true);
+  },
+  async storyPost(t) {
+    const r = t.closest('.story-row'), sid = t.dataset.sid, text = (r.querySelector('[data-f="text"]')?.value || '').trim();
+    if (!text) return flash('Type the post first.');
+    const finale = !!r.querySelector('[data-f="finale"]')?.checked;
+    if (finale && !confirm('Post this as the finale? The storyline ends after it.')) return;
+    await put('meta', 'league', { stories: { post: { [sid]: { at: Date.now(), who: r.querySelector('[data-f="who"]').value, text: text.slice(0, 400), finale } } } });
+    r.querySelectorAll('[data-dirty]').forEach(x => delete x.dataset.dirty); flash('Queued. It posts on the bot\'s next run, usually within 10 minutes.'); loadPushState(true);
+  },
+  async storyDrop(t) {
+    const del = t.dataset.how === 'delete';
+    if (!confirm(del ? 'Delete this storyline and remove its posts from Discord? This can\'t be undone.' : 'End this storyline? No more posts go out; what\'s in Discord stays.')) return;
+    await put('meta', 'league', { stories: { drop: { [t.dataset.sid]: { at: Date.now(), how: del ? 'delete' : 'end' } } } });
+    flash(del ? 'Queued. The bot deletes it and its posts on its next run.' : 'Queued. It ends on the bot\'s next run.'); loadPushState(true);
+  },
+  async storyStart(t) {
+    const r = t.closest('.story-new'), f = k => (r.querySelector(`[data-f="${k}"]`)?.value || '').trim();
+    if (!f('title') || !f('text')) return flash('Give it a name and a first post.');
+    const wk = +L().week || 0;
+    await put('meta', 'league', { stories: { start: { id: 'm-' + Date.now().toString(36), at: Date.now(), title: f('title').slice(0, 48), who: f('who'), text: f('text').slice(0, 400), cast: f('cast').split(',').map(x => x.trim()).filter(Boolean).slice(0, 6), closeWk: wk + (+f('weeks') || 3) } } });
+    r.querySelectorAll('[data-dirty]').forEach(x => delete x.dataset.dirty); r.open = false; flash('Queued. It starts on the bot\'s next run, usually within 10 minutes.'); loadPushState(true);
+  },
   async storyTitle(t) {
     const inp = document.querySelector(`input[data-sid="${CSS.escape(t.dataset.sid)}"]`), v = (inp?.value || '').trim();
     if (!v) return flash('Type a name first.');
@@ -2439,3 +2498,6 @@ document.addEventListener('click', e => {
   const a = e.target.closest && e.target.closest('[data-gnadd]'); if (!a) return;
   e.preventDefault(); const box = document.querySelector(`[data-gnote="${CSS.escape(a.dataset.gnadd)}"]`); if (box) { box.hidden = false; box.focus(); } a.remove();
 });
+
+// Fields being typed in the storyline controls are left alone when the bot's state refreshes.
+document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#storyList')) e.target.dataset.dirty = '1'; });

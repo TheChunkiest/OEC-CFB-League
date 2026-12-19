@@ -1604,12 +1604,14 @@ jobs:
               def story_publish(R, s, posts, final=False):
                   tag = f"🧵 {s['title']}" + (' · final chapter' if final else '')
                   ref, first = s.get('msg'), None
+                  s.setdefault('msgs', [s['msg']] if s.get('msg') else [])   # stories from before this list existed keep their latest thread start
                   for i, (who, text) in enumerate(posts):
                       if i: time.sleep(random.uniform(3, 8))
                       m = tw_send(R, who, text, ref, tag=tag); tw_remember(who, text)
                       if m and m.get('id'):
-                          ref = m['id']; first = first or m['id']
+                          ref = m['id']; first = first or m['id']; s.setdefault('msgs', []).append(m['id'])   # kept so the commissioner can delete it
                   if first: s['msg'] = first   # the next chapter replies to this one, so the story reads as a thread
+                  s['msgs'] = (s.get('msgs') or [])[-120:]; s['ch'] = DX
                   s['recent'] = (s.get('recent', []) + [f"{R[w]['name']}: {t}" for w, t in posts])[-8:]
                   s['lead'] = posts[0][0]; s['last'] = time.time(); s['lastWk'] = int(LG.get('week') or 0); s['n'] = s.get('n', 0) + 1
                   wk = f"{LG.get('season')}-{LG.get('week')}"; s['wk'] = {wk: (s.get('wk') or {}).get(wk, 0) + 1}
@@ -1682,11 +1684,70 @@ jobs:
                   story_publish(R, s, posts, final)
                   story_feature(cameo, 1); s['cameos'] = (s.get('cameos', []) + cameo)[-6:]
                   s['summary'] = str(j.get('summary') or s.get('summary'))[:400]; s['plan'] = str(j.get('plan') or s.get('plan'))[:500]
-                  if final:
-                      S['open'] = [x for x in S['open'] if x['id'] != s['id']]
-                      S['done'] = (S.get('done', []) + [f"{s['title']} ({s.get('season')})"])[-20:]
+                  if final: story_close(S, s)
                   print('storyline', 'finale' if final else 'update', s['title'], len(posts), 'posts')
                   return True
+              def story_close(S, s):
+                  S['open'] = [x for x in S['open'] if x['id'] != s['id']]
+                  S['done'] = (S.get('done', []) + [f"{s['title']} ({s.get('season')})"])[-20:]
+                  S['doneMeta'] = (S.get('doneMeta', []) + [{'id': s['id'], 'title': s['title'], 'season': s.get('season'), 'msgs': s.get('msgs') or ([s['msg']] if s.get('msg') else []), 'ch': s.get('ch') or DX}])[-10:]
+              def ddel(ch, mid):
+                  rq = urllib.request.Request(f'https://discord.com/api/v10/channels/{ch}/messages/{mid}', method='DELETE',
+                      headers={'Authorization': 'Bot ' + DTOK, 'User-Agent': 'DiscordBot (https://github.com/TheChunkiest/OEC-CFB-League, 1.0)'})
+                  try:
+                      with urllib.request.urlopen(rq, timeout=20): pass
+                      return True
+                  except urllib.error.HTTPError as e:
+                      if e.code == 429: time.sleep(2); return ddel(ch, mid)
+                      if e.code != 404: print('storyline delete:', mid, e.code, e.read().decode(errors='ignore')[:120])
+                      return False
+                  finally: time.sleep(0.4)
+              def story_admin():
+                  # Hand edits from the site: change a storyline (name, summary, where it goes next, cast), post the next
+                  # update yourself, start one yourself, end one, or delete one and its posts. Each request runs once.
+                  SL = LG.get('stories') or {}; S = story_state(); R = reporters(); seen = S.setdefault('ops', [])
+                  def once(k):
+                      if k in seen: return False
+                      seen.append(k); del seen[:-150]; return True
+                  find = lambda sid: next((x for x in S['open'] if x.get('id') == sid), None)
+                  for sid, e in (SL.get('edit') or {}).items():
+                      s = find(sid)
+                      if not isinstance(e, dict) or not s or not once(f"edit:{sid}:{e.get('at')}"): continue
+                      if str(e.get('title') or '').strip(): s['title'] = str(e['title']).strip()[:48]
+                      if 'summary' in e: s['summary'] = str(e.get('summary') or '')[:400]
+                      if 'plan' in e: s['plan'] = str(e.get('plan') or '')[:500]
+                      if isinstance(e.get('cast'), list): s['cast'] = [str(c).strip()[:30] for c in e['cast'] if str(c).strip()][:6]
+                      if e.get('closeWk'): s['closeWk'] = int(e['closeWk'])
+                      print('storyline edited:', s['title'])
+                  st_ = SL.get('start')
+                  if isinstance(st_, dict) and st_.get('id') and once(f"start:{st_['id']}"):
+                      who, text, title = str(st_.get('who') or ''), str(st_.get('text') or '').strip(), str(st_.get('title') or '').strip()
+                      if who in R and text and title:
+                          season, wk, fw = int(LG.get('season') or 0), int(LG.get('week') or 0), int(LG.get('finalWeek') or 14)
+                          s = {'id': str(st_['id'])[:40], 'title': title[:48], 'arc': 'side', 'season': season, 'start': [season, wk], 'closeWk': min(fw, int(st_.get('closeWk') or wk + 3)),
+                               'cast': [str(c).strip()[:30] for c in (st_.get('cast') or []) if str(c).strip()][:6], 'summary': str(st_.get('summary') or text)[:400], 'plan': str(st_.get('plan') or '')[:500], 'manual': True}
+                          S['open'].append(s); story_publish(R, s, [(who, text[:400])]); S['lastStart'] = S['lastPost'] = time.time()
+                          print('storyline started by the commissioner:', s['title'])
+                      else: print('storyline start skipped: needs a name, an account and a first post')
+                  for sid, q in (SL.get('post') or {}).items():
+                      s = find(sid)
+                      if not isinstance(q, dict) or not once(f"post:{sid}:{q.get('at')}"): continue
+                      who, text = str(q.get('who') or ''), str(q.get('text') or '').strip()
+                      if not s or who not in R or not text: print('storyline post skipped for', sid); continue
+                      story_publish(R, s, [(who, text[:400])], bool(q.get('finale'))); S['lastPost'] = time.time()
+                      if q.get('finale'): story_close(S, s)
+                      print('storyline post by the commissioner:', s['title'], '(finale)' if q.get('finale') else '')
+                  for sid, d in (SL.get('drop') or {}).items():
+                      if not isinstance(d, dict) or not once(f"drop:{sid}:{d.get('at')}"): continue
+                      s = find(sid) or next((x for x in S.get('doneMeta', []) if x.get('id') == sid), None)
+                      if not s: continue
+                      if s in S['open']: story_close(S, s)
+                      if d.get('how') == 'delete':
+                          ids = s.get('msgs') or ([s['msg']] if s.get('msg') else []); n = sum(1 for mid in ids if ddel(s.get('ch') or DX, mid))
+                          S['doneMeta'] = [x for x in S.get('doneMeta', []) if x.get('id') != sid]
+                          S['done'] = [x for x in S.get('done', []) if not x.startswith(s['title'] + ' (')]
+                          print('storyline deleted:', s['title'], n, 'of', len(ids), 'posts removed')
+                      else: print('storyline ended by the commissioner:', s['title'])
               def story_due(now, force=False):
                   # What storyline post (if any) should take this tweet slot: ('beat', story), ('start', kind, idea) or None.
                   SL = LG.get('stories') or {}
@@ -2655,6 +2716,8 @@ jobs:
                     except Exception as e: print('welcome flag failed', e)
                 # OEC 𝕏: a reporter "tweet" at a random time, as often as the commissioner set it (Settings → Discord).
                 if not fresh and DTOK and DFEED:
+                    try: story_admin()
+                    except Exception as e: print('storyline admin failed:', card_err(e))
                     tf = (LG.get('tweets') or {}).get('freq') or 'normal'
                     want_c = (os.environ.get('CARD') or '').strip().lower(); want_t = want_c in ('tweet', 'story')
                     if tf != 'off' or want_t:
