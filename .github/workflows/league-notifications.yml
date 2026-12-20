@@ -1110,15 +1110,20 @@ jobs:
                   def coaches_ok(g, rec):   # every league coach in the game reviewed his players' names (the site then shows it)
                       sides = [x for x in (g.get('home'), g.get('away')) if str((TD.get(x) or {}).get('coach') or '').strip().upper() not in ('', 'CPU')]
                       return bool(sides) and all(isinstance(((TD.get(x) or {}).get('rosterRev') or {}).get(g['id']), (int, float)) and TD[x]['rosterRev'][g['id']] >= int(rec.get('at') or 0) * 1000 for x in sides)
+                  def name_key(n):   # "J.Smith Jr." -> ('j', 'smith'): Jr./Sr./II-V are never taken for the last name (same as the site)
+                      w = [x.replace('.', '').replace(',', '') for x in re.sub(r'([a-z])\.(?=[a-z])', r'\1. ', str(n or '').lower()).split()]
+                      w = [x for x in w if x]
+                      while len(w) > 1 and w[-1] in ('jr', 'sr', 'ii', 'iii', 'iv', 'v'): w.pop()
+                      return (w[0][:1] if len(w) > 1 else '', w[-1] if w else '')
                   def fixn(tid, n):   # the coach's roster wins over the commissioner's name fixes (same as the site)
                       R = {k: v['n'] for k, v in (TR.get(tid) or {}).items() if isinstance(v, dict) and v.get('n') and not v.get('x') and not k.startswith('+')}
                       F, lo = {**(PN.get(tid) or {}), **R}, str(n or '').strip().lower()
                       if not F or not lo: return n
                       if F.get(lo): return F[lo]
-                      w = lo.split(); last = w[-1].rstrip('.')
+                      fi, last = name_key(lo)
                       for o, fx in F.items():
-                          ow = str(o).split()
-                          if fx and ow and ow[-1] == last and (len(w) == 1 or ow[0][:1] == w[0][:1]): return fx
+                          ofi, olast = name_key(o)
+                          if fx and olast and olast == last and (not fi or ofi == fi): return fx
                       return n
                   def fixt(tids, t):
                       t = str(t or '')
@@ -2349,7 +2354,7 @@ jobs:
                 # it on the site and applies it. Nothing in the league changes here.
                 IMP_PROMPTS = {
                     'schedule': 'This is a College Football 27 (EA Sports) dynasty screenshot of one team\'s season schedule. List every game you can see, in order. For each: week (integer; Week 0 is 0), opp (the opponent school exactly as shown; if only an abbreviation is shown, give the abbreviation), where ("home", "away" if shown with @ or "at", or "neutral"), conf (true only if the game is marked as a conference game, else false). Skip bye weeks. Also give team: the school whose schedule this is, if it is shown anywhere. Answer as JSON: {"team": "...", "games": [{"week": 1, "opp": "...", "where": "home", "conf": false}]}',
-                    'roster': 'This is a College Football 27 (EA Sports) dynasty roster screenshot. List every player you can see with name (as shown), pos (position abbreviation like QB, HB, WR, TE, LT, LG, C, RG, RT, LEDG, REDG, DT, SAM, MIKE, WILL, CB, FS, SS, K, P), ovr (overall rating, integer) and yr (class like FR, SO, JR, SR, with (RS) if redshirt). Also give team: the school, if shown. Answer as JSON: {"team": "...", "players": [{"name": "...", "pos": "QB", "ovr": 88, "yr": "JR"}]}',
+                    'roster': 'This is a College Football 27 (EA Sports) dynasty roster screenshot. List every player you can see with name (as shown, keeping a suffix like Jr., Sr., II or III with the last name), pos (position abbreviation like QB, HB, WR, TE, LT, LG, C, RG, RT, LEDG, REDG, DT, SAM, MIKE, WILL, CB, FS, SS, K, P), ovr (overall rating, integer) and yr (class like FR, SO, JR, SR, with (RS) if redshirt). Also give team: the school, if shown. Answer as JSON: {"team": "...", "players": [{"name": "...", "pos": "QB", "ovr": 88, "yr": "JR"}]}',
                     'ratings': 'This is a College Football 27 (EA Sports) screenshot that shows team ratings. For every team you can see give team (school name as shown), ovr, off and def (integers; null if not shown). Answer as JSON: {"teams": [{"team": "...", "ovr": 90, "off": 88, "def": 86}]}',
                     'results': 'This is a College Football 27 (EA Sports) screenshot of game scores. For every finished game give away (the away school as shown), awayScore, home (the home school as shown), homeScore (integers). Skip games that are not final. Answer as JSON: {"games": [{"away": "...", "awayScore": 21, "home": "...", "homeScore": 24}]}',
                     'leaders': 'This is a College Football 27 (EA Sports) screenshot of stat leaders. For each stat category shown give stat (the category name) and leaders (in order): name, team (school or abbreviation as shown) and value (as shown). Answer as JSON: {"categories": [{"stat": "Passing Yards", "leaders": [{"name": "...", "team": "...", "value": "2,410"}]}]}'}
