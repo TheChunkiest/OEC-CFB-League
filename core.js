@@ -2723,7 +2723,7 @@ export function storylines() {
   if (pw && pw.name) { const t = pw.team ? team(pw.team) : null;
     out.push({ href: pw.gameId ? '#game/' + pw.gameId : '#vote/potw', tag: 'Player of the Week', ...(pw.team ? { teams: [pw.team] } : {}),
       title: pk([`${pw.name} is the ${wkName(pw.week, pw.season)} Player of the Week`, `${t ? t.name + "'s " : ''}${pw.name} takes ${wkName(pw.week, pw.season)} Player of the Week`]),
-      body: `${pw.pos ? pw.pos + ' ' : ''}${pw.name}${t ? ` (${t.name})` : ''} won the coaches' vote${pw.votes ? ` with ${pw.votes} vote${pw.votes === 1 ? '' : 's'}` : ''}.${pw.line ? ' ' + pw.line.replace(/\.?$/, '.') : ''}` }); }
+      body: `${pw.pos ? pw.pos + ' ' : ''}${pw.name}${t ? ` (${t.name})` : ''} won the coaches' vote${pw.votes > 1 ? ` with ${pw.votes} vote${pw.votes === 1 ? '' : 's'}` : ''}.${pw.line ? ' ' + pw.line.replace(/\.?$/, '.') : ''}` }); }
   if (upset) out.push({ href: '#game/' + upset.g.id, tag: 'Upset of the Week', title: pk([`${rankName(upset.w, s, lw)} stuns ${rankName(upset.lo, s, lw)}`, `Nobody saw ${team(upset.w).name} coming`, `Stunner: ${team(upset.w).name} topples ${team(upset.lo).name}`, `${team(upset.w).name} wrecks the script against ${team(upset.lo).name}`]), body: `${name(upset.w)} entered with ${pctStr(upset.pw)} odds (${fmtOdds(upset.w === upset.g.home ? upset.l.mlHome : upset.l.mlAway)}) and won ${upset.ws}-${upset.ls}. ${pk(['How did it happen? The recap has it.', 'Read how the upset went down.', 'Anyone holding that moneyline is smiling.'])}` });
 
   // 4) Big Cash — the biggest winning bet that settled on last week's games.
