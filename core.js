@@ -2414,7 +2414,13 @@ export const UNIT_OF = { QB: 'O', RB: 'O', FB: 'O', WR: 'O', TE: 'O', OL: 'O', D
 // How many points the final margin flattered the home team (garbage time, flukes), as judged from the broadcast.
 const aiLuck = g => { const r = aiRecap(g), x = r && typeof r.lk === 'number' ? r.lk : 0; return clamp(x, -7, 7); };
 // Players seen in a team's broadcasts this season (merged by first initial + last name), best first.
-const pkey = n => { const w = String(n).replace(/[^A-Za-z' .-]/g, '').trim().split(/\s+/); return w.length > 1 ? (w[0][0] + ' ' + w[w.length - 1]).toLowerCase() : w[0].toLowerCase(); };
+// "J.Smith Jr." -> ['j', 'smith']: the first initial and the last name, with Jr./Sr./II-V and periods set aside, so a
+// suffix is never mistaken for a last name.
+export const nameKey = n => { const w = String(n || '').toLowerCase().replace(/([a-z])\.(?=[a-z])/g, '$1. ').split(/\s+/).map(x => x.replace(/[.,]/g, '')).filter(Boolean);
+  while (w.length > 1 && /^(jr|sr|ii|iii|iv|v)$/.test(w[w.length - 1])) w.pop(); return [w.length > 1 ? w[0][0] : '', w[w.length - 1] || '']; };
+// A player's key: first initial + last name ("j smith"). Jr./Sr./II-V are left out, so "John Smith Jr." and
+// "J.Smith Jr." are the same player and two different "... Jr." players never share a key.
+const pkey = n => { const [fi, last] = nameKey(String(n).replace(/[^A-Za-z' .,-]/g, '')); return fi ? fi + ' ' + last : last; };
 // Commissioner name fixes: league.pnames = { teamId: { "wrong full name (lowercase)": "Right Name" } }.
 // A fix also covers the same player seen as "T. Coleman" or just "Coleman" (same last name and first initial).
 // A coach's roster (team.roster, see rosterOf) works the same way and comes FIRST: a player his coach confirmed (as the
@@ -2430,11 +2436,11 @@ export function fixName(tid, n, season = D.league.season) {
 function fixWith(F, n) {
   if (!F) return n;
   const lo = n.toLowerCase(); if (F[lo]) return F[lo];
-  const w = lo.split(/\s+/), last = w[w.length - 1].replace(/\.$/, '');
+  const [fi, last] = nameKey(n);
   for (const [orig, fixed] of Object.entries(F)) {
     if (!fixed) continue;
-    const ow = orig.split(/\s+/);
-    if (ow[ow.length - 1] === last && (w.length === 1 || ow[0][0] === w[0][0])) return fixed;
+    const [ofi, olast] = nameKey(orig);
+    if (olast === last && (!fi || ofi === fi)) return fixed;
   }
   return n;
 }
@@ -2496,7 +2502,8 @@ export function fixText(t, tids) {
     const rx = x => new RegExp('\\b' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
     out = out.replace(rx(orig), fixed);
     // a recap often uses the last name alone ("Shurk ran for one"): that follows the fix too
-    const lo = orig.split(/\s+/).pop(), lf = String(fixed).trim().split(/\s+/).pop();
+    const sfx = w => { while (w.length > 1 && /^(jr|sr|ii|iii|iv|v)\.?$/i.test(w[w.length - 1])) w.pop(); return w.pop(); };   // last name, not the suffix
+    const lo = sfx(orig.split(/\s+/)), lf = sfx(String(fixed).trim().split(/\s+/));
     if (lo.length >= 4 && lo.toLowerCase() !== lf.toLowerCase()) out = out.replace(rx(lo), lf);
   }));
   return out;

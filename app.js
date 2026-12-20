@@ -6,8 +6,8 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-, isConfGame, fbsConf, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=188';
+, isConfGame, fbsConf, nameKey, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
+} from './core.js?v=189';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -171,7 +171,7 @@ function showAiEdit(gid) {
 }
 function readRatings(root) {
   const gid = root.dataset.gid, g = D.games.find(x => x.id === gid), rec = AI.moms?.games?.[gid];
-  const fl = n => { const w = n.replace(/\s+/g, ' ').trim().split(' '); return w.length > 1 && !/\.$/.test(w[0]) ? `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}` : n.replace(/\s+/g, ' ').trim(); };
+  const fl = n => shortName(n);
   const pfix = {};
   const pl = [...root.querySelectorAll('.rf-row')].map(el => { const n = fl(el.querySelector('.rf-n').value); if (!n) return null;
     const s = el.closest('.rf-side').dataset.side, orig = (el.dataset.orig || '').trim(), pos = el.querySelector('.rf-pos').value;
@@ -190,7 +190,7 @@ function readRatings(root) {
 // other coach's scouting report; the AI is told he's not playing.
 const injSel = v => { const L = D.league, st = injuryOf(v), last = Math.max(L.week + 1, ...D.games.filter(g => g.season === L.season).map(g => +g.week || 0)) + 1;
   return `<div class="ro-inj"><span aria-hidden="true">🩹</span><select class="ro-is" aria-label="Injury">${[['', 'Healthy'], ...Object.entries(INJ_TXT)].map(([k, t]) => `<option value="${k}"${(st || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><select class="ro-back" aria-label="Expected back"${st === 'out' ? '' : ' hidden'}><option value="">Back: not sure</option>${Array.from({ length: Math.max(0, last - L.week) }, (_, i) => L.week + 1 + i).map(w => `<option value="${w}"${st === 'out' && +v.back === w ? ' selected' : ''}>Back ${esc(wkName(w))}</option>`).join('')}</select></div>`; };
-const pkeyOf = n => { const w = String(n).toLowerCase().replace(/[^a-z' .-]/g, '').trim().split(/\s+/); return w.length > 1 ? w[0][0] + ' ' + w[w.length - 1] : w[0]; };
+const pkeyOf = n => { const [fi, last] = nameKey(String(n).toLowerCase().replace(/[^a-z' .,-]/g, '')); return fi ? fi + ' ' + last : last; };   // same as the site's player key
 const roRow = (key, v, isNew) => `<div class="ro-row${isNew ? ' ro-new' : ''}${injuryOf(v) ? ' ro-hurt' : ''}" data-key="${esc(key)}"><input class="ro-n" value="${esc(v.n || '')}" placeholder="Name (F. Last or full)" aria-label="Name" autocomplete="off" autocapitalize="words" maxlength="40"><select class="ro-pos" aria-label="Position"><option value="">Pos</option>${POS_LIST.map(x => `<option${(v.pos || '') === x ? ' selected' : ''}>${x}</option>`).join('')}</select><input class="ro-num" value="${esc(v.num ?? '')}" inputmode="numeric" maxlength="2" placeholder="#" aria-label="Jersey number">${isNew === 'review' ? `<span></span>${injSel(v).replace(/<\/div>$/, '<label class="ro-x ro-x2"><input type="checkbox"> Not on my team</label></div>')}` : isNew ? `<label class="ro-x"><input type="checkbox"> Not on my team</label>` : `<button type="button" class="sm ghost" data-act="roDel" aria-label="Remove from roster">✕</button>${injSel(v)}`}</div>`;
 // A team's injury report, for previews, team pages and scouting (empty when everyone's healthy).
 const injList = tid => injuries(tid).map(v => `${v.pos ? esc(v.pos) + ' ' : ''}<b>${esc(v.n)}</b>${v.num != null ? ` <span class="muted">#${esc(v.num)}</span>` : ''}: <span class="${v.st === 'q' ? 'inj-q' : 'inj-out'}">${esc(injText(v))}</span>`);
@@ -313,7 +313,11 @@ function playersWatchCard(A, H, s) {
 const rName = p => `${p.n}${p.pos && p.pos !== '?' ? ` (${p.pos})` : ''}`;
 const aR = v => (/^8/.test(fmtRate(v)) ? 'an' : 'a');
 const gpick = g => { let h = 0; for (const c of String(g.id)) h = (h * 31 + c.charCodeAt(0)) | 0; let k = 0; return arr => arr[(Math.abs(h) + k++) % arr.length]; };
-const shortName = n => { const w = String(n).trim().split(/\s+/); return w.length < 2 ? w[0] : `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}`; };
+// Jr./Sr./II-V stay with the last name, and a name already written as an initial ("J.Smith Jr.", the way game
+// rosters show it) keeps its last name: "J. Smith Jr.", never "J. Jr.".
+const shortName = n => { const s = String(n || '').trim().replace(/\s+/g, ' ').replace(/^([A-Za-z])\.\s*(?=[A-Za-z])/, '$1. '), w = s.split(' ');
+  if (w.length < 2 || /^[A-Za-z]\.$/.test(w[0]) || (w.length === 2 && /^(jr|sr|ii|iii|iv|v)\.?$/i.test(w[1]))) return s;
+  return `${w[0][0].toUpperCase()}. ${w.slice(1).join(' ')}`; };
 // Team page: the team's top 3 players on offense and defense this season (from the broadcasts the AI watched and the
 // commissioner's edits), and what's been working / where the team struggles.
 function scoutCard(t, s = D.league.season) {
