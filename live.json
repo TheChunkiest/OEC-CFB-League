@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "WTrw-qX5-Cw",
- "url": "https://www.youtube.com/watch?v=WTrw-qX5-Cw",
- "title": "S5, W1: #5 Indiana @ #6 Miami",
- "streams": [
-  {
-   "videoId": "WTrw-qX5-Cw",
-   "url": "https://www.youtube.com/watch?v=WTrw-qX5-Cw",
-   "title": "S5, W1: #5 Indiana @ #6 Miami"
-  }
- ],
+ "live": false,
  "notified": "WTrw-qX5-Cw",
  "notifiedIds": [
   "oRdxgFMmY28",
@@ -22,6 +12,5 @@
   "mkCaSCKTYpg",
   "OmB-h9jDlRA",
   "WTrw-qX5-Cw"
- ],
- "checkedAt": 1797750646023
+ ]
 }
