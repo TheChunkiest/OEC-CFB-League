@@ -2853,3 +2853,16 @@ details.card.fold>summary>h3{font-size:15px}
 table.cseason td:first-child{min-width:40px}
 @media(max-width:440px){table.cseason .tag{letter-spacing:.3px;padding:2px 5px}}
 .rt-list .ovr-chip,.tp-ovr .ovr-chip{min-width:54px}
+/* Icons drawn in the text's own color, so they show on gold tags */
+.gi{width:1em;height:1em;fill:currentColor;vertical-align:-.12em;flex:none}
+/* Game tags never split across two lines, and sit flush in the bet board's strip */
+.h2h{white-space:nowrap}.vote-opt .h2h{display:inline-block}.bugstrip .h2h{margin:0}
+/* Limited-time boost: Sportsbook banner, one-time pop-up, commissioner card */
+.card.promo{display:flex;gap:12px;align-items:center;border-color:rgba(245,184,46,.55);background:linear-gradient(120deg,rgba(245,184,46,.16),rgba(214,31,44,.10) 70%),var(--card)}
+.promo-ic{font-size:30px;line-height:1;flex:none}.promo-t{font:800 italic 20px/1.15 var(--cond);letter-spacing:.3px;text-transform:uppercase;color:var(--gold)}
+.promo p{margin:3px 0 0;font-size:13.5px;line-height:1.45;color:var(--soft)}
+.promopop>p{font-size:14.5px;line-height:1.5;color:var(--soft)}
+.promo-eg{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:14px 0;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.05);text-align:left}
+.promo-eg s{color:var(--muted)}.promo-eg b{color:#4cd38a;font:800 22px/1 var(--cond);margin-left:6px}
+.promo-f{display:grid;grid-template-columns:1fr 1fr;gap:8px}.promo-f label{margin:0;display:grid;gap:4px;min-width:0}.promo-f label:first-child{grid-column:1/-1}.promo-f input,.promo-f select{width:100%;min-width:0;box-sizing:border-box}
+.promo-ck{display:flex;align-items:center;gap:8px;margin-top:10px}.promo-ck input{width:auto}

@@ -4,6 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OEC CFB League Hub</title>
+<meta name="description" content="Scores, standings, betting lines and storylines from the Original Entertaining Crackers College Football 27 dynasty.">
+<!-- The card shown when a link to the site is posted in Discord or a text -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Original Entertaining Crackers">
+<meta property="og:title" content="OEC CFB League Hub">
+<meta property="og:description" content="Scores, standings, betting lines and storylines from our College Football 27 dynasty.">
+<meta property="og:url" content="https://thechunkiest.github.io/OEC-CFB-League/">
+<meta property="og:image" content="https://thechunkiest.github.io/OEC-CFB-League/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="OEC CFB League Hub">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.png">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -14,13 +26,20 @@
 <meta name="theme-color" content="#09090a">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="style.css?v=249">
+<link rel="stylesheet" href="style.css?v=250">
+<!-- Start every code file at once instead of one after another. The addresses must match the ones app.js and core.js import. -->
+<link rel="modulepreload" href="core.js?v=195">
+<link rel="modulepreload" href="programs.js?v=5">
+<link rel="modulepreload" href="firebase-config.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js" crossorigin>
 </head>
 <body class="hub">
 <!-- Loading screen: a saltine gets bitten while the league loads (crumbs fall with each bite); when the data is in,
      the last bite clears it and the logo rushes forward. -->
 <div id="splash" aria-hidden="true">
-  <img src="logo.png" class="sp-logo" alt="">
+  <img src="logo.webp" class="sp-logo" alt="">
   <svg class="sp-cracker" viewBox="-20 -20 240 260" aria-hidden="true">
     <defs>
       <radialGradient id="spSaltine" cx="45%" cy="40%" r="75%"><stop offset="0" stop-color="#f7e0ad"/><stop offset=".6" stop-color="#e7c27c"/><stop offset="1" stop-color="#cf9c48"/></radialGradient>
@@ -39,7 +58,7 @@
 <script>try{var r=sessionStorage.getItem('oecReplay');if(r){sessionStorage.removeItem('oecReplay');document.querySelector('#splash .sp-status').textContent=r;document.getElementById('splash').classList.add('rerun')}}catch(e){}</script>
 <header class="hero">
   <div class="hero-in">
-    <a href="#home"><img src="logo.png" class="logo" alt="OEC — Original Entertaining Crackers"></a>
+    <a href="#home"><img src="logo.webp" class="logo" alt="OEC — Original Entertaining Crackers"></a>
     <div class="titleblock">
       <div class="brand"><span class="wm"><i class="wm-o">O</i><i class="wm-ec">EC</i></span> CFB League Hub</div>
       <div class="sub" id="sub">College Football 27 Online Dynasty</div>
@@ -54,14 +73,14 @@
     </div>
   </div>
 </header>
-<div id="minibar" class="minibar"><a href="#home" class="mb-logo" aria-label="Home"><img src="logo.png" alt=""></a><span class="mb-wk" id="mbWk"></span><span class="mb-bal" id="mbBal" hidden></span><button class="mb-search" data-search aria-label="Search teams, coaches and games"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button></div>
+<div id="minibar" class="minibar"><a href="#home" class="mb-logo" aria-label="Home"><img src="logo.webp" alt=""></a><span class="mb-wk" id="mbWk"></span><span class="mb-bal" id="mbBal" hidden></span><button class="mb-search" data-search aria-label="Search teams, coaches and games"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button></div>
 <div class="pagehead" id="pagehead" hidden><h1 id="pageTitle"></h1><p id="pageSub"></p><div id="subnav" class="subtabs" role="tablist"></div></div>
 <main id="view"><div class="skel" aria-label="Loading"><div class="sk sk-h"></div><div class="sk sk-card"></div><div class="sk-row"><div class="sk sk-card sm"></div><div class="sk sk-card sm"></div></div><div class="sk sk-card"></div></div></main>
 <footer class="hubfoot">
   <div class="ft-card">
     <a class="ft-app" id="ftApp" href="#install"><span class="ft-app-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M12 7v7M9 11l3 3 3-3"/></svg></span><span class="ft-app-t"><b>Get the app</b><small>Add the OEC Hub to your Home Screen</small></span><span class="go" aria-hidden="true">›</span></a>
     <div class="fa">
-      <img src="logo.png" alt="" class="fa-logo">
+      <img src="logo.webp" alt="" class="fa-logo">
       <span class="fa-t">Join the OEC</span>
       <a class="fa-ic yt" href="https://youtube.com/@originalentertainingcrackers?si=JC4T0FpEoN2hmdrk" target="_blank" rel="noopener" aria-label="OEC on YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" class="fill"/></svg></a>
       <a class="fa-ic tt" href="https://www.tiktok.com/@the.oec?_r=1&_t=ZP-9BLXw6LDKm6" target="_blank" rel="noopener" aria-label="OEC on TikTok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5M14 3c.4 2.6 2.2 4.4 5 4.7"/></svg></a>
@@ -73,6 +92,6 @@
 </footer>
 <nav id="nav" class="tabbar" aria-label="Main"></nav>
 <div id="modal"></div>
-<script type="module" src="app.js?v=374"></script>
+<script type="module" src="app.js?v=375"></script>
 </body>
 </html>

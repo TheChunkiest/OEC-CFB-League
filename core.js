@@ -447,9 +447,10 @@ export const teamColor = t => (t && (t.color || lookupColor(t.name))) || '#6b6b6
 // Two-tone plates: the second school color letters the plate and runs a stripe along its bottom. The lettering falls
 // back to plain black or white when the two colors are too close to read (e.g. two dark blues).
 export const teamColor2 = t => (t && (t.color2 || lookupColor2(t.name))) || plateInk(teamColor(t));
-const lum = hex => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return 0; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
+const lum = hex => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').replace(/^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i, '#$1$1$2$2$3$3')); if (!m) return 0; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
 export const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-export function plateColors(t) { const c = teamColor(t), c2 = teamColor2(t); return { bg: c, ink: contrast(c, c2) >= 2.4 ? c2 : plateInk(c), stripe: c2 }; }
+// Lettering is the second color when it reads clearly (4:1), else white, else whichever of black or white reads better.
+export function plateColors(t) { const c = teamColor(t), c2 = teamColor2(t); return { bg: c, ink: contrast(c, c2) >= 4 ? c2 : contrast(c, '#ffffff') >= 4 || contrast(c, '#ffffff') > contrast(c, '#000000') ? '#ffffff' : '#000000', stripe: c2 }; }
 export function plateCss(t) { const p = plateColors(t); return `background-color:${esc(p.bg)};color:${esc(p.ink)};--p2:${esc(p.stripe)}`; }
 export const isUserTeam = t => !!(t && t.coach && t.coach.trim() && t.coach.trim().toUpperCase() !== 'CPU');
 /* ---------- Tiered conferences (Season 5 restart) ----------
@@ -655,7 +656,10 @@ export function chip(id, opts = {}) {
 /* ---------------- Ratings & lines ---------------- */
 // Tuned Nov 2026 against the 2028 season (52 coach-vs-coach games): scoring runs ~29 a team, home field is worth
 // almost nothing, ratings and results both deserved more weight, and margins swing wider than 13.5 points.
-const AVG = 29.5, HFA = 0.5, SIG = 19, BASE = 75, SCALE = 0.6, K = 0.25;
+// Dec 22, 2026: team overall counts half as much (SCALE 0.6 -> 0.3). Replaying Seasons 3-5 week by week (86 games between
+// coaches), the lighter weight predicted results better overall (Brier 0.217 vs 0.227): better in Seasons 3 and 5, a touch
+// worse in Season 4. At 0.6, Season 5 favorites had gone 2-11-1 against the spread.
+const AVG = 29.5, HFA = 0.5, SIG = 19, BASE = 75, SCALE = 0.3, K = 0.25;
 const memo = new Map();
 export function clearCache() { memo.clear(); }
 const cached = (key, fn) => { if (!memo.has(key)) memo.set(key, fn()); return memo.get(key); };
@@ -1178,45 +1182,48 @@ function simTiered(season, upto, n, force) {
   });
   const gp = {}; ids.forEach(id => gp[id] = 0); games.forEach(g => { if (g.home in gp) gp[g.home]++; if (g.away in gp) gp[g.away]++; });
   const out = {}; ids.forEach(id => out[id] = { w: 0, div: 0, ccg: 0, cfp: 0, title: 0, tier: 0, dist: new Array(30).fill(0) });
-  const rand = rng(season * 1009 + upto * 7 + 29), byConf = tierList().map(x => lt.filter(t => t.conf === x.conf).map(t => t.id));
-  const cpuLossDist = [0.12, 0.33, 0.33, 0.22];
+  // Everything a run needs is looked up once here and kept in plain number arrays (teams by position in `ids`), because
+  // the loop below runs hundreds of times per week of the odds chart. Same draws in the same order as the longhand version.
+  const rand = rng(season * 1009 + upto * 7 + 29), N = ids.length, at = {}; ids.forEach((id, i) => at[id] = i);
+  const byConf = tierList().map(x => lt.map((t, i) => t.conf === x.conf ? i : -1).filter(i => i >= 0)).filter(g => g.length);
+  const cpuLossDist = [0.12, 0.33, 0.33, 0.22], inP = [0.95, 0.8, 0.4, 0.1], CPU = -1;
+  const roundP = lt.map(t => cfpRoundP(team(t.id))), titleP = lt.map(t => cpuWinP(team(t.id)) - 0.1), ccg = new Map();
+  const ccgP = (a, b) => { const k = a * N + b; if (!ccg.has(k)) ccg.set(k, lineFrom(R, { home: ids[a], away: ids[b], neutral: true })?.pHome ?? 0.5); return ccg.get(k); };
+  const row = (g, homeWon) => { const w = at[homeWon ? g.home : g.away] ?? -1, l = at[homeWon ? g.away : g.home] ?? -1; return { w, l, cg: isConfGame(g) ? 1 : 0 }; };
+  const S = sims.map(x => ({ p: x.p, f: force && x.g.id in force ? force[x.g.id] : null, yes: row(x.g, true), no: row(x.g, false) }));
+  const zero = () => new Int32Array(N), W0 = zero(), L0 = zero(), CW0 = zero(), CL0 = zero(), H0 = new Int32Array(N * N);
+  const W = zero(), Lo = zero(), CW = zero(), CL = zero(), H = new Int32Array(N * N), tie = new Float64Array(N), lvl = new Int32Array(N), champ = new Uint8Array(N);
+  const add = (r, W, Lo, CW, CL, H) => { if (r.w >= 0) { W[r.w]++; CW[r.w] += r.cg; } if (r.l >= 0) { Lo[r.l]++; CL[r.l] += r.cg; } if (r.w >= 0 && r.l >= 0) H[r.w * N + r.l]++; };
+  fixed.forEach(g => add(row(g, +g.homeScore > +g.awayScore), W0, L0, CW0, CL0, H0));
+  const O = lt.map(t => out[t.id]);
   for (let s = 0; s < n; s++) {
-    const W = {}, Lo = {}, CW = {}, CL = {}, H = {};
-    ids.forEach(id => { W[id] = 0; Lo[id] = 0; CW[id] = 0; CL[id] = 0; });
-    const apply = (g, homeWon) => {
-      const w = homeWon ? g.home : g.away, l = homeWon ? g.away : g.home, cg = isConfGame(g);
-      if (w in W) { W[w]++; if (cg) CW[w]++; } if (l in W) { Lo[l]++; if (cg) CL[l]++; }
-      if (w in W && l in W) H[w + '|' + l] = (H[w + '|' + l] || 0) + 1;
-    };
-    fixed.forEach(g => apply(g, +g.homeScore > +g.awayScore));
-    sims.forEach(x => apply(x.g, force && x.g.id in force ? force[x.g.id] : rand() < x.p));
-    const tie = {}; ids.forEach(id => tie[id] = rand());
-    const champs = [];
-    byConf.forEach(grp => {
-      if (!grp.length) return;
-      const o = grp.slice().sort((a, b) => pctOf(CW[b], CL[b]) - pctOf(CW[a], CL[a]) || ((H[b + '|' + a] || 0) - (H[a + '|' + b] || 0)) || W[b] - W[a] || tie[b] - tie[a]);
+    W.set(W0); Lo.set(L0); CW.set(CW0); CL.set(CL0); H.set(H0); champ.fill(0);
+    for (const x of S) add((x.f != null ? x.f : rand() < x.p) ? x.yes : x.no, W, Lo, CW, CL, H);
+    for (let i = 0; i < N; i++) tie[i] = rand();
+    for (const grp of byConf) {
+      const o = grp.slice().sort((a, b) => pctOf(CW[b], CL[b]) - pctOf(CW[a], CL[a]) || H[b * N + a] - H[a * N + b] || W[b] - W[a] || tie[b] - tie[a]);
       // The best CPU team in the conference, as conference losses.
       let r = rand(), cl = 0; while (cl < cpuLossDist.length - 1 && r > cpuLossDist[cl]) { r -= cpuLossDist[cl]; cl++; }
-      const cpuFirst = rand() < 0.5 ? -1 : 1, lossOf = id => id === 'CPU' ? cl : CL[id];
-      const cand = [o[0], o[1], 'CPU'].filter(Boolean).sort((a, b) => lossOf(a) - lossOf(b) || (a === 'CPU' ? cpuFirst : b === 'CPU' ? -cpuFirst : 0)).slice(0, 2);
-      cand.forEach(id => { if (id !== 'CPU') out[id].div++; });
-      let ch = null;
-      if (cand.length === 2 && cand[0] !== 'CPU' && cand[1] !== 'CPU') ch = rand() < (lineFrom(R, { home: cand[0], away: cand[1], neutral: true })?.pHome ?? 0.5) ? cand[0] : cand[1];
-      else { const u = cand.find(id => id !== 'CPU'); if (u && rand() < cpuWinP(team(u)) - 0.1) ch = u; }
-      if (ch) { out[ch].ccg++; champs.push(ch); }
+      const cpuFirst = rand() < 0.5 ? -1 : 1, lossOf = i => i === CPU ? cl : CL[i];
+      const cand = (o.length > 1 ? [o[0], o[1], CPU] : [o[0], CPU]).sort((a, b) => lossOf(a) - lossOf(b) || (a === CPU ? cpuFirst : b === CPU ? -cpuFirst : 0)).slice(0, 2);
+      cand.forEach(i => { if (i !== CPU) O[i].div++; });
+      const u = cand.find(i => i !== CPU);
+      let ch = CPU;
+      if (cand.length === 2 && cand[0] !== CPU && cand[1] !== CPU) ch = rand() < ccgP(cand[0], cand[1]) ? cand[0] : cand[1];
+      else if (u != null && rand() < titleP[u]) ch = u;
+      if (ch !== CPU) { O[ch].ccg++; champ[ch] = 1; }
       // Tier Champion: the conference champion, else the coach who lost the title game, else the best record.
-      const tw = ch || cand.find(id => id !== 'CPU') || o[0]; if (tw) out[tw].tier++;
-    });
+      O[ch !== CPU ? ch : u ?? o[0]].tier++;
+    }
     // Playoff: conference champions are in; other coaches need an at-large spot (fewer losses, better odds).
-    const lvl = {};
-    ids.forEach(id => {
-      const inCfp = champs.includes(id) || rand() < ([0.95, 0.8, 0.4, 0.1][Lo[id]] || 0);
-      if (inCfp) { out[id].cfp++; let won = 0; while (won < 4 && rand() < cfpRoundP(team(id))) won++; lvl[id] = won === 4 ? 100 : 10 + won * 10; }
-      else lvl[id] = rand() < 0.55 ? 2 : 1;
-    });
-    const best = ids.slice().sort((a, b) => lvl[b] - lvl[a] || pctOf(W[b], Lo[b]) - pctOf(W[a], Lo[a]) || tie[b] - tie[a])[0];
-    if (best) out[best].title++;
-    ids.forEach(id => { out[id].w += W[id]; out[id].dist[W[id]]++; });
+    let best = 0;
+    for (let i = 0; i < N; i++) {
+      if (champ[i] || rand() < (inP[Lo[i]] || 0)) { O[i].cfp++; let won = 0; while (won < 4 && rand() < roundP[i]) won++; lvl[i] = won === 4 ? 100 : 10 + won * 10; }
+      else lvl[i] = rand() < 0.55 ? 2 : 1;
+      if (i && (lvl[i] - lvl[best] || pctOf(W[i], Lo[i]) - pctOf(W[best], Lo[best]) || tie[i] - tie[best]) > 0) best = i;
+    }
+    if (N) O[best].title++;
+    for (let i = 0; i < N; i++) { O[i].w += W[i]; O[i].dist[W[i]]++; }
   }
   const oc = seasonOutcome(season);
   ids.forEach(id => {
@@ -1484,7 +1491,7 @@ export function gotwGameId() {
 }
 // League Championship Game: +25% profit on the same terms (single bets on it, or parlays made only of its lines).
 export const CCG_BOOST = 1.25;
-// Boosts never stack: the highest one that applies is used (title/playoff 25% > Game of the Week 15% > Cracker Clash or rivalry 10%).
+// Boosts never stack: the highest one that applies is used (a running promo such as the 50% holiday bonus, then title/playoff 25% > Game of the Week 15% > Cracker Clash or rivalry 10%).
 export function boostRate(gameId) {
   const g = gameId && D.games.find(x => x.id === gameId);
   if (g && !played(g) && (g.type === 'ccg' || ((g.type === 'cct' || g.type === 'cfp') && isUU(g)))) return CCG_BOOST;
@@ -1494,7 +1501,8 @@ export function boostRate(gameId) {
   return null;
 }
 // What a boost was for. The game tells Game of the Week from a Week 0 moneyline (both +15%).
-export const boostName = (b, gameId) => {
+export const boostName = (b, gameId, promo) => {
+  if (promo) return promo;
   const g = gameId && D.games.find(x => x.id === gameId);
   if (b === CCG_BOOST) return g && g.type === 'cfp' ? 'Playoff' : g && g.type === 'cct' ? 'Conference Title' : 'Championship';
   if (b === CCS_BOOST || b === RV_BOOST) return g && !g.ccs && rivalryOf(g) ? 'Rivalry' : 'Cracker Clash';
@@ -1515,11 +1523,36 @@ export function firstGameOf(season = D.league.season) {
   return wk.sort((a, b) => ko(a) - ko(b) || String(a.id).localeCompare(String(b.id)))[0];
 }
 export const isOpener = g => !!g && (g.type || 'reg') === 'reg' && +g.week === 0 && !played(g) && (!tiered(g.season) || isUU(g));   // only games that take bets
+// A limited-time boost the commissioner starts and stops (Commissioner Tools > Sportsbook), e.g. the Holiday Bet Bonus:
+// league.promo = { name, mult: 1.5, from, to } (ms). It covers every bet on a game (singles, and parlays made only of game
+// lines, on any number of games), never season-long bets. firestore.rules checks the same window and rate from the league doc.
+export const promoOn = (now = Date.now()) => { const p = D.league.promo; return p && +p.mult > 1 && now >= +p.from && now < +p.to ? p : null; };
+const gameLegs = legs => legs.length > 0 && legs.every(l => l.gameId && GAME_MARKETS.includes(l.market));
+// The rate a game bet gets once a running promo is counted (boosts never stack: the higher one applies).
+export const withPromo = (rate = 1) => Math.max(rate || 1, promoOn()?.mult || 1);
+export const boostPct = rate => Math.round(((rate || 1) - 1) * 100);
 export function boostFor(legs) {
+  const P = promoOn(), own = gameBoost(legs);
+  return P && gameLegs(legs) && P.mult > (own || 1) ? P.mult : own;
+}
+function gameBoost(legs) {
   const id = legs.length && legs[0].gameId; if (!id) return null;
   if (!legs.every(l => l.gameId === id && GAME_MARKETS.includes(l.market))) return null;
   if (legs.every(l => l.market === 'ml') && isOpener(D.games.find(g => g.id === id))) return OPENER_BOOST;
   return boostRate(id);
+}
+// Midnight Central at the start of a moment's day, and the end of a YYYY-MM-DD day (for promo dates).
+export const ctDayStart = ms => { const d = new Date(ms + ctOffset(ms)); return ctToMs(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0); };
+export const ctDayEnd = ymd => { const [y, m, d] = String(ymd).split('-').map(Number); return y && m && d ? ctToMs(y, m - 1, d + 1, 0, 0) : 0; };
+export const promoLast = p => new Date(+p.to - 1).toLocaleDateString('en-US', { timeZone: CT_TZ, month: 'short', day: 'numeric' });
+// Game bets placed earlier on the day a promo started, before it was switched on: they can be brought up to its rate.
+// A won bet's payout is refigured; anything already boosted higher, canceled, voided or cashed out is left alone.
+export function promoBackOps(p = D.league.promo) {
+  if (!p) return [];
+  const a = ctDayStart(+p.from);
+  return D.wagers.filter(w => w.season === D.league.season && !w.deleted && ['open', 'won', 'lost', 'push'].includes(w.status) && (w.ts || 0) >= a && w.ts < +p.from
+      && (w.boost || 1) < p.mult && gameLegs(w.market === 'parlay' ? w.legs || [] : [w]))
+    .map(w => ({ op: 'set', col: 'wagers', id: w.id, data: { boost: p.mult, promo: p.name, ...(w.status === 'won' ? { payout: winProfit({ ...w, boost: p.mult, legs: (w.legs || []).filter(l => l.result !== 'push' && l.result !== 'void') }) } : {}) } }));
 }
 // Profit a bet pays if it wins, including any boost.
 export function winProfit(w) { return boosted(w.market === 'parlay' ? parlayProfit(w.stake, w.legs || []) : profit(w.stake, w.odds), w); }
@@ -2105,11 +2138,18 @@ export function legLabel(l) {
   return `${l.pick === 'over' ? 'Over' : 'Under'} ${l.line} · ${ab(g.away)} @ ${ab(g.home)}`;
 }
 // Parlay legs as a tap-to-open dropdown. The closed row shows one status icon per leg.
+// A parlay's legs with every finished one graded. A parlay stops being graded in the database once one leg loses, so its
+// other legs would show as still waiting forever; here they're read from the final scores (display only, nothing is saved).
+export const legResults = w => (w.legs || []).map(l => {
+  if (l.result && l.result !== 'open') return l;
+  if (l.market === 'wins') return { ...l, result: winsResult(l, w.season) };
+  const g = l.gameId && D.games.find(x => x.id === l.gameId);
+  return g && played(g) ? { ...l, result: g.forfeit ? 'void' : grade(l, g) } : l;
+});
 export function legsHtml(w) {
   if (w.market !== 'parlay') return '';
-  const legs = w.legs || [];
   const wk = l => { if (l.market === 'future') return 'Title'; if (l.market === 'wins') return 'Season'; const g = D.games.find(x => x.id === l.gameId); return !g ? 'Wk ?' : g.type === 'ccg' ? 'League Title' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkShort(g.week, g.season); };
-  const ic = r => r === 'won' ? '✅' : r === 'lost' ? '❌' : r === 'push' || r === 'void' ? '➖' : '⏳';
+  const ic = r => r === 'won' ? '✅' : r === 'lost' ? '❌' : r === 'push' || r === 'void' ? '➖' : '⏳', legs = legResults(w);
   return `<details class="legs"><summary><span class="lgic">${legs.map(l => ic(l.result)).join('')}</span><span class="lgtx">${legs.length} legs</span></summary>
     <ul>${legs.map(l => `<li><span class="li">${ic(l.result)}</span><span class="lt">${esc(legLabel(l))} <span class="lw">${wk(l)}</span></span><span class="lo">${fmtOdds(l.odds)}</span></li>`).join('')}</ul></details>`;
 }

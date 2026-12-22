@@ -89,8 +89,8 @@ service cloud.firestore {
     // the line (ln.alt.home / ln.alt.away, index 20 = the posted spread). A line or price that isn't there fails.
     function altSpread(d, ln) {
       let k = (d.line - ln.v.spread) * 2;
-      return d.pick in ['home', 'away'] && k == math.floor(k) && k >= -20 && k <= 20 && k != 0
-        && d.odds == ln.alt[d.pick][int(k) + 20];
+      // (A pick other than home/away, or a line past the end of the ladder, isn't in the saved prices, so it fails there.)
+      return k == math.floor(k) && k >= -20 && d.odds == ln.alt[d.pick][int(k) + 20];
     }
     function oddsKey(m, p) {
       return m == 'ml' ? (p == 'home' ? 'mlHome' : 'mlAway')
@@ -128,19 +128,21 @@ service cloud.firestore {
       return d.team != t && L.phase == 'Regular Season' && L.winTotals.season == L.season && d.team is string && d.team in L.winTotals.odds
         && d.line == o.line && ((d.pick == 'over' && d.odds == o.over) || (d.pick == 'under' && d.odds == o.under));
     }
-    function validLeg(leg, L, t) {
+    // b: the parlay is boosted. Boosts are for game lines only, so then a season-long leg isn't allowed.
+    function validLeg(leg, L, t, b) {
       return leg.gameId != '' ? validGameWager(leg, t, L)
-        : ((leg.market == 'future' && validFuture(leg, L, t)) || (leg.market == 'wins' && validWins(leg, L, t)));
+        : !b && ((leg.market == 'future' && validFuture(leg, L, t)) || (leg.market == 'wins' && validWins(leg, L, t)));
     }
     // Same-game parlay limits (one side pick and one points pick per game) are enforced by the site's bet slip, not
     // here: checking every pair of legs cost more than the leg checks themselves and pushed parlays past Firestore's
     // per-request evaluation limit.
     function validParlay(d, L, t) {
       let n = d.legs.size();
+      let b = 'boost' in d;
       return d.legs is list && n >= 2 && n <= 6
-        && validLeg(d.legs[0], L, t) && validLeg(d.legs[1], L, t)
-        && (n < 3 || validLeg(d.legs[2], L, t)) && (n < 4 || validLeg(d.legs[3], L, t))
-        && (n < 5 || validLeg(d.legs[4], L, t)) && (n < 6 || validLeg(d.legs[5], L, t));
+        && validLeg(d.legs[0], L, t, b) && validLeg(d.legs[1], L, t, b)
+        && (n < 3 || validLeg(d.legs[2], L, t, b)) && (n < 4 || validLeg(d.legs[3], L, t, b))
+        && (n < 5 || validLeg(d.legs[4], L, t, b)) && (n < 6 || validLeg(d.legs[5], L, t, b));
     }
     // Profit boosts, only on single bets on one game or parlays made only of that game's lines:
     // Game of the Week +15%, Cracker Clash and rivalry +10%, title and playoff games +25%, Week 0 moneylines +15%.
@@ -154,8 +156,17 @@ service cloud.firestore {
     // Rivalries the site knows by name (core.js RIVALRIES), both orders, as "home|away".
     function rivalPairs() { return ['air-force|army', 'air-force|navy', 'alabama|auburn', 'alabama|lsu', 'alabama|tennessee', 'app-state|georgia-southern', 'arizona-state|arizona', 'arizona|arizona-state', 'arkansas|lsu', 'arkansas|missouri', 'arkansas|texas-a-m', 'army|air-force', 'army|navy', 'auburn|alabama', 'auburn|georgia', 'baylor|tcu', 'baylor|texas', 'boise-state|fresno-state', 'boston-college|syracuse', 'bowling-green|toledo', 'byu|utah', 'byu|utah-state', 'california|stanford', 'central-michigan|eastern-michigan', 'central-michigan|western-michigan', 'cincinnati|louisville', 'cincinnati|miami-oh', 'clemson|georgia-tech', 'clemson|south-carolina', 'colorado|nebraska', 'colorado|utah', 'duke|north-carolina', 'duke|wake-forest', 'eastern-michigan|central-michigan', 'florida-state|florida', 'florida-state|miami', 'florida|florida-state', 'florida|georgia', 'florida|miami', 'florida|tennessee', 'fresno-state|boise-state', 'georgia-southern|app-state', 'georgia-tech|clemson', 'georgia-tech|georgia', 'georgia|auburn', 'georgia|florida', 'georgia|georgia-tech', 'georgia|tennessee', 'hawaii|wyoming', 'houston|rice', 'illinois|northwestern', 'indiana|purdue', 'iowa-state|iowa', 'iowa|iowa-state', 'iowa|minnesota', 'iowa|nebraska', 'iowa|wisconsin', 'kansas-state|kansas', 'kansas|kansas-state', 'kansas|missouri', 'kentucky|louisville', 'kentucky|tennessee', 'louisiana-tech|southern-miss', 'louisiana|ul-monroe', 'louisville|cincinnati', 'louisville|kentucky', 'lsu|alabama', 'lsu|arkansas', 'lsu|ole-miss', 'marshall|ohio', 'maryland|penn-state', 'maryland|rutgers', 'memphis|ole-miss', 'miami-oh|cincinnati', 'miami|florida', 'miami|florida-state', 'michigan-state|michigan', 'michigan-state|notre-dame', 'michigan-state|penn-state', 'michigan|michigan-state', 'michigan|minnesota', 'michigan|notre-dame', 'michigan|ohio-state', 'minnesota|iowa', 'minnesota|michigan', 'minnesota|wisconsin', 'mississippi-state|ole-miss', 'missouri|arkansas', 'missouri|kansas', 'navy|air-force', 'navy|army', 'navy|notre-dame', 'nc-state|north-carolina', 'nc-state|wake-forest', 'nebraska|colorado', 'nebraska|iowa', 'nebraska|oklahoma', 'nebraska|wisconsin', 'nevada|unlv', 'new-mexico-state|new-mexico', 'new-mexico-state|utep', 'new-mexico|new-mexico-state', 'north-carolina|duke', 'north-carolina|nc-state', 'north-carolina|virginia', 'northwestern|illinois', 'notre-dame|michigan', 'notre-dame|michigan-state', 'notre-dame|navy', 'notre-dame|purdue', 'notre-dame|stanford', 'notre-dame|usc', 'ohio-state|michigan', 'ohio-state|penn-state', 'ohio|marshall', 'oklahoma-state|oklahoma', 'oklahoma|nebraska', 'oklahoma|oklahoma-state', 'oklahoma|texas', 'ole-miss|lsu', 'ole-miss|memphis', 'ole-miss|mississippi-state', 'oregon-state|oregon', 'oregon|oregon-state', 'oregon|washington', 'penn-state|maryland', 'penn-state|michigan-state', 'penn-state|ohio-state', 'penn-state|pitt', 'pitt|penn-state', 'pitt|west-virginia', 'purdue|indiana', 'purdue|notre-dame', 'rice|houston', 'rutgers|maryland', 'smu|tcu', 'south-carolina|clemson', 'southern-miss|louisiana-tech', 'stanford|california', 'stanford|notre-dame', 'syracuse|boston-college', 'tcu|baylor', 'tcu|smu', 'tcu|texas', 'tcu|texas-tech', 'tennessee|alabama', 'tennessee|florida', 'tennessee|georgia', 'tennessee|kentucky', 'tennessee|vanderbilt', 'texas-a-m|arkansas', 'texas-a-m|texas', 'texas-tech|tcu', 'texas-tech|texas', 'texas|baylor', 'texas|oklahoma', 'texas|tcu', 'texas|texas-a-m', 'texas|texas-tech', 'toledo|bowling-green', 'ucf|usf', 'ucla|usc', 'ul-monroe|louisiana', 'unlv|nevada', 'usc|notre-dame', 'usc|ucla', 'usf|ucf', 'utah-state|byu', 'utah|byu', 'utah|colorado', 'utep|new-mexico-state', 'vanderbilt|tennessee', 'virginia-tech|virginia', 'virginia|north-carolina', 'virginia|virginia-tech', 'wake-forest|duke', 'wake-forest|nc-state', 'washington-state|washington', 'washington|oregon', 'washington|washington-state', 'west-virginia|pitt', 'western-michigan|central-michigan', 'wisconsin|iowa', 'wisconsin|minnesota', 'wisconsin|nebraska', 'wyoming|hawaii']; }
     function isRivalry(g) { return g.get('type', 'reg') == 'reg' && (g.get('rv', false) == true || (g.get('home', '') + '|' + g.get('away', '')) in rivalPairs()); }
+    // A limited-time boost the commissioner starts and stops (league.promo, e.g. the Holiday Bet Bonus): the posted rate,
+    // inside its dates, on any single game bet or a parlay. (validLeg turns down a boosted parlay with a season-long leg.)
+    function promoBoost(d, L) {
+      let p = L.get('promo', {});
+      return d.boost == p.get('mult', 0) && d.boost > 1 && d.boost <= 2
+        && request.time.toMillis() >= p.from && request.time.toMillis() < p.to
+        && d.market in ['parlay', 'ml', 'spread', 'total', 'tth', 'tta'];
+    }
     function validBoost(d, L) {
       return !('boost' in d)
+        || promoBoost(d, L)
         // Game of the Week +15% (+10% before the Season 5 restart).
         || ((d.boost == 1.15 || d.boost == 1.1) && L.gotw.season == L.season && L.gotw.week == L.week && allOn(d, L.gotw.gameId))
         // Cracker Clash Series +10%.
@@ -214,8 +225,8 @@ service cloud.firestore {
       return signedIn() && o.uid == request.auth.uid && o.status == 'open'
         && n.diff(o).affectedKeys().hasOnly(['deleted', 'upd']) && n.deleted == true
         && league().bettingOpen == true
-        && (((o.market == 'future' || o.market == 'wins') && league().phase == 'Regular Season')
-          || (o.market != 'future' && o.market != 'wins' && o.market != 'parlay' && gameOf(o.gameId).get('homeScore', null) == null));
+        && (((o.market == 'future' || o.market == 'wins' || o.market == 'tierfut') && league().phase == 'Regular Season')
+          || (o.market != 'future' && o.market != 'wins' && o.market != 'tierfut' && o.market != 'parlay' && gameOf(o.gameId).get('homeScore', null) == null));
     }
     match /wagers/{id} {
       allow read: if true;

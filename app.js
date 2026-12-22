@@ -6,8 +6,8 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-, isConfGame, fbsConf, nameKey, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, tierSizes
-} from './core.js?v=194';
+, isConfGame, fbsConf, nameKey, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, promoOn, withPromo, boostPct, promoLast, legResults, tierSizes
+} from './core.js?v=195';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
@@ -380,6 +380,10 @@ function cpuBroadcasts(tid, s = D.league.season) {
 // YouTube-style red play button (used instead of video thumbnails, which vary too much in look)
 const YT_BTN = '<svg class="ytbtn" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="#fff"/></svg>';
 // The league title game gets the Game of the Week treatment: gold border and its own label.
+// Drawn in the text's own color: the emoji versions are yellow and vanish on gold tags.
+const BOLT = '<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+const CUP = '<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v2h4v3a5 5 0 0 1-4.6 5A5 5 0 0 1 13 15.9V18h4v3H7v-3h4v-2.100A5 5 0 0 1 7.600 13 5 5 0 0 1 3 8V5h4zM5 7v1a3 3 0 0 0 2 2.800V7zm14 0h-2v3.800A3 3 0 0 0 19 8z"/></svg>';
+const boostTag = w => w.boost ? ` <span class="boosttag">${BOLT} +${boostPct(w.boost)}%</span>` : '';
 const champRibbon = () => tiered() ? '🏆 League Champion' : `🏆 ${esc(D.league.conference ? D.league.conference + ' ' : '')}Championship`;
 function broadcastCard(g) {
   const vs = videosOf(g); if (!vs.length) return '';
@@ -440,7 +444,7 @@ function gameCard(g, opts = {}) {
   const me = myTeam(), mine = me && (g.home === me.id || g.away === me.id);
   const strip = [];
   if (mine && !done) strip.push('<span class="bugtag mine">YOUR GAME</span>');
-  if (isOpener(g)) strip.push(`<span class="bugtag gold">WEEK 0 · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
+  if (isOpener(g)) strip.push(`<span class="bugtag gold">WEEK 0 · +${boostPct(withPromo(OPENER_BOOST))}% ML BOOST</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
   const tags = gameTags(g);
   const row = (t, side, coach, won) => {
@@ -733,7 +737,7 @@ document.addEventListener('click', e => {
   if (b.dataset.wbwSel) UI.wbw.sel = b.dataset.wbwSel;
   card.outerHTML = wbwCard();
 });
-const zoneLegend = () => `<div class="card small"><b>Promotion &amp; relegation:</b> at season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier moves down (Tier 1 has no promotion spot and Tier 4 no relegation spot). Only those two can move, and the moves happen at the in-game realignment stage. <a href="#rules">Full rules →</a></div>`;
+const zoneLegend = () => `<div class="card small"><b>Promotion &amp; relegation:</b> at season's end the top finisher in each tier (the Tier Champion) moves up a tier and the coach who finishes last in the tier moves down (Tier 1 has no promotion spot and Tier 4 no relegation spot). When a tier's size changes for new coaches, the next-best finishers fill the open spots. The moves happen at the in-game realignment stage. <a href="#rules">Full rules →</a></div>`;
 // Postseason: Tier Champions, the coaches' road through the playoff, and who's league champion.
 function postseasonPage() {
   const s = S(), oc = seasonOutcome(s), lt = leagueTeams(s), set = new Set(lt.map(t => t.id));
@@ -985,6 +989,7 @@ const PAGES = {
     UI.mb = '';
     if (!me) html += `<div class="notice">Everyone with an account gets <b>${START_CREDITS.toLocaleString()} Crackers</b> per season. <a href="#account">Log in or sign up</a> to place wagers.</div>`;
     else if (!me.teamId) html += `<div class="notice">You're a spectator: you can bet with your ${START_CREDITS.toLocaleString()} Crackers like everyone else. If you join the league, the commissioner will link you to your team.</div>`;
+    if (open) html += promoBanner();
     html += !open ? `<div class="card empty">Betting is ${L.phase === PHASES.PRE ? 'closed until the season is published' : 'locked right now'}.</div>` :
       games.length ? `${bwks.length > 1 ? `<div class="weekpick"><span class="wp-lbl">WEEK</span><div class="wp-row">${bwks.map(w => `<button class="wp${w === bw ? ' on' : ''}${w === L.week ? ' now' : ''}" data-betwk="${w}" aria-label="${esc(wkName(w, s))}"${w === bw ? ' aria-current="true"' : ''}>${esc(((n) => n === 'League Title' ? 'Title' : n === 'Bowl Season' ? 'Bowls' : String(w))(wkName(w, s)))}</button>`).join('')}</div></div>` : ''}
         <h2>${esc(wkName(bw, s))} Board</h2><p class="h2sub">${games.length} game${games.length === 1 ? '' : 's'} · ${bw === L.week ? 'tap a price to bet it' : 'early lines: they move after every advance, but your bet keeps the line you took'}</p>
@@ -1011,7 +1016,7 @@ const PAGES = {
     const wk = sortRows(D.wagers.filter(w => w.season === s && w.week === L.week), ws,
       { coach: w => (w.coach || '').toLowerCase(), bet: w => wagerLabel(w).toLowerCase(), ts: w => w.ts || 0, stake: w => w.stake, payout: payOf, status: w => STO[w.status] ?? 9 });
     const wkAll = UI.more?.wk || ws.key !== 'ts' || wk.length <= 8;
-    if (wk.length) html += `<h2>Bets Placed This Week</h2><p class="h2sub">Every bet the league has placed for ${esc(weekLabel())}.</p><div class="card"><div class="tablewrap"><table class="bets"><tr>${sortTh(ws, 'coach', 'Coach', '', 'wkSort')}${sortTh(ws, 'bet', 'Bet', '', 'wkSort')}${sortTh(ws, 'ts', 'Placed', 'hide-sm', 'wkSort')}${sortTh(ws, 'stake', 'Stake', 'num', 'wkSort')}${sortTh(ws, 'payout', 'Payout', 'num', 'wkSort')}${sortTh(ws, 'status', 'Status', 'num hide-xs', 'wkSort')}</tr>${(wkAll ? wk : wk.slice(0, 6)).map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${esc(wagerLabel(w))}${legsHtml(w)}${subSm(fmtTime(w.ts))}</td><td class="muted small hide-sm">${fmtTime(w.ts)}</td><td class="num">${w.stake}</td><td class="num">${payCell(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div>${wkAll ? '' : `<button class="showall" data-more="wk">Show all ${wk.length} bets ›</button>`}</div>`;
+    if (wk.length) html += `<h2>Bets Placed This Week</h2><p class="h2sub">Every bet the league has placed for ${esc(weekLabel())}.</p><div class="card"><div class="tablewrap"><table class="bets"><tr>${sortTh(ws, 'coach', 'Coach', '', 'wkSort')}${sortTh(ws, 'bet', 'Bet', '', 'wkSort')}${sortTh(ws, 'ts', 'Placed', 'hide-sm', 'wkSort')}${sortTh(ws, 'stake', 'Stake', 'num', 'wkSort')}${sortTh(ws, 'payout', 'Payout', 'num', 'wkSort')}${sortTh(ws, 'status', 'Status', 'num hide-xs', 'wkSort')}</tr>${(wkAll ? wk : wk.slice(0, 6)).map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${esc(wagerLabel(w))}${legsHtml(w)}${subSm(fmtTime(w.ts))}</td><td class="muted small hide-sm">${fmtTime(w.ts)}</td><td class="num">${(+w.stake || 0).toLocaleString()}</td><td class="num">${payCell(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div>${wkAll ? '' : `<button class="showall" data-more="wk">Show all ${wk.length} bets ›</button>`}</div>`;
     return html;
   },
 
@@ -1092,11 +1097,11 @@ const PAGES = {
     const teamAwards = D.history.flatMap(h => { const se = seasons.find(x => x.season === h.season); return se ? (h.awards || []).filter(a => a.team && se.teams.includes(a.team)).map(a => ({ h, a })) : []; }).sort((x, y) => y.h.season - x.h.season);
     // Tiered seasons: League Champion, Tier Champion (and conference champion) and how far he went in the postseason.
     const tieredFinish = x => { if (!tiered(x.season)) return ''; const oc = seasonOutcome(x.season), me = String(name).toLowerCase(), out = [];
-      if (oc.champ && oc.champ.final && String(oc.champ.coach).toLowerCase() === me) out.push('<span class="tag gold">🏆 League Champion</span>');
+      if (oc.champ && oc.champ.final && String(oc.champ.coach).toLowerCase() === me) out.push('<span class="tag gold">' + CUP + ' League Champion</span>');
       const tc = oc.tiers.find(t => t.final && String(t.coach).toLowerCase() === me); if (tc) out.push(`<span class="tag">🥇 ${esc(tc.conf)} Tier Champion</span>${tc.confWon ? ' <span class="tag">Conf. champ</span>' : ''}`);
       const lv = Math.max(0, ...x.teams.map(id => oc.level[id] || 0)); if (lv && !(oc.champ && oc.champ.final && String(oc.champ.coach).toLowerCase() === me && lv >= 60)) out.push(`<div class="muted small">${esc(LEVEL_NAME(lv))}</div>`);
       return out.join(' '); };
-    const finishTag = f => f === 'champ' ? '<span class="tag gold">🏆 Champion</span>' : f === 'runner' ? '<span class="tag">Runner-up</span>' : '';
+    const finishTag = f => f === 'champ' ? '<span class="tag gold">' + CUP + ' Champion</span>' : f === 'runner' ? '<span class="tag">Runner-up</span>' : '';
     const placeTag = x => { if (x.finish) return finishTag(x.finish); const P = seasonPlaces(x.season), p = P.places[String(name).toLowerCase()]; return p ? `<span class="place">${ordinal(p)}</span> <span class="muted small">of ${P.n}</span>` : '<span class="muted">–</span>'; };
     let html = `<p><a href="#history/coaches">← Coaches</a></p>
       <div class="card" ${t ? `style="border-left:6px solid ${esc(teamColor(t))}"` : ''}><h2 style="margin-top:0">Coach ${esc(name)}</h2>
@@ -1268,7 +1273,7 @@ ${tiered(L.season) ? `      <li><b>User Game Win Totals.</b> Over/under on how m
       <li>A game locks once the commissioner enters its score or locks betting.</li>
       <li><b>No betting on yourself.</b> Coaches can't bet on their own games (spread, moneyline or total, alone or in a parlay), their own team's win total, or their own team's title odds. Bets placed before this rule stand.</li>
       <li><b>Parlays:</b> 2–${MAX_LEGS} picks, every one has to hit, and the odds multiply. A push or a canceled game drops out and the rest still pays. Per game: one side (spread or moneyline) plus the game total, or a team total by itself. Once more than half the legs have won you can cash out for your stake plus ${Math.round(CASHOUT_SHARE * 100)}% of what the winning legs would pay.</li>
-      <li><b>Profit boosts:</b> +${Math.round((GOTW_BOOST - 1) * 100)}% on the Game of the Week, +${Math.round((OPENER_BOOST - 1) * 100)}% on moneylines for every Week 0 game and +${Math.round((CCG_BOOST - 1) * 100)}% on ${tiered(L.season) ? `user vs user conference title and playoff games, +${Math.round((CCS_BOOST - 1) * 100)}% on Cracker Clash Series games and +${Math.round((RV_BOOST - 1) * 100)}% on user vs user rivalry games` : 'the League Title game'} (single bets, or parlays made only of that game's lines). Boosts don't stack: the biggest one that applies is used.</li>
+      <li><b>Profit boosts:</b> +${Math.round((GOTW_BOOST - 1) * 100)}% on the Game of the Week, +${Math.round((OPENER_BOOST - 1) * 100)}% on moneylines for every Week 0 game and +${Math.round((CCG_BOOST - 1) * 100)}% on ${tiered(L.season) ? `user vs user conference title and playoff games, +${Math.round((CCS_BOOST - 1) * 100)}% on Cracker Clash Series games and +${Math.round((RV_BOOST - 1) * 100)}% on user vs user rivalry games` : 'the League Title game'} (single bets, or parlays made only of that game's lines). ${promoOn() ? `<b>${esc(promoOn().name)}:</b> +${boostPct(promoOn().mult)}% on every game bet and all-game parlay through ${esc(promoLast(promoOn()))}. ` : ''}Boosts don't stack: the biggest one that applies is used.</li>
       <li><b>Challenges:</b> a coach can put Crackers on his own game against the other coach. Both stakes are held once it's accepted, and whoever wins the game takes them.</li>
       <li><b>Cracker Pass:</b> accolades (wins, upsets, winning bets, parlays and more) add Crackers to your balance and to the season's pass, which unlocks artifacts as it fills. <a href="#pass">See the pass →</a></li></ul></div>
       <h2>Voting &amp; Player Ratings</h2><p class="h2sub">Game of the Week, Player of the Week and where the ratings come from.</p><div class="card"><ul class="clean">
@@ -1365,12 +1370,12 @@ function betRows(g) {
   const mlx = op ? ' boost' : '';
   const strip = [];
   if (own) strip.push('<span class="bugtag mine">YOUR GAME · NO BETTING</span>');
-  if (op && !isG) strip.push(`<span class="bugtag gold">🏈 WEEK 0 · +${Math.round((OPENER_BOOST - 1) * 100)}% ML BOOST</span>`);
-  else if (isG) strip.push(`<span class="bugtag gold">★ GAME OF THE WEEK · +${Math.round((GOTW_BOOST - 1) * 100)}% PROFIT BOOST</span>`);
-  else if (champ) strip.push(`<span class="bugtag gold">${esc(champRibbon().toUpperCase())}${played(g) ? '' : ` · +${Math.round((CCG_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
-  else if (tiered(g.season) && (g.type === 'cct' || g.type === 'cfp') && isUU(g)) strip.push(`<span class="bugtag gold">${esc(postName(g).toUpperCase())}${played(g) ? '' : ` · +${Math.round((CCG_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
-  else if (g.ccs && isUU(g)) strip.push(`<span class="bugtag gold">CRACKER CLASH SERIES${played(g) ? '' : ` · +${Math.round((CCS_BOOST - 1) * 100)}% PROFIT BOOST`}</span>`);
-  else if (rivalryOf(g) && isUU(g) && !played(g)) strip.push(`<span class="bugtag gold">RIVALRY GAME · +${Math.round((RV_BOOST - 1) * 100)}% PROFIT BOOST</span>`);
+  if (op && !isG) strip.push(`<span class="bugtag gold">🏈 WEEK 0 · +${boostPct(withPromo(OPENER_BOOST))}% ML BOOST</span>`);
+  else if (isG) strip.push(`<span class="bugtag gold">★ GAME OF THE WEEK · +${boostPct(withPromo(GOTW_BOOST))}% PROFIT BOOST</span>`);
+  else if (champ) strip.push(`<span class="bugtag gold">${esc(champRibbon().toUpperCase())}${played(g) ? '' : ` · +${boostPct(withPromo(CCG_BOOST))}% PROFIT BOOST`}</span>`);
+  else if (tiered(g.season) && (g.type === 'cct' || g.type === 'cfp') && isUU(g)) strip.push(`<span class="bugtag gold">${esc(postName(g).toUpperCase())}${played(g) ? '' : ` · +${boostPct(withPromo(CCG_BOOST))}% PROFIT BOOST`}</span>`);
+  else if (g.ccs && isUU(g)) strip.push(`<span class="bugtag gold">CRACKER CLASH SERIES${played(g) ? '' : ` · +${boostPct(withPromo(CCS_BOOST))}% PROFIT BOOST`}</span>`);
+  else if (rivalryOf(g) && isUU(g) && !played(g)) strip.push(`<span class="bugtag gold">RIVALRY GAME · +${boostPct(withPromo(RV_BOOST))}% PROFIT BOOST</span>`);
   if (g.type === 'bowl') strip.push(`<span class="bugtag">${esc((g.note || 'Bowl Season').toUpperCase())}</span>`);
   // A tag the gold strip already says (Clash, rivalry) isn't repeated under it.
   const said = strip.join(' ');
@@ -1385,7 +1390,7 @@ function betRows(g) {
     ${p ? `<div class="bugbar" style="background:${esc(teamColor(h))}"><i style="width:${p.a}%;background:${esc(teamColor(a))}"></i></div>` : ''}
     <div class="bgmk">
       <div class="bgcol">${l.alt && !own ? (() => { const al = UI.mode === 'parlay' && UI.legs.find(x => x.alt && x.gameId === g.id); return `<span class="bgh bgh-alt">${al ? '' : '<span>Spread</span>'}<button class="altbtn${al ? ' on' : ''}" data-alt="${esc(g.id)}" aria-label="Alternate spreads${al ? ': ' + esc((al.pick === 'home' ? h : a).abbr) + ' ' + fmtLine(al.pick === 'home' ? al.line : -al.line) + ' in your parlay' : ''}">${al ? esc((al.pick === 'home' ? h : a).abbr) + ' ' + fmtLine(al.pick === 'home' ? al.line : -al.line) : 'Alt'}</button></span>`; })() : '<span class="bgh">Spread</span>'}${b('spread', 'away', esc(a.abbr) + ' ' + fmtLine(-l.spread), juiceOf(l, 'spread', 'away'))}${b('spread', 'home', esc(h.abbr) + ' ' + fmtLine(l.spread), juiceOf(l, 'spread', 'home'))}</div>
-      <div class="bgcol"><span class="bgh">Moneyline${op ? ' <i class="bgboost">+' + Math.round((OPENER_BOOST - 1) * 100) + '%</i>' : ''}</span>${b('ml', 'away', esc(a.abbr), l.mlAway, mlx)}${b('ml', 'home', esc(h.abbr), l.mlHome, mlx)}</div>
+      <div class="bgcol"><span class="bgh">Moneyline${op ? ' <i class="bgboost">+' + boostPct(withPromo(OPENER_BOOST)) + '%</i>' : ''}</span>${b('ml', 'away', esc(a.abbr), l.mlAway, mlx)}${b('ml', 'home', esc(h.abbr), l.mlHome, mlx)}</div>
       <div class="bgcol"><span class="bgh">Total</span>${b('total', 'over', 'Over ' + l.total, juiceOf(l, 'total', 'over'))}${b('total', 'under', 'Under ' + l.total, juiceOf(l, 'total', 'under'))}</div>
     </div>
     ${l.ttHome != null ? (ttOn ? `<div class="bgtt">${[['tta', a, l.ttAway], ['tth', h, l.ttHome]].map(([m, t, v]) => `<div class="bgttrow"><span class="bgh">${esc(t.abbr)} team total</span>${b(m, 'over', 'O ' + v, juiceOf(l, m, 'over'))}${b(m, 'under', 'U ' + v, juiceOf(l, m, 'under'))}</div>`).join('')}</div>` : '') : ''}
@@ -1403,10 +1408,10 @@ function myWagersHtml(me, s, open) {
       const mine = cur === 'all' ? all : all.filter(w => grp(w) === cur);
       myW += all.length ? `<div class="bfilters">${FL.filter(([k]) => cnt(k)).map(([k, l]) => `<button class="bfilter${k === cur ? ' on' : ''}" data-bfilter="${k}">${l} <span>${cnt(k)}</span></button>`).join('')}</div>` : '';
       // One block per wager: the bet gets the full width; stake, time, result and buttons sit underneath.
-      const whenOf = (w, g) => w.market === 'future' ? 'Title' : w.market === 'wins' ? winsLabel(w.season) : w.market === 'parlay' ? 'Parlay' : g ? gWeek(g) : wkName(w.week, w.season);
+      const whenOf = (w, g) => w.market === 'future' ? 'Title' : w.market === 'tierfut' ? 'Tier title' : w.market === 'wins' ? winsLabel(w.season) : w.market === 'parlay' ? 'Parlay' : g ? gWeek(g) : wkName(w.week, w.season);
       const resOf = w => w.status === 'open' ? `Open · to win ${winProfit(w).toLocaleString()}` : w.status === 'cashed' ? `Cashed out +${(w.payout || 0).toLocaleString()}` : (w.status === 'void' ? 'Void · refunded' : w.status === 'won' ? 'Won' : w.status === 'lost' ? 'Lost' : 'Push') + (w.payout ? ' ' + (w.payout > 0 ? '+' : '') + w.payout.toLocaleString() : '');
-      myW += `<div class="card">${mine.length ? `<div class="wlist">${mine.map(w => { const g = D.games.find(x => x.id === w.gameId); const canCancel = w.status === 'open' && w.market !== 'parlay' && (w.market === 'future' || w.market === 'wins' ? futuresOpen() && !(w.market === 'future' && titleOut(w.season).has(w.pick)) : open && g && !played(g));
-          return `<div class="wager"><div class="wtop"><div class="wlbl">${esc(wagerLabel(w))}${w.boost ? ` <span class="boosttag">⚡ +${Math.round((w.boost - 1) * 100)}%</span>` : ''}</div><span class="pill ${w.status}">${resOf(w)}</span></div>${legsHtml(w)}
+      myW += `<div class="card">${mine.length ? `<div class="wlist">${mine.map(w => { const g = D.games.find(x => x.id === w.gameId); const canCancel = w.status === 'open' && w.market !== 'parlay' && (w.market === 'future' || w.market === 'wins' || w.market === 'tierfut' ? futuresOpen() && !(w.market === 'future' && titleOut(w.season).has(w.pick)) : open && g && !played(g));
+          return `<div class="wager"><div class="wtop"><div class="wlbl">${esc(wagerLabel(w))}${boostTag(w)}</div><span class="pill ${w.status}">${resOf(w)}</span></div>${legsHtml(w)}
             <div class="wbot"><span class="wmeta"><b>${w.stake.toLocaleString()}</b> staked · ${whenOf(w, g)} · ${fmtTime(w.ts)}</span><span class="wact"><button class="sm ghost" data-slip="${esc(w.id)}" title="Bet slip image" aria-label="Bet slip image">🧾</button>${canCancel ? `<button class="sm ghost" data-cancel="${esc(w.id)}">Cancel</button>` : ''}${(() => { const co = cashOutValue(w); return co ? `<button class="sm gold" data-cashout="${esc(w.id)}">Cash out ${co.total.toLocaleString()}</button>` : ''; })()}</span></div></div>`; }).join('')}</div>` : '<div class="muted">No wagers yet this season.</div>'}</div>`;
     }
     return myW;
@@ -1631,7 +1636,7 @@ onLiveChange(what => {
 async function placeWager(data) {
   const id = newId();
   const legs = data.market === 'parlay' ? (data.legs || []) : (GAME_MARKETS.includes(data.market) ? [data] : []);
-  const b = boostFor(legs); if (b) data.boost = b;
+  const b = boostFor(legs); if (b) { data.boost = b; const n = promoName(b); if (n) data.promo = n; }
   await put('wagers', id, data, false);
   UI.placed = { ...data, id };
 }
@@ -1698,7 +1703,7 @@ async function drawSlip(w) {
   const rows = slipRows(w), W = 1080, P = 60, { F, B, GOLD, TXT, MUT } = CV;
   const st = w.status || 'open', settled = st !== 'open';
   const toWin = winProfit(w);
-  const legRes = w.market === 'parlay' ? (w.legs || []).map(l => l.result || 'open') : [st];
+  const legRes = w.market === 'parlay' ? legResults(w).map(l => l.result || 'open') : [st];
   const icons = settled || legRes.some(r => r !== 'open'), plates = rows.some(r => r.tm);
   const band = { won: ['#1f9d55', `WINNER · +${(w.payout || 0).toLocaleString()} CRACKERS`], lost: ['#a3141c', 'LOST'], push: ['#4a4245', 'PUSH · STAKE REFUNDED'], void: ['#4a4245', 'VOID · STAKE REFUNDED'], cashed: ['#17708f', `CASHED OUT · +${(w.payout || 0).toLocaleString()} CRACKERS`] }[st];
   const c = document.createElement('canvas'), ctx = c.getContext('2d');
@@ -1709,7 +1714,7 @@ async function drawSlip(w) {
   c.width = W; c.height = H;
   paintField(ctx, W, H);
   // Header: logo, chyron, season and coach
-  const logo = await loadImg('logo.png');
+  const logo = await loadImg('logo.webp');
   if (logo) { const lh = 200, lw = lh * logo.width / logo.height; ctx.drawImage(logo, P - 14, 40, lw, lh); }
   cvChyron(ctx, 'OEC Sportsbook', W - P, 70, 50, 'right');
   ctx.textAlign = 'right'; ctx.fillStyle = GOLD; ctx.font = `600 32px ${B}`; ctx.fillText(`Season ${seasonNum(w.season)} · Placed in ${wkName(w.week, w.season)}`, W - P, 190);
@@ -1730,7 +1735,7 @@ async function drawSlip(w) {
   ctx.textAlign = 'right'; ctx.fillStyle = GOLD; ctx.fillText(fmtOdds(w.odds), W - P, y); ctx.textAlign = 'left';
   y += 36;
   if (w.boost) {
-    const txt = `⚡ ${boostName(w.boost, w.gameId || (w.legs && w.legs[0] && w.legs[0].gameId)).toUpperCase()} · +${Math.round((w.boost - 1) * 100)}% PROFIT BOOST`;
+    const txt = `⚡ ${boostName(w.boost, w.gameId || (w.legs && w.legs[0] && w.legs[0].gameId), w.promo).toUpperCase()} · +${Math.round((w.boost - 1) * 100)}% PROFIT BOOST`;
     ctx.font = `800 26px ${B}`; const tw = ctx.measureText(txt).width + 44;
     cvCard(ctx, P, y - 2, tw, 52, 26, 'rgba(245,184,46,.16)', 'rgba(245,184,46,.6)');
     ctx.fillStyle = GOLD; ctx.fillText(txt, P + 22, y + 34); y += 70;
@@ -1906,7 +1911,7 @@ async function drawCheat(C) {
   const pc = v => pctStr(v);
   let y;
   // Header
-  const logo = await loadImg('logo.png');
+  const logo = await loadImg('logo.webp');
   if (logo) { const h = 96, w = logo.width * h / logo.height; x.drawImage(logo, P - 8, 26, w, h); }
   cvChyron(x, 'Broadcast Cheat Sheet', W - P, 36, 30, 'right');
   font(24, B, '600'); text(`Season ${seasonNum(s)} · ${g.type === 'ccg' ? 'Championship' : g.type === 'bowl' ? (g.note || 'Bowl Season') : wkName(g.week, g.season)}${C.isGotw ? ' · ★ GOTW' : ''}`, W - P, 98, MUT, 'right');
@@ -2185,9 +2190,25 @@ function showParlaySlip() {
   UI.legs = UI.legs.map(l => legFor(l.gameId, l.market, l.pick, l.team, l.alt ? l.line : undefined)).filter(Boolean);
   const odds = parlayOdds(UI.legs), boost = boostFor(UI.legs);
   UI.slip = { parlay: true, odds, boost };
-  slipModal({ title: 'Parlay Slip', picks: UI.legs, odds, boost, stake: 25, place: 'Place parlay' });
+  const P = promoOn(), season = UI.legs.some(l => !l.gameId);
+  slipModal({ title: 'Parlay Slip', picks: UI.legs, odds, boost, stake: 25, place: 'Place parlay', extra: P && season ? `<p class="small muted" style="margin:8px 0 0">The ${esc(P.name)} is for game bets. Take out the season-long pick to get +${boostPct(P.mult)}%.</p>` : '' });
 }
-const boostNote = (b, gid) => `<div class="boostpill">⚡ ${boostName(b, gid)} · +${Math.round((b - 1) * 100)}% profit boost applied</div>`;
+// (A running promo is named in place of the game's own boost when it's the one that applies.)
+const promoName = b => { const p = promoOn(); return p && b === p.mult ? p.name : undefined; };
+const boostNote = (b, gid) => `<div class="boostpill">${BOLT} ${esc(boostName(b, gid, promoName(b)))} · +${boostPct(b)}% profit boost applied</div>`;
+// The promo's banner on the Sportsbook, and a one-time pop-up for everyone when they open the site while it's running.
+const promoTerms = p => `Every game bet you win pays <b>${boostPct(p.mult)}% more profit</b> through ${esc(promoLast(p))}. Singles and parlays both count. Season-long bets (League Champion, Tier Champion, win totals) don't.`;
+const promoBanner = () => { const p = promoOn(); return p ? `<div class="card promo"><span class="promo-ic" aria-hidden="true">🎁</span><div><b class="promo-t">${esc(p.name)}: +${boostPct(p.mult)}%</b><p>${promoTerms(p)}</p></div></div>` : ''; };
+function promoPopup() {
+  const p = promoOn(); if (!p || $('#modal').innerHTML.trim()) return;
+  const k = 'oecPromo_' + p.from; try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch (e) { if (promoPopup.done === k) return; promoPopup.done = k; }
+  const base = profit(100, -110), now = Math.round(base * p.mult);
+  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card artpop promopop"><h2>${esc(p.name)}</h2>
+    <div class="artpop-ic" aria-hidden="true">🎁</div><div class="artpop-nm">+${boostPct(p.mult)}% on game bets</div>
+    <p style="margin:6px 0 0">${promoTerms(p)}</p>
+    <p class="promo-eg"><span>100 on a -110 line</span><span><s>${base}</s> <b>+${now}</b></span></p>
+    <div class="row" style="justify-content:center"><a class="btn gold" href="#betting" data-close="1">See this week's lines</a><button class="ghost" data-close="1">Got it</button></div></div></div>`;
+}
 function showSlip(gid, market, pick, alt) {
   const me = auth.profile;
   if (!me) { location.hash = '#account'; return; }
@@ -2818,7 +2839,7 @@ function deskCard(dk) {
   const at = dk.at || D.league.advancedAt;
   return `<section class="card desk" aria-labelledby="deskH"><div class="desk-tag"><span id="deskH"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M8 21h8"/></svg>Commissioner's Desk</span><small>From the league office</small></div>
     <div class="desk-body">${esc(dk.text)}</div>
-    <div class="desk-foot"><img src="logo.png" alt=""><span><span><b>${dk.by ? `Coach ${esc(dk.by)}` : 'The Commissioner'}</b>${dk.by ? ' · Commissioner' : ''}</span>${at ? `<small>Posted ${esc(fmtAdvance(at))}</small>` : ''}</span></div></section>`;
+    <div class="desk-foot"><img src="logo.webp" alt=""><span><span><b>${dk.by ? `Coach ${esc(dk.by)}` : 'The Commissioner'}</b>${dk.by ? ' · Commissioner' : ''}</span>${at ? `<small>Posted ${esc(fmtAdvance(at))}</small>` : ''}</span></div></section>`;
 }
 // Ballots still waiting on the signed-in coach: the next Game of the Week, season awards, preseason picks.
 // Drives the dot on the League tab and Vote tab, the header pill and the to-do list.
@@ -2914,8 +2935,9 @@ function todoCard(me, T) {
   if (L.bettingOpen) {
     const board = D.games.filter(x => x.season === s && x.week === L.week && !played(x) && lineOf(x) && !x.locked && x.home !== T.id && x.away !== T.id), op = board.find(isOpener);
     const n = D.wagers.filter(w => !w.deleted && w.uid === me.id && w.season === s && w.week === L.week).length;
-    if (n) add('#mybets', I.bet, '#ff4f57', `${n} bet${n > 1 ? 's' : ''} in for ${weekLabel()}`, board.length ? `${board.length} game${board.length > 1 ? 's' : ''} still on the board` : 'Track them in My Bets', true);
-    else if (board.length) add('#betting', I.bet, '#ff4f57', `Place your ${weekLabel()} bets`, op ? `${board.length} game${board.length > 1 ? 's' : ''} · Week 0 games have a +${Math.round((OPENER_BOOST - 1) * 100)}% moneyline boost` : `${board.length} game${board.length > 1 ? 's' : ''} on the board`);
+    const P = promoOn(), pr = P ? ` · +${boostPct(P.mult)}% through ${promoLast(P)}` : '';
+    if (n) add('#mybets', I.bet, '#ff4f57', `${n} bet${n > 1 ? 's' : ''} in for ${weekLabel()}`, board.length ? `${board.length} game${board.length > 1 ? 's' : ''} still on the board${pr}` : 'Track them in My Bets', true);
+    else if (board.length) add('#betting', I.bet, '#ff4f57', `Place your ${weekLabel()} bets`, op ? `${board.length} game${board.length > 1 ? 's' : ''} · Week 0 games have a +${Math.round((OPENER_BOOST - 1) * 100)}% moneyline boost` : `${board.length} game${board.length > 1 ? 's' : ''} on the board${pr}`);
   }
   const todo = items.filter(t => !t.done), done = items.filter(t => t.done);
   const row = t => `<a class="todo${t.done ? ' did' : ''}" href="${esc(t.href)}"><span class="todo-ic" style="--c:${t.done ? '#43c97e' : t.color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t.done ? 'M5 12l4 4L19 6' : t.icon}"/></svg></span><span class="todo-t"><b>${esc(t.label)}</b><span>${esc(t.help)}</span></span><span class="go" aria-hidden="true">›</span></a>`;
@@ -3382,9 +3404,9 @@ function gameBets(g) {
   const pay = w => { const v = payOf(w).toLocaleString(); return w.status === 'lost' ? `<s class="muted">${v}</s>` : w.status === 'won' || w.status === 'cashed' ? `<b class="win">${v}</b>` : w.status === 'push' || w.status === 'void' ? `${v}<div class="show-xs muted small">${w.status === 'void' ? 'refunded' : 'push'}</div>` : v; };
   const mark = r => r === 'won' ? ' <span class="win">✓</span>' : r === 'lost' ? ' <span class="loss">✗</span>' : r === 'push' || r === 'void' ? ' <span class="muted">(push)</span>' : '';
   const bet = w => {
-    if (w.market !== 'parlay') return esc(wagerLabel(w).replace(/ — .*$/, '')) + (w.boost ? ` <span class="boosttag">⚡ +${Math.round((w.boost - 1) * 100)}%</span>` : '');
+    if (w.market !== 'parlay') return esc(wagerLabel(w).replace(/ — .*$/, '')) + boostTag(w);
     const here = w.legs.filter(l => l.gameId === g.id), rest = w.legs.length - here.length;
-    return `${w.legs.length}-leg parlay (${fmtOdds(w.odds)})${w.boost ? ` <span class="boosttag">⚡ +${Math.round((w.boost - 1) * 100)}%</span>` : ''}<div class="muted small">${here.map(l => esc(wagerLabel(l).replace(/ — .*$/, '')) + mark(l.result)).join('<br>')}${rest ? `<br>+ ${rest} leg${rest === 1 ? '' : 's'} on other games` : ''}</div>`;
+    return `${w.legs.length}-leg parlay (${fmtOdds(w.odds)})${boostTag(w)}<div class="muted small">${here.map(l => esc(wagerLabel(l).replace(/ — .*$/, '')) + mark(l.result)).join('<br>')}${rest ? `<br>+ ${rest} leg${rest === 1 ? '' : 's'} on other games` : ''}</div>`;
   };
   ws.sort((a, b) => (STO[a.status] ?? 9) - (STO[b.status] ?? 9) || b.stake - a.stake || (b.ts || 0) - (a.ts || 0));
   // Filters: which team a bet backs (spread/ML side, or team total) and what kind of bet it is. A parlay goes by its leg(s) on this game.
@@ -3404,7 +3426,7 @@ function gameBets(g) {
   return `<div class="card"><h3 style="margin-top:0">Bets on this game</h3><p class="muted small" style="margin-top:0">${filtered ? `${shown.length} of ${ws.length}` : ws.length} bet${ws.length === 1 ? '' : 's'} · ${total.toLocaleString()} Crackers wagered</p>
     ${filters}${shown.length ? '' : '<p class="muted small">No bets match these filters.</p>'}
     <div class="tablewrap"${shown.length ? '' : ' hidden'}><table class="bets"><tr><th>Coach</th><th>Bet</th><th class="num">Stake</th><th class="num">Payout</th><th class="num hide-xs">Status</th></tr>
-    ${shown.map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${bet(w)}</td><td class="num">${w.stake}</td><td class="num">${pay(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div></div>`;
+    ${shown.map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${bet(w)}</td><td class="num">${(+w.stake || 0).toLocaleString()}</td><td class="num">${pay(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div></div>`;
 }
 PAGES.game = function (id) {
   const g = D.games.find(x => x.id === id); if (!g) return '<div class="card empty">Game not found.</div>';
@@ -3571,7 +3593,13 @@ PAGES.game = function (id) {
     const rAfter = records(s, g.week + 1), rw = rAfter[w.id], rl = rAfter[lo.id];
     const recLine = (t, r) => tiered(s) ? (tierOfTeam(t) ? `${r.w}-${r.l} (${r.cw}-${r.cl} ${t.conf})` : 'CPU') : t.conf === L.conference && (r.cw !== r.w || r.cl !== r.l) ? `${r.w}-${r.l} (${r.cw}-${r.cl} ${L.conference})` : `${r.w}-${r.l}`;
     F.push([30 + rng() * 25, pick([`${w.name} moves to ${recLine(w, rw)}, while ${lo.name} falls to ${recLine(lo, rl)}.`, `The win puts ${w.name} at ${recLine(w, rw)}. ${lo.name} drops to ${recLine(lo, rl)}.`])]);
-    if (p && !upset) F.push([25 + rng() * 25, pick([`${w.name} went in with ${pw >= 80 ? 'a commanding' : 'a'} ${pw}% chance to win, and played like it.`, `The model liked ${w.name} at ${pw}% before kickoff.`, `${pw >= 70 ? 'No surprise here' : 'Close to the script'}: the model had ${w.name} winning ${pw}% of the time.`])]);
+    // What the model expected, said in a way that fits how the game went: a near coin flip that turned into a blowout
+    // isn't "close to the script".
+    const anW = /^8/.test(String(pw)) ? 'an' : 'a';
+    if (p && !upset) F.push([25 + rng() * 25, pick(pw >= 60
+      ? [`${w.name} went in with ${pw >= 80 ? 'a commanding' : 'a'} ${pw}% chance to win${mar >= 10 ? ', and played like it' : ''}.`, `The model liked ${w.name} at ${pw}% before kickoff.`, pw >= 70 ? `No surprise here: the model had ${w.name} winning ${pw}% of the time.` : `The model leaned ${w.name}, at ${pw}%.`]
+      : mar >= 17 ? [`The model saw this one as close to even, with ${w.name} at ${pw}%. It wasn't close.`, `Before kickoff it looked like a toss-up, ${w.name} at ${pw}%. ${w.name} settled that in a hurry.`, `The model didn't see this margin coming: ${w.name} went in with ${anW} ${pw}% chance.`]
+      : [`The model had it near even, with ${w.name} at ${pw}%.`, `On paper this was close to a toss-up: ${w.name} went in with ${anW} ${pw}% chance to win.`, `${w.name} went in at ${pw}%, about as even as these get.`])]);
     if (PWp.gp) F.push([22 + rng() * 25, ws >= PWp.pf / PWp.gp ? `${w.name} scored ${ws}, ${(ws - PWp.pf / PWp.gp).toFixed(1)} more than its season average going in.` : `${w.name} won without its best offensive day, scoring ${ws} against a season average of ${(PWp.pf / PWp.gp).toFixed(1)}.`]);
     if (PLp.gp) F.push([22 + rng() * 25, ls <= PLp.pf / PLp.gp ? pick([`${lo.name} was held to ${ls}, ${(PLp.pf / PLp.gp - ls).toFixed(1)} below its average.`, `The ${w.name} defense kept ${lo.name} to ${ls} points, well under its ${(PLp.pf / PLp.gp).toFixed(1)} average.`]) : `${lo.name} put up ${ls}, actually above its ${(PLp.pf / PLp.gp).toFixed(1)}-point average. It just wasn't enough.`]);
     const nextOf = t => D.games.filter(x => x.season === s && x.week > g.week && (x.home === t.id || x.away === t.id)).sort((a, b) => a.week - b.week)[0];
@@ -3758,7 +3786,7 @@ PAGES.game = function (id) {
       ${ko.meta}
       ${l && !g.forfeit ? (done ? probBar(g, l, done) + finalLines(g, l, A, H) : `<div class="gp-odds"><div><span>Spread</span><b>${l.spread === 0 ? 'PK' : esc(fav.abbr || fav.name) + ' ' + fmtLine(-Math.abs(l.spread))}</b></div><div><span>Total</span><b>O/U ${l.total}</b></div>
         <div><span>Moneyline</span><b>${esc(A.abbr)} ${fmtOdds(l.mlAway)}</b><b>${esc(H.abbr)} ${fmtOdds(l.mlHome)}</b></div></div>${l.ttHome != null ? `<p class="muted small" style="margin:6px 0 0;text-align:center">Team totals: <b>${esc(A.abbr)} ${l.ttAway}</b> · <b>${esc(H.abbr)} ${l.ttHome}</b></p>` : ''}`) + (done ? '' : probBar(g, l, done)) : ''}
-      ${canBet ? `<button class="gold" data-betgame="${g.week}" style="margin-top:12px">Bet this game${g.type === 'ccg' ? ` · +${Math.round((CCG_BOOST - 1) * 100)}% boost` : isOpener(g) ? ` · +${Math.round((OPENER_BOOST - 1) * 100)}% ML boost` : isGotw ? ` · +${Math.round((GOTW_BOOST - 1) * 100)}% boost` : ''} →</button>` : ''}${ko.ctl}</div>
+      ${canBet ? `<button class="gold" data-betgame="${g.week}" style="margin-top:12px">Bet this game${g.type === 'ccg' ? ` · +${boostPct(withPromo(CCG_BOOST))}% boost` : isOpener(g) ? ` · +${boostPct(withPromo(OPENER_BOOST))}% ML boost` : isGotw || promoOn() ? ` · +${boostPct(withPromo(isGotw ? GOTW_BOOST : 1))}% boost` : ''} →</button>` : ''}${ko.ctl}</div>
     ${reportCard(g)}
     ${challengeCard(g)}
     ${done ? broadcastCard(g) : ''}
@@ -3879,7 +3907,7 @@ function route() {
   header();
   try { $('#view').innerHTML = (PAGES[page] || PAGES.home)(decodeURIComponent(arg || '')); parlayBar(); nameFields($('#view')); }
   catch (e) { console.error(e); $('#view').innerHTML = `<div class="card err">Something went wrong rendering this page: ${esc(e.message)}</div>`; }
-  awardsPopup(); artifactPopup();
+  promoPopup(); awardsPopup(); artifactPopup();
   // New page: start at the top, or at the row a storyline pointed to.
   if (route.last !== location.hash) {
     // Going back (the hash two steps ago) returns to where you were on that page; anything else starts at the top.

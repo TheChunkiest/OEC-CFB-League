@@ -5,8 +5,7 @@ import {
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
-, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, crewOf, CREW_ROLES, bonusList, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=194';
+, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, crewOf, CREW_ROLES, bonusList, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue, promoOn, promoLast, boostPct, promoBackOps, ctDayEnd} from './core.js?v=195';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -30,7 +29,6 @@ const saveView = () => { try { sessionStorage.setItem('oecAdminView', JSON.strin
 addEventListener('pagehide', saveView);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveView(); });
 setTimeout(() => { restoreY = 0; }, 8000);   // stop trying to restore the scroll spot once things have settled
-const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
 const L = () => D.league;
 const SN = y => 'Season ' + seasonNum(y);   // seasons are shown by number, never by year
 // The league's teams plus coaches playing outside the tiers this season (their ratings price their lines too).
@@ -275,7 +273,7 @@ function scoreRows(games, dr) {
     const showN = !!nv || (!played(g) && av !== '' && hv !== '');
     const notes = uvu ? `<textarea class="gnote" data-gnote="${esc(g.id)}" rows="2" maxlength="500"${showN ? '' : ' hidden'} placeholder="Game notes for the AI (optional): who stood out, with names as F. Last (J. Smith ran wild; K. Riley had two picks), and whether it was called early">${esc(nv)}</textarea>` : '';
     return `<div class="card scorecard">${rep}${row('away', av)}${row('home', hv)}${notes}
-      <div class="meta sc-line">${uvu && !showN ? `<a href="javascript:void 0" class="gnote-add" data-gnadd="${esc(g.id)}">＋ Notes</a> · ` : ''}${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b> · ` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
+      <div class="meta sc-line">${uvu && !showN ? `<a href="javascript:void 0" class="gnote-add" data-gnadd="${esc(g.id)}">＋ Notes</a> · ` : ''}${g.week !== L().week ? `<b class="gstat">${wkOf(g)}</b>${l ? ' · ' : ''}` : ''}${l ? `${g.lines ? 'Line' : 'Projected'}: ${esc(team(g.home).abbr)} ${fmtLine(l.spread)} · O/U ${l.total}` : ''} ${g.type && g.type !== 'reg' ? '· <span class="tag gold">' + esc(g.type.toUpperCase()) + '</span>' : ''}</div>
       <details class="sc-more"${ff ? ' open' : ''}><summary><div class="sumrow"><em>${sum}</em><span>Edit</span></div></summary>${kick}${crew}${lock}
       <div class="kickrow"><span class="muted small">Result</span><select data-ff="${esc(g.id)}" style="font-size:13px;padding:4px 8px;width:auto"><option value="">Played</option><option value="away" ${ff === 'away' ? 'selected' : ''}>Away forfeit win</option><option value="home" ${ff === 'home' ? 'selected' : ''}>Home forfeit win</option></select></div></details></div>`;
   }).join('');
@@ -634,7 +632,7 @@ const views = {
   },
   advanceBody() {
     const lg = L(), s = lg.season;
-    if (!D.teams.length) return `<div class="card"><h2>Welcome, Commissioner</h2><p>The database is empty. Load the league history and the current season (Seasons 1–3 through Week 9) from <code>league-data.json</code>. This adds all teams, coaches, divisions, results, champions and awards, then posts Week 10 lines.</p><button class="gold" data-act="importSeed">Load league data</button></div>`;
+    if (!D.teams.length) return `<div class="card"><h2>Welcome, Commissioner</h2><p>No league data came through. This is almost always a slow connection, so reload the page before changing anything.</p><button class="gold" onclick="location.reload()">Reload</button></div>`;
     if (lg.phase === PHASES.PRE) return `<div class="card"><h2>${lg.pre ? 'Preseason' : 'Postseason'}</h2><p>${SN(s)} is wrapped up${D.history.find(h => h.season === s) ? ' and in the history books' : ''}. ${lg.pre
         ? 'The league is in the <b>Preseason</b>.'
         : 'The league is in the <b>Postseason</b> (offseason work). When that\'s done, move it to the Preseason: the header changes and everyone gets a notification.'}</p>
@@ -692,7 +690,7 @@ const views = {
       <details class="card" data-keepopen="psTeams" ${kOpen('psTeams', lg.phase === PHASES.PRE)}><summary><b>Teams, coaches & ratings</b> <span class="muted small">(${trN ? `${ts.filter(t => tierOfTeam(t)).length} coaches in the tiers${ts.some(t => isUserTeam(t) && !tierOfTeam(t)) ? ` · ${ts.filter(t => isUserTeam(t) && !tierOfTeam(t)).length} outside` : ''}` : `${ts.filter(t => t.conf === lg.conference).length} in the ${esc(lg.conference)} · ${ts.length} total`})</span></summary><p class="muted small">${trN ? "Each coach's team belongs in his tier's conference. Tick Outside for a coach playing this season outside the tiers." : `Every user team belongs in the league conference (${esc(lg.conference)}).`} Add any non-conference opponents as "Non-Conf" so they can be scheduled. OVR/OFF/DEF drive the odds. Division is optional (e.g. East/West).</p>
         <div class="tablewrap"><table id="teamTbl" class="stack-sm"><tr><th>Team</th><th>Abbr</th><th>Conf</th><th>Div</th><th>Coach</th><th>Account</th><th>Colors</th><th>OVR</th><th>OFF</th><th>DEF</th><th></th></tr>
         ${ts.map(t => teamRow(t)).join('')}</table></div>
-        <div class="row" style="margin-top:10px">${programSelect('id="newTeam" style="max-width:190px"', '', usedNames())}<button class="ghost sm" data-act="addTeam">+ Add team</button><button data-act="saveTeams">Save teams</button><button class="ghost sm" data-act="seedRatings">Apply ratings from league-data.json</button></div></details>
+        <div class="row" style="margin-top:10px">${programSelect('id="newTeam" style="max-width:190px"', '', usedNames())}<button class="ghost sm" data-act="addTeam">+ Add team</button><button data-act="saveTeams">Save teams</button></div></details>
       <details class="card" data-keepopen="psSched" ${kOpen('psSched', lg.phase === PHASES.PRE)}><summary><b>${SN(next)} schedule</b> <span class="muted small">(${sg.length} games)</span></summary><p class="muted small">Add user-vs-user games and each user team's games vs CPU teams.</p>${(() => { const n = schedDupes(sg).length; return n ? `<div class="notice">${n} duplicate game${n === 1 ? '' : 's'} (same week and matchup entered twice). <button class="sm" data-act="dedupeSched">Remove duplicates</button></div>` : ''; })()}
         <div class="row"><input id="sgW" type="number" value="0" style="width:70px" title="Week"><select id="sgA">${teamOpts('', 'Away')}</select> @ <select id="sgH">${teamOpts('', 'Home')}</select><label class="row" style="margin:0"><input type="checkbox" id="sgN" style="width:auto"> Neutral</label><button class="ghost" data-act="addSched">Add game</button></div>
         <label>Bulk add — one game per line: <code>week, away team, home team</code> (add <code>, neutral</code> if needed). Team name or abbreviation.</label><textarea id="bulk" rows="4" placeholder="0, Liberty, Kennesaw State&#10;1, KENN, Ohio"></textarea><button class="ghost sm" data-act="bulkSched" style="margin-top:6px">Add these games</button> <span id="bulkMsg" class="muted"></span>
@@ -881,6 +879,22 @@ const views = {
       <p class="muted small" style="margin:4px 0 0;text-align:center">${esc(cap)}</p></div>`;
   },
   // One-time Cracker bonuses, each with a reason the coach sees on My Bets (and in a notification).
+  // A limited-time profit boost on every game bet (league.promo). Starting it is a tap, so the database rules can go in first.
+  promo() {
+    const p = L().promo, on = promoOn(), back = on ? promoBackOps() : [], day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+    const last = day <= '2026-12-26' ? '2026-12-26' : new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+    if (on) { const n = D.wagers.filter(w => w.promo === p.name && w.season === L().season && !w.deleted).length;
+      return `<div class="card promo-adm"><h3 style="margin-top:0">🎁 ${esc(p.name)} <span class="pill won">On</span></h3>
+        <p style="margin:0"><b>+${boostPct(p.mult)}% profit</b> on every game bet through ${esc(promoLast(p))}, 11:59 PM Central. It turns itself off. ${n} bet${n === 1 ? ' has' : 's have'} it so far.</p>
+        ${back.length ? `<div class="notice" style="margin-top:10px">${back.length} game bet${back.length === 1 ? ' was' : 's were'} placed earlier today, before this was on. <button class="sm gold" data-act="promoBack">Give ${back.length === 1 ? 'it' : 'them'} the boost too</button></div>` : ''}
+        <div class="row" style="margin-top:10px"><button class="ghost sm" data-act="promoEnd">End it now</button></div></div>`; }
+    return `<div class="card promo-adm"><h3 style="margin-top:0">🎁 Bet boost</h3><p class="muted small" style="margin-top:0">Extra profit on every game bet for a few days: singles, and parlays made only of game lines. Season-long bets aren't included. It replaces smaller boosts instead of stacking. Everyone sees a pop-up the next time they open the site.</p>
+      <div class="promo-f"><label>Name<input id="pmName" maxlength="40" value="Holiday Bet Bonus"></label>
+        <label>Extra profit<select id="pmPct">${[25, 50, 75, 100].map(v => `<option value="${v}"${v === 50 ? ' selected' : ''}>+${v}%</option>`).join('')}</select></label>
+        <label>Last day<input id="pmEnd" type="date" min="${day}" value="${last}"></label></div>
+      <label class="promo-ck"><input type="checkbox" id="pmTell" checked> Also announce it (phone notifications and Discord)</label>
+      <div class="row" style="margin-top:10px"><button class="gold" data-act="promoStart">Start the boost</button></div></div>`;
+  },
   bonus() {
     const s = L().season, list = bonusList(s).slice().sort((a, b) => (b.at || 0) - (a.at || 0)), who = x => x.to === 'all' ? 'Everyone' : esc((D.users.find(u => u.id === x.to) || {}).name || 'A coach');
     const users = D.users.filter(u => u.teamId && !u.deleted).sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -895,12 +909,13 @@ const views = {
     const lg = L(), s = lg.season, wk = D.wagers.filter(w => w.season === s).sort((a, b) => b.week - a.week || (b.ts || 0) - (a.ts || 0));
     return `<div class="card"><h2>Sportsbook Controls</h2><div class="row">
       <button class="ghost" data-act="repost">Re-post lines for ${esc(weekLabel())}</button></div><p class="muted small">Re-posting recalculates lines for this week's unplayed games (use after adding games mid-week or fixing ratings). Existing wagers keep the line they were placed at.</p></div>
+      ${views.promo()}
       ${views.bonus()}
       ${views.books()}
       <div class="card"><h3 style="margin-top:0">${SN(s)} wagers (${wk.length})</h3>${(() => { const grp = w => w.status === 'void' ? 'push' : w.status, FL = [['open', 'Open'], ['all', 'All'], ['won', 'Won'], ['lost', 'Lost'], ['cashed', 'Cashed out'], ['push', 'Push / void']], cnt = k => k === 'all' ? wk.length : wk.filter(w => grp(w) === k).length, cur = ST.wf || 'open';
           ST.wfList = cur === 'all' ? wk : wk.filter(w => grp(w) === cur);
           return `<div class="bfilters">${FL.filter(([k]) => k === 'open' || k === 'all' || cnt(k)).map(([k, l]) => `<button class="bfilter${k === cur ? ' on' : ''}" data-act="wfilter" data-f="${k}">${l} <span>${cnt(k)}</span></button>`).join('')}</div>`; })()}${ST.wfList.length ? `<div class="tablewrap"><table><tr><th>Wk</th><th>Coach</th><th>Bet</th><th>Placed</th><th class="num">Stake</th><th class="num">Status</th><th></th></tr>
-        ${ST.wfList.map(w => `<tr><td>${esc(wkShort(w.week, w.season))}</td><td>${esc(w.coach)}</td><td style="white-space:normal">${esc(wagerLabel(w))}${legsHtml(w)}</td><td class="muted small">${fmtTime(w.ts)}</td><td class="num">${w.stake}</td><td class="num"><span class="pill ${w.status}">${w.status}${w.payout ? ' ' + (w.payout > 0 ? '+' : '') + w.payout : ''}</span></td><td>${w.status !== 'void' ? `<button class="sm danger" data-void="${esc(w.id)}">Void</button>` : ''}</td></tr>`).join('')}</table></div>` : `<p class="muted">${wk.length ? 'No bets in this group.' : 'No wagers yet.'}</p>`}</div>`;
+        ${ST.wfList.map(w => `<tr><td>${esc(wkShort(w.week, w.season))}</td><td>${esc(w.coach)}</td><td style="white-space:normal">${esc(wagerLabel(w))}${legsHtml(w)}</td><td class="muted small">${fmtTime(w.ts)}</td><td class="num">${(+w.stake || 0).toLocaleString()}</td><td class="num"><span class="pill ${w.status}">${w.status}${w.payout ? ' ' + (w.payout > 0 ? '+' : '') + w.payout : ''}</span></td><td>${w.status !== 'void' ? `<button class="sm danger" data-void="${esc(w.id)}">Void</button>` : ''}</td></tr>`).join('')}</table></div>` : `<p class="muted">${wk.length ? 'No bets in this group.' : 'No wagers yet.'}</p>`}</div>`;
   },
 
   awards() {
@@ -936,15 +951,14 @@ const views = {
         <label>Stream link (optional — defaults to the channel's live page)</label><input id="liveUrl" value="${esc(lg.live?.url || '')}" placeholder="https://youtube.com/live/…" style="width:100%">
         <label>Pop-up text (optional)</label><input id="liveTitle" value="${esc(lg.live?.title || '')}" placeholder="OEC is live on YouTube" style="width:100%">
         <div class="row" style="margin-top:10px"><button data-act="liveOn">${lg.live?.on ? 'Update pop-up' : 'Turn pop-up ON'}</button>${lg.live?.on ? '<button class="ghost" data-act="liveOff">Turn pop-up OFF</button>' : ''}</div></details>
-      <details class="card"><summary><b>League name, rules &amp; links</b></summary><label>League name</label><input id="stName" value="${esc(lg.name)}" style="width:100%">
-      <label>Rules (one per line)</label><textarea id="stRules" rows="6">${esc((lg.rules && lg.rules.length ? lg.rules : DEFAULT_RULES).join('\n'))}</textarea>
+      <details class="card"><summary><b>League name &amp; links</b></summary><label>League name</label><input id="stName" value="${esc(lg.name)}" style="width:100%">
       <label>Extra links on the Rules page (one per line: <code>Label | https://…</code>)</label><textarea id="stLinks" rows="3">${esc((lg.links || []).map(l => l.label + ' | ' + l.url).join('\n'))}</textarea>
       <div class="row" style="margin-top:10px"><button data-act="saveSettings">Save settings</button></div></details>
       <details class="card"><summary><b>League History</b> <span class="muted small">fills in automatically each season</span></summary><p class="muted small">Seasons are added automatically when you finalize a season. Use this to back-fill past seasons or fix one. Champion line shows as "Coach over Coach — Team 41, Team 27".</p>
         <div class="row"><input id="hSeason" type="number" placeholder="Season" style="width:90px"><select id="hCT">${teamOpts('', 'Champion team')}</select><input id="hCC" placeholder="Champ coach" style="width:120px"><input id="hCS" type="number" placeholder="Pts" style="width:70px"></div>
         <div class="row" style="margin-top:6px"><span style="width:90px"></span><select id="hRT">${teamOpts('', 'Runner-up team')}</select><input id="hRC" placeholder="Runner-up coach" style="width:120px"><input id="hRS" type="number" placeholder="Pts" style="width:70px"><button class="ghost" data-act="addHist">Add / replace season</button></div>
         ${H.map(h => `<details style="margin-top:10px"><summary><b>${SN(h.season)}</b> — ${esc(h.champCoach || '')} over ${esc(h.runnerCoach || '')}</summary>${gotyPicker(h)}<textarea data-hist="${esc(h.id)}" rows="10">${esc(JSON.stringify((({ id, ...r }) => r)(h), null, 2))}</textarea><div class="row"><button class="sm" data-savehist="${esc(h.id)}">Save</button><button class="sm danger" data-delhist="${esc(h.id)}">Delete season</button></div></details>`).join('')}
-        <div style="margin-top:12px" class="row"><button class="ghost sm" data-act="importSeed">Load league-data.json (league history + current season)</button><button class="ghost sm" data-act="importLegacy">Import old history.json / awards.json</button></div></details>`;
+        </details>`;
   }
 };
 
@@ -1642,6 +1656,23 @@ const ACT = {
     if (u && !/^https:\/\/(www\.)?(discord\.gg|discord\.com\/invite)\/[\w-]+\/?$/i.test(u)) return flash('That doesn\'t look like a Discord invite link (discord.gg/… or discord.com/invite/…).');
     await put('meta', 'league', { discord: u || null }); flash(u ? 'Discord button is on the site.' : 'Discord button removed.');
   },
+  async promoStart() {
+    const name = $('#pmName').value.trim() || 'Bet Boost', pct = +$('#pmPct').value, to = ctDayEnd($('#pmEnd').value), from = Date.now();
+    if (!to || to <= from) return alert('Pick a last day that is today or later.');
+    const promo = { name, mult: 1 + pct / 100, from, to }, tell = $('#pmTell').checked;
+    if (!confirm(`Start ${name}?\n\n+${pct}% profit on every game bet through ${promoLast(promo)}, 11:59 PM Central.\n\nPublish the new firestore.rules in Firebase first, or the sportsbook will turn boosted bets down.`)) return;
+    await put('meta', 'league', { promo, ...(tell ? { announce: { id: Date.now().toString(36), text: `🎁 ${name}: +${pct}% profit on every game bet through ${promoLast(promo)}. Singles and parlays count!`, ts: Date.now() } } : {}) });
+    flash(`${name} is on through ${promoLast(promo)}.${tell ? ' The announcement goes out with the next GitHub run (or tap Send now on This Week).' : ''}`);
+  },
+  async promoEnd() {
+    const p = L().promo; if (!p || !confirm(`End ${p.name} now? Bets that already have the boost keep it.`)) return;
+    await put('meta', 'league', { promo: { ...p, to: Date.now() } }); flash(`${p.name} is off. Bets that already had it keep it.`);
+  },
+  async promoBack() {
+    const ops = promoBackOps(); if (!ops.length) return flash('No earlier bets to update.');
+    if (!confirm(`Add the +${boostPct(L().promo.mult)}% boost to ${ops.length} game bet${ops.length === 1 ? '' : 's'} placed earlier today? Winners already paid get the difference.`)) return;
+    await batch(ops); flash(`Added the boost to ${ops.length} bet${ops.length === 1 ? '' : 's'}.`);
+  },
   async announce() {
     const text = $('#annText').value.trim(); if (!text) return alert('Type a message first.');
     if (!confirm(`Send to every coach with notifications on?\n\n“${text}”`)) return;
@@ -1649,7 +1680,7 @@ const ACT = {
   },
   async saveSettings() {
     await put('meta', 'league', {
-      name: $('#stName').value.trim(), rules: $('#stRules').value.split('\n').map(s => s.trim()).filter(Boolean),
+      name: $('#stName').value.trim(),
       links: $('#stLinks').value.split('\n').map(s => s.split('|').map(x => x.trim())).filter(p => p[0] && p[1]).map(([label, url]) => ({ label, url }))
     }); flash('Settings saved.');
   },
@@ -1693,30 +1724,6 @@ const ACT = {
     if (!ops.length) return flash('No playbook changes to save.');
     await batch(ops); flash(`Saved playbooks for ${ops.length} team${ops.length === 1 ? '' : 's'}.`);
   },
-  async seedRatings() {
-    const r = await fetch('league-data.json?v=' + Date.now()); if (!r.ok) return alert('league-data.json not found on the site.');
-    const d = await r.json(), ops = d.teams.filter(t => t.ovr && D.teams.find(x => x.id === t.id)).map(t => ({ op: 'set', col: 'teams', id: t.id, data: { ovr: t.ovr, off: t.off, def: t.def } }));
-    await batch(ops); ST.clear = true; await loadAll(); await batch(lineOps(L().week)); flash(`Updated OVR/OFF/DEF for ${ops.length} teams. ${wkName(L().week)} lines were re-posted from the new ratings.`);
-  },
-  async importSeed() {
-    if (D.games.length && !confirm('This overwrites teams, games, history and league settings with league-data.json. Wagers, votes and accounts are kept. Continue?')) return;
-    const r = await fetch('league-data.json?v=' + Date.now()); if (!r.ok) return alert('league-data.json not found on the site. Upload it to GitHub first.');
-    const d = await r.json();
-    const ops = [...d.teams.map(t => ({ op: 'set', col: 'teams', id: t.id, data: t, merge: false })), ...d.games.map(g => ({ op: 'set', col: 'games', id: g.id, data: g, merge: false })), ...d.history.map(h => ({ op: 'set', col: 'history', id: h.id, data: h, merge: false }))];
-    await batch(ops);
-    await put('meta', 'league', d.league);
-    await batch(lineOps(d.league.week, d.league.season));
-    flash(`Loaded ${d.teams.length} teams, ${d.games.length} games and ${d.history.length} past seasons. ${wkName(d.league.week)} lines are posted. Next: link coach accounts and set team ratings on Teams & Coaches.`);
-  },
-  async importLegacy() {
-    const get = async f => { try { const r = await fetch(f + '?v=' + Date.now()); return r.ok ? await r.json() : []; } catch (e) { return []; } };
-    const [hist, aw] = await Promise.all([get('history.json'), get('awards.json')]);
-    if (!hist.length && !aw.length) return alert('No history.json or awards.json found on the site.');
-    const by = {};
-    hist.forEach(h => by[h.season] = { season: +h.season, champTeam: h.champion || '', champCoach: team(h.champion).coach || '', runnerTeam: h.runnerUp || '', runnerCoach: team(h.runnerUp).coach || '', awards: h.heisman ? [{ award: 'Heisman', winner: h.heisman, team: '' }] : [], moments: [] });
-    aw.forEach(a => { const h = by[a.season] || (by[a.season] = { season: +a.season, awards: [], moments: [] }); if (!h.awards.find(x => x.award === a.award)) h.awards.push({ award: a.award, winner: a.winner, team: a.team || '' }); });
-    await batch(Object.values(by).map(h => ({ op: 'set', col: 'history', id: String(h.season), data: h }))); flash(`Imported ${Object.keys(by).length} season(s). Check scores and coach names below.`);
-  }
 };
 
 /* ---------- shell ---------- */
