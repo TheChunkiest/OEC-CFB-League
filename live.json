@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "PhXLLReVAbY",
- "url": "https://www.youtube.com/watch?v=PhXLLReVAbY",
- "title": "Missouri vs Texas",
- "streams": [
-  {
-   "videoId": "PhXLLReVAbY",
-   "url": "https://www.youtube.com/watch?v=PhXLLReVAbY",
-   "title": "Missouri vs Texas"
-  }
- ],
+ "live": false,
  "notified": "PhXLLReVAbY",
  "notifiedIds": [
   "4fkxNN88yoo",
@@ -22,6 +12,5 @@
   "OmB-h9jDlRA",
   "WTrw-qX5-Cw",
   "PhXLLReVAbY"
- ],
- "checkedAt": 1797895877459
+ ]
 }
