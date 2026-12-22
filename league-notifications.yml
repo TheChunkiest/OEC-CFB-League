@@ -519,7 +519,7 @@ jobs:
                   conf = LG.get('conference') or ''
                   sn = S - int(LG.get('firstSeason') or 2026) + 1
                   TR = tiered(S)   # tiered season: four tier conferences of coaches
-                  tconf = lambda tid: (T.get(tid) or {}).get('conf') if TR and (T.get(tid) or {}).get('conf') in TCONF and str((T.get(tid) or {}).get('coach') or '').strip() else None
+                  tconf = lambda tid: (T.get(tid) or {}).get('conf') if TR and (T.get(tid) or {}).get('conf') in TCONF and str((T.get(tid) or {}).get('coach') or '').strip() and not (T.get(tid) or {}).get('outside') else None   # outside: a coach playing this season outside the tiers
                   uu = is_uu
                   Wd, pad = 1080, 48
                   GOLD, RED, WHITE, SOFT, DIM, CARD, EDGE = (245, 184, 46), (225, 29, 42), (255, 255, 255), (205, 195, 197), (150, 140, 142), (26, 20, 22), (60, 48, 50)
@@ -1554,7 +1554,7 @@ jobs:
               def story_coaches():
                   # The league's human coaches (no CPU teams).
                   return sorted({str(t.get('coach')).strip() for t in docs('teams') if str(t.get('coach') or '').strip() and str(t.get('coach')).strip().upper() != 'CPU'
-                                 and (t.get('conf') == LG.get('conference') or (tiered(LG.get('season')) and t.get('conf') in TCONF)) and not t.get('deleted')})
+                                 and (t.get('conf') == LG.get('conference') or t.get('outside') or (tiered(LG.get('season')) and t.get('conf') in TCONF)) and not t.get('deleted')})
               def story_pick_coaches(n, skip=()):
                   # Spread the spotlight: coaches who've been in fewer storylines are much more likely to be picked next.
                   feat = story_state().get('feat') or {}
@@ -2312,7 +2312,7 @@ jobs:
                     for t in SNAPT.values():
                         c = str(t.get('coach') or '').strip()
                         if not c or c.upper() == 'CPU' or t.get('deleted'): continue
-                        cur[f"{c}|{t['id']}"] = {'c': c, 'tid': t['id'], 'name': t.get('name') or tname(t['id']), 'conf': str(t.get('conf') or '')}
+                        cur[f"{c}|{t['id']}"] = {'c': c, 'tid': t['id'], 'name': t.get('name') or tname(t['id']), 'conf': 'Outside the tiers this season' if t.get('outside') else str(t.get('conf') or ''), 'out': bool(t.get('outside'))}
                     if not cur: return
                     tl = st.setdefault('teamsLine', {})
                     prev = tl.get('keys') if tl.get('s') == se else None
@@ -2338,7 +2338,7 @@ jobs:
                         lines.append(f"**{conf}{f' · Tier {t_['t']}' if t_ else ''}**: " + ', '.join(f"{x['c']} ({x['name']})" for x in sorted(by[conf], key=lambda x: x['c'].lower())))
                     for x in added:
                         conf = x['conf']; t_ = TCONF.get(conf)
-                        post(f"👋 Welcome to the OEC, {tagc(x['c'])}! You're coaching **{x['name']}**" + (f" in the {conf}{f' (Tier {t_['t']})' if t_ else ''}" if conf else '') + ". "
+                        post(f"👋 Welcome to the OEC, {tagc(x['c'])}! You're coaching **{x['name']}**" + (" outside the tiers this season (you join Tier 4 next season)" if x.get('out') else f" in the {conf}{f' (Tier {t_['t']})' if t_ else ''}" if conf else '') + ". "
                              f"Start with #rules, agree game times in #scheduling (then post them in Game Times), report your finals in Results, and sign in on the league hub: {link}")
                     post('\n'.join(lines))
                     st['teamsLine'] = {'s': se, 'keys': sorted(cur)}

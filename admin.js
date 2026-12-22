@@ -1,12 +1,12 @@
 import {
   $, $$, esc, D, DEMO, PHASES, loadAll, batch, put, newId, loadBallots, auth, isCommish, watchAuth, refreshProfile,
   team, teamColor, teamColor2, isUserTeam, leagueTeams, played, seasonGames, slug, fmtOdds, fmtLine, weekLabel, lineOf, freshLine,
-  orderGroup, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, potwResult, potwWeek, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
+  orderGroup, canonCoach, divisions, settleOps, grade, profit, wagerLabel, defaultLeague, futuresSnapshot, settleFuturesOps, ensureFutures, boardOps, parlayOps, legsHtml, fmtTime, pollFor, gotwTally, potwResult, potwWeek, projectedAdvance, fmtAdvance, awardGame, coachOf, seasonNum, divOf, oneConference, playbookOf, pbSeason, pbOpen, pbLocked, marginSwing, calib
 , loadAI, aiPublished, aiByCommish, coachesReviewed, aiProvisional, AI, kickoffOf, fmtKick, KICK_WINDOWS, windowTs, kickWindow
 , reliefPatch, winTotalsSnapshot, winsLockedTeam, postEarlyCcg, earlyCcg, raceSim, AWARD_DEFS, tallyAwards, awardGames, awardGameLabel, awardCoaches, sameName, curWeek, wkName, wkShort, wkOf, phaseName, picksOpen, openerId, firstGameOf
 , passStart, recSnapshot, artifactSet, ARTIFACT_TIERS, DEFAULT_ARTIFACTS, artifactPath, ACCOLADES, accVal, accSnapshot
 , tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, draftState, DRAFT_CLOCK, restartSeeds, coachPct, userTeams, watchImports, stableJSON, crewOf, CREW_ROLES, bonusList, TIER_DEFAULT, progById, isConfGame, fbsConf, rivalryOf, rivalryName, savedRival, rvKey, fcsList, fcsId, isFcs, CFP_ROUNDS, RULEBOOK_S5, isUU, settleTierFuturesOps, draftOrderFromSeeds, tierSizes, advanceDue
-} from './core.js?v=192';
+} from './core.js?v=194';
 // Broadcast scouting nudges the ratings a little, so load it before any lines get posted from here.
 loadAI();
 import { lookupColor, lookupAbbr, lookupProgram, programList } from './programs.js?v=5';
@@ -33,13 +33,16 @@ setTimeout(() => { restoreY = 0; }, 8000);   // stop trying to restore the scrol
 const DEFAULT_RULES = ["Cloud dynasty with active rosters and cross-play", "All-American difficulty with custom sliders", "10-minute quarters with 17-second accelerated clock", "League advances every 3 days; 24 hours can be added for user games if needed", "League commissioner is Chunky and league admin is Clay", "All communication happens in the league Discord"];
 const L = () => D.league;
 const SN = y => 'Season ' + seasonNum(y);   // seasons are shown by number, never by year
+// The league's teams plus coaches playing outside the tiers this season (their ratings price their lines too).
+const allCoachTeams = () => [...leagueTeams(), ...(tiered() ? D.teams.filter(t => isUserTeam(t) && !tierOfTeam(t)) : [])];
 const teamOpts = (sel, blank, filter = () => true) => (blank ? `<option value="">${blank === true ? '—' : esc(blank)}</option>` : '') +
   D.teams.filter(filter).slice().sort((a, b) => a.name.localeCompare(b.name)).map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
 // Account team picker: league teams, then any coached team outside the league (or the one this account already has).
 const acctTeamOpts = u => {
   const conf = L().conference, opt = t => `<option value="${esc(t.id)}" ${t.id === u.teamId ? 'selected' : ''}>${esc(t.name)}</option>`, byName = (a, b) => a.name.localeCompare(b.name);
-  const inL = D.teams.filter(t => t.conf === conf).sort(byName), out = D.teams.filter(t => t.conf !== conf && (isUserTeam(t) || t.id === u.teamId)).sort(byName);
-  return `<option value="">Spectator (no team)</option><optgroup label="${esc(conf)}">${inL.map(opt).join('')}</optgroup>${out.length ? `<optgroup label="Outside the ${esc(conf)}">${out.map(opt).join('')}</optgroup>` : ''}`;
+  const tr = tiered(), isIn = t => tr ? !!tierOfTeam(t) : t.conf === conf, lbl = tr ? 'tiers' : conf;
+  const inL = D.teams.filter(isIn).sort(byName), out = D.teams.filter(t => !isIn(t) && (isUserTeam(t) || t.id === u.teamId)).sort(byName);
+  return `<option value="">Spectator (no team)</option><optgroup label="${tr ? 'In the tiers' : esc(conf)}">${inL.map(opt).join('')}</optgroup>${out.length ? `<optgroup label="Outside the ${esc(lbl)}">${out.map(opt).join('')}</optgroup>` : ''}`;
 };
 // Advance clock: the header shows a projected advance 3 days after the last one (+24h when extended).
 const toLocalInput = ts => { const d = new Date(ts - new Date(ts).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
@@ -678,7 +681,7 @@ const views = {
     const lg = L(), done = !!D.history.find(h => h.season === lg.season), next = lg.phase === PHASES.PRE && done ? lg.season + 1 : lg.season;
     // Tiered seasons list only the coaches' teams in the tier conferences; the old MAC teams stay in History.
     const trN = tiered(next) || tiered(lg.season), tO = t => tierOfConf(t.conf)?.t ?? 9;
-    const ts = trN ? D.teams.filter(t => tierOfConf(t.conf)).sort((a, b) => tO(a) - tO(b) || a.name.localeCompare(b.name)) : D.teams.slice().sort((a, b) => (b.conf === lg.conference) - (a.conf === lg.conference) || (a.div || '').localeCompare(b.div || '') || a.name.localeCompare(b.name));
+    const ts = trN ? D.teams.filter(t => tierOfConf(t.conf) || isUserTeam(t) || t._new).sort((a, b) => !!a.outside - !!b.outside || tO(a) - tO(b) || a.name.localeCompare(b.name)) : D.teams.slice().sort((a, b) => (b.conf === lg.conference) - (a.conf === lg.conference) || (a.div || '').localeCompare(b.div || '') || a.name.localeCompare(b.name));
     const sg = D.games.filter(g => g.season === next).sort((a, b) => a.week - b.week);
     return `${renamedCard()}${promoCard(lg)}${lg.phase !== PHASES.PRE ? `<div class="notice">${SN(lg.season)} is in progress (${esc(weekLabel())}). Team rating edits apply right away; only publish a new season once this one is finalized.</div>` : ''}
       <div class="card"><h2>Preseason Setup</h2><div class="row"><div><label>Season number</label><input id="psSeason" type="number" value="${seasonNum(next)}" style="width:100px"></div>
@@ -686,7 +689,7 @@ const views = {
         ${trN ? `<input type="hidden" id="psConf" value="${esc(lg.conference)}"><div><label>Conferences</label><div class="small" style="padding-top:8px">${tierCfg().map(x => `T${x.t} ${esc(x.conf)}`).join(' · ')}</div></div>` : `<div><label>League conference</label><input id="psConf" value="${esc(lg.conference)}" style="width:120px"></div>`}
         <div ${trN ? 'hidden' : ''}><label>Conference format</label><select id="psFormat"><option value="div" ${oneConference(lg.season) ? '' : 'selected'}>Divisions (each team's Div)</option><option value="one" ${oneConference(lg.season) ? 'selected' : ''}>One conference, no divisions</option></select></div></div>
         ${trN ? '<p class="muted small" style="margin:8px 0 0">Tiered conferences: each coach\'s team plays in its tier\'s conference (the Conf column below). The top two teams in each conference play its title game.</p>' : ''}<p class="muted small" style="margin:8px 0 0" ${trN ? 'hidden' : ''}>Set every season. <b>One conference:</b> one standings table, one race, and the top two teams play for the title. <b>Divisions:</b> uses the Div column below; division winners meet in the title game. Past seasons keep the format they were played in.</p></div>
-      <details class="card" data-keepopen="psTeams" ${kOpen('psTeams', lg.phase === PHASES.PRE)}><summary><b>Teams, coaches & ratings</b> <span class="muted small">(${trN ? `${ts.length} coaches' teams in the four tier conferences` : `${ts.filter(t => t.conf === lg.conference).length} in the ${esc(lg.conference)} · ${ts.length} total`})</span></summary><p class="muted small">Every user team belongs in the league conference (${esc(lg.conference)}). Add any non-conference opponents as "Non-Conf" so they can be scheduled. OVR/OFF/DEF drive the odds. Division is optional (e.g. East/West).</p>
+      <details class="card" data-keepopen="psTeams" ${kOpen('psTeams', lg.phase === PHASES.PRE)}><summary><b>Teams, coaches & ratings</b> <span class="muted small">(${trN ? `${ts.filter(t => tierOfTeam(t)).length} coaches in the tiers${ts.some(t => isUserTeam(t) && !tierOfTeam(t)) ? ` · ${ts.filter(t => isUserTeam(t) && !tierOfTeam(t)).length} outside` : ''}` : `${ts.filter(t => t.conf === lg.conference).length} in the ${esc(lg.conference)} · ${ts.length} total`})</span></summary><p class="muted small">${trN ? "Each coach's team belongs in his tier's conference. Tick Outside for a coach playing this season outside the tiers." : `Every user team belongs in the league conference (${esc(lg.conference)}).`} Add any non-conference opponents as "Non-Conf" so they can be scheduled. OVR/OFF/DEF drive the odds. Division is optional (e.g. East/West).</p>
         <div class="tablewrap"><table id="teamTbl" class="stack-sm"><tr><th>Team</th><th>Abbr</th><th>Conf</th><th>Div</th><th>Coach</th><th>Account</th><th>Colors</th><th>OVR</th><th>OFF</th><th>DEF</th><th></th></tr>
         ${ts.map(t => teamRow(t)).join('')}</table></div>
         <div class="row" style="margin-top:10px">${programSelect('id="newTeam" style="max-width:190px"', '', usedNames())}<button class="ghost sm" data-act="addTeam">+ Add team</button><button data-act="saveTeams">Save teams</button><button class="ghost sm" data-act="seedRatings">Apply ratings from league-data.json</button></div></details>
@@ -723,7 +726,7 @@ const views = {
     return views.coaches() + views.ratings() + views.stadiums() + views.fcs() + views.playbooks() + `<details class="card" data-keepopen="top25" ${kOpen('top25')}><summary><b>Fix this week's Top 25</b> <span class="muted small">(normally set during the weekly advance)</span></summary>${views.top25()}</details>`;
   },
   ratings() {
-    const ts = leagueTeams().slice().sort((a, b) => a.name.localeCompare(b.name));
+    const ts = allCoachTeams().slice().sort((a, b) => a.name.localeCompare(b.name));
     return `<details class="card" data-keepopen="ratings" ${kOpen('ratings')}><summary><b>Team Ratings</b> <span class="muted small">(OVR / OFF / DEF for ${ts.length} teams)</span></summary><p class="muted small">Update OVR / OFF / DEF whenever rosters change. Saving re-posts this week's lines and updates odds and power rankings right away. Wagers already placed keep their line.</p>
       ${ts.map(t => `<div class="row" data-rate="${esc(t.id)}" style="padding:8px 0;border-bottom:1px solid var(--line)">
         <div style="flex:1 1 100%"><i class="sw" style="background:${esc(teamColor(t))};margin-right:6px"></i><b>${esc(t.name)}</b> <span class="muted small">${esc(t.coach || 'CPU')}</span></div>
@@ -777,6 +780,12 @@ const views = {
       ${us.length ? `<div class="acctlist"><div class="acchd"><span>Name</span><span>Team</span><span>Role</span></div>${us.map(u => `<div class="acctrow" data-user="${esc(u.id)}"><input data-k="name" value="${esc(u.name)}" aria-label="Name">
         <select data-k="teamId" aria-label="Team">${acctTeamOpts(u)}</select><select data-k="role" aria-label="Role"><option value="coach" ${u.role !== 'commish' ? 'selected' : ''}>Coach</option><option value="commish" ${u.role === 'commish' ? 'selected' : ''}>Commish</option></select></div>`).join('')}</div>
         <div style="margin-top:10px"><button data-act="saveUsers">Save accounts</button></div>` : '<p class="muted">No one has signed up yet.</p>'}</details>
+      ${us.length && tiered(L().season) ? `<details class="card" data-keepopen="outside" ${kOpen('outside')}><summary><b>Add a coach from outside the tiers</b> <span class="muted small">(joins mid-season, or plays a season outside the league)</span></summary>
+        <p class="muted small">His team plays this season outside the tiers: he can bet, vote, get lines on games against coaches and show on the betting leaderboard, but he isn't in the standings, titles, odds, power rankings or promotion and relegation. Next season he joins the ${esc(tierCfg()[tierCfg().length - 1].conf)} through New Season → Promotion, relegation & tier sizes.${D.teams.filter(t => isUserTeam(t) && t.outside).length ? ` Outside now: ${D.teams.filter(t => isUserTeam(t) && t.outside).map(t => `${esc(t.coach)} (${esc(t.name)})`).join(', ')}.` : ''}</p>
+        <div class="row"><div><label>Their team</label>${programSelect('id="ocTeam" style="width:180px"', '', new Set(D.teams.filter(t => isUserTeam(t)).map(t => t.name.toLowerCase())))}</div>
+          <div><label>Abbreviation</label><input id="ocAbbr" placeholder="ORST" maxlength="5" style="width:90px"></div>
+          <div><label>Account</label><select id="ocUser"><option value="">Pick an account</option>${us.slice().sort((a, b) => !!a.teamId - !!b.teamId).map(u => `<option value="${esc(u.id)}">${esc(u.name || '(no name)')}${u.teamId ? ' · ' + esc(team(u.teamId).name) : ' · spectator'}</option>`).join('')}</select></div>
+          <button data-act="addOutside">Add team &amp; link</button></div></details>` : ''}
       ${us.length && !tiered(L().season) ? `<details class="card" data-keepopen="outside" ${kOpen('outside')}><summary><b>Add a coach from outside the ${esc(L().conference)}</b> <span class="muted small">(mid-season joiner)</span></summary>
         <p class="muted small">For a coach who joined mid-season and plays outside the ${esc(L().conference)} this year. Their team is added as non-conference, so they can bet, vote and show on the betting leaderboard, but they won't appear in the standings, odds or power rankings. When they join the ${esc(L().conference)}, open the New Season tab, change the team's Conf to ${esc(L().conference)}, pick a division and save.</p>
         <div class="row"><div><label>Their team</label>${programSelect('id="ocTeam" style="width:180px"', '', new Set(D.teams.filter(t => t.conf === L().conference).map(t => t.name.toLowerCase())))}</div>
@@ -958,7 +967,7 @@ const usedNames = () => new Set(D.teams.map(t => t.name.toLowerCase()));
 function teamRow(t) {
   const lg = L();
   return `<tr data-team="${esc(t.id)}"><td data-l="Team">${programSelect('data-k="name" style="width:160px"', t.name, usedNames())}</td><td data-l="Abbr"><input data-k="abbr" value="${esc(t.abbr || '')}" style="width:70px"></td>
-    <td data-l="Conf"><select data-k="conf">${lg.tiers && t.conf !== lg.conference ? '' : `<option value="__league" ${t.conf === lg.conference ? 'selected' : ''}>${esc(lg.conference)}</option>`}${lg.tiers ? tierCfg().map(x => `<option value="${esc(x.conf)}" ${t.conf === x.conf ? 'selected' : ''}>${esc(x.conf)} (Tier ${x.t})</option>`).join('') : ''}<option value="Non-Conf" ${t.conf !== lg.conference && !tierOfConf(t.conf) ? 'selected' : ''}>Non-Conf</option></select></td>
+    <td data-l="Conf"><select data-k="conf">${lg.tiers && t.conf !== lg.conference ? '' : `<option value="__league" ${t.conf === lg.conference ? 'selected' : ''}>${esc(lg.conference)}</option>`}${lg.tiers ? tierCfg().map(x => `<option value="${esc(x.conf)}" ${t.conf === x.conf ? 'selected' : ''}>${esc(x.conf)} (Tier ${x.t})</option>`).join('') : ''}${lg.tiers && t.conf && t.conf !== lg.conference && t.conf !== 'Non-Conf' && !tierOfConf(t.conf) ? `<option selected>${esc(t.conf)}</option>` : ''}<option value="Non-Conf" ${t.conf === 'Non-Conf' || !t.conf || (!lg.tiers && t.conf !== lg.conference) ? 'selected' : ''}>Non-Conf</option></select>${lg.tiers ? `<label class="row small" style="margin:4px 0 0;gap:6px"><input type="checkbox" data-k="outside" ${t.outside ? 'checked' : ''} style="width:auto"> Outside</label>` : ''}</td>
     <td data-l="Div"><input data-k="div" value="${esc(t.div || '')}" style="width:70px"></td><td data-l="Coach"><input data-k="coach" value="${esc(t.coach || '')}" placeholder="CPU" style="width:110px"></td>
     <td data-l="Account"><select data-k="uid"><option value="">—</option>${D.users.map(u => `<option value="${esc(u.id)}" ${u.id === t.uid ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></td>
     <td data-l="Colors"><input data-k="color" type="color" value="${esc(teamColor(t))}" style="width:46px;padding:2px" title="Main color"><input data-k="color2" type="color" value="${esc(teamColor2(t))}" style="width:46px;padding:2px;margin-left:4px" title="Second color (lettering and stripe)"></td>
@@ -1279,7 +1288,7 @@ const ACT = {
       // This season's lineup (team → tier conference), kept for History before promotion and job changes move teams.
       H.confs = Object.fromEntries(leagueTeams(s).map(t => [t.id, t.conf]));
       H.tierChamps = oc.tiers.map(x => ({ t: x.t, conf: x.conf, team: x.teamId, coach: x.coach, how: x.how, confWon: !!x.confWon }));
-      H.moves = tierZones(s).map(x => ({ t: x.t, conf: x.conf, up: x.up ? team(x.up).coach : '', down: x.down ? team(x.down).coach : '', upTeam: x.up || '', downTeam: x.down || '' }));
+      H.moves = tierZones(s).map(x => ({ t: x.t, conf: x.conf, up: x.up ? team(x.up).coach : '', down: x.down ? team(x.down).coach : '', upTeam: x.up || '', downTeam: x.down || '', coaches: x.ids.map(id => team(id).coach) }));   // coaches: the tier's final order, for evening out tier sizes
     }
     if (!confirm(`Finalize ${SN(s)}? This closes awards voting, writes ${SN(s)} to History (${aw.length} award${aw.length === 1 ? '' : 's'}) and moves the league to the Postseason.`)) return;
     await put('history', String(s), H, false); queueAccSnap();
@@ -1294,7 +1303,7 @@ const ACT = {
     if (name === '__other') name = (prompt('Team name') || '').trim();
     if (!name) return alert('Pick a school first.');
     let id = slug(name); if (D.teams.find(t => t.id === id)) return alert('That team already exists.');
-    D.teams.push({ id, name, abbr: lookupAbbr(name) || name.replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase(), conf: L().conference, div: '', coach: '', uid: '', color: lookupColor(name) || '#777777', ovr: 75, off: 75, def: 75, _new: true });
+    D.teams.push({ id, name, abbr: lookupAbbr(name) || name.replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase(), conf: L().tiers ? fbsConf(id) || 'Non-Conf' : L().conference, ...(L().tiers ? { outside: true } : {}), div: '', coach: '', uid: '', color: lookupColor(name) || '#777777', ovr: 75, off: 75, def: 75, _new: true });
     render();
   },
 
@@ -1314,12 +1323,15 @@ const ACT = {
       if (!data.name) return alert('Every team needs a name.');
       const orig = progOfId(id);
       if (orig && data.name !== orig.name && hasPast(id) && !confirm(`Rename ${orig.name} to ${data.name}?\n\nThis renames the team in every past season too, so ${orig.name}'s history would show as ${data.name}.\n\nMoving a coach to a new school? Tap Cancel, put ${orig.name}'s name back, and add ${data.name} as its own team.`)) return;
-      const old = D.teams.find(x => x.id === id); if (old && old.pb) data.pb = old.pb;   // keep playbook history
-      ops.push({ op: 'set', col: 'teams', id, data, merge: false });
+      const ob = tr.querySelector('[data-k="outside"]'); if (ob) data.outside = ob.checked;
+      // Merged into the team's doc: its roster, top players, playbooks and nicknames stay as they are.
+      ops.push({ op: 'set', col: 'teams', id, data });
       if (uid) userOps[uid] = id;
     }
-    D.users.forEach(u => { const want = userOps[u.id] || ''; if ((u.teamId || '') !== want) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId: want } }); });
-    await batch(ops);
+    // An account linked to a team that isn't in this table keeps its team.
+    const shown = new Set($$('[data-team]').map(tr => tr.dataset.team));
+    D.users.forEach(u => { if (!userOps[u.id] && u.teamId && !shown.has(u.teamId)) return; const want = userOps[u.id] || ''; if ((u.teamId || '') !== want) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId: want } }); });
+    await batch(ops); dropTeamEdits();
     if (conf !== L().conference) await put('meta', 'league', { conference: conf });
     D.teams.forEach(t => delete t._new); await loadAll(); refreshProfile(); await refreshBooks(); flash('Teams saved. Books re-priced.');
   },
@@ -1464,12 +1476,14 @@ const ACT = {
     if (name === '__other') name = (prompt('Their team name') || '').trim();
     if (!name) return alert('Enter their team name (e.g. Oregon State).');
     if (!u) return alert('Pick the account to link.');
-    const ex = findTeam(name);
-    if (ex && ex.conf === L().conference) return alert(`${ex.name} is already a ${L().conference} team. Link it in the table above instead.`);
+    const ex = findTeam(name), tr = tiered(L().season);
+    if (tr && ex && isUserTeam(ex)) return alert(`${ex.name} already has a coach (${ex.coach}).`);
+    if (!tr && ex && ex.conf === L().conference) return alert(`${ex.name} is already a ${L().conference} team. Link it in the table above instead.`);
     const id = ex ? ex.id : slug(name), abbr = ($('#ocAbbr').value.trim() || (ex && ex.abbr) || lookupAbbr(name) || name.replace(/[^A-Za-z]/g, '').slice(0, 4)).toUpperCase();
     const ops = [];
-    if (ex) ops.push({ op: 'set', col: 'teams', id, data: { abbr, coach: u.name || '', uid } });
-    else ops.push({ op: 'set', col: 'teams', id, data: { name, abbr, conf: 'Non-Conf', div: '', coach: u.name || '', uid, color: lookupColor(name) || '#777777', ovr: null, off: null, def: null }, merge: false });
+    // Tiered seasons: the team keeps its real conference (even a tier conference) and is marked outside the tiers.
+    if (ex) ops.push({ op: 'set', col: 'teams', id, data: { abbr, coach: u.name || '', uid, ...(tr ? { outside: true, conf: ex.conf || fbsConf(id) || 'Non-Conf' } : {}) } });
+    else ops.push({ op: 'set', col: 'teams', id, data: { name, abbr, conf: (tr && fbsConf(id)) || 'Non-Conf', div: '', coach: u.name || '', uid, color: lookupColor(name) || '#777777', ovr: null, off: null, def: null, ...(tr ? { outside: true } : {}) }, merge: false });
     if (u.teamId && u.teamId !== id && team(u.teamId).uid === uid) ops.push({ op: 'set', col: 'teams', id: u.teamId, data: { uid: '' } });
     ops.push({ op: 'set', col: 'users', id: uid, data: { teamId: id } });
     await batch(ops); await loadAll(); refreshProfile();
@@ -1706,13 +1720,19 @@ const ACT = {
 };
 
 /* ---------- shell ---------- */
-// Keep unsaved form edits when the panel re-renders.
+// Keep unsaved form edits when the panel re-renders. Only fields someone actually changed are kept (teamEdits: team id →
+// { field: value }), so a redraw never puts old values back over a change made elsewhere: promotion, a job change,
+// an import or another commissioner.
+const teamEdits = {};
+const fieldVal = el => el.type === 'checkbox' ? el.checked : el.value;
+const stampTeams = (rows = $$('[data-team]')) => rows.forEach(tr => tr.querySelectorAll('[data-k]').forEach(el => { el._was = fieldVal(el); }));
+const collectEdits = () => $$('[data-team]').forEach(tr => tr.querySelectorAll('[data-k]').forEach(el => { if (fieldVal(el) !== el._was) { (teamEdits[tr.dataset.team] ||= {})[el.dataset.k] = fieldVal(el); el._was = fieldVal(el); } }));
+// Forget edits that were just saved (no arguments), or the fields an action has just set for these teams.
+function dropTeamEdits(ids, keys) { collectEdits(); (ids || Object.keys(teamEdits)).forEach(id => { if (!teamEdits[id]) return; if (keys) keys.forEach(k => delete teamEdits[id][k]); else delete teamEdits[id]; }); }
 function syncTeams() {
-  $$('[data-team]').forEach(tr => {
-    const t = D.teams.find(x => x.id === tr.dataset.team); if (!t) return;
-    const v = k => tr.querySelector(`[data-k="${k}"]`).value;
-    Object.assign(t, { name: v('name'), abbr: v('abbr'), conf: v('conf') === '__league' ? L().conference : v('conf'), div: v('div'), coach: v('coach'), uid: v('uid'), color: v('color'), color2: v('color2'), ovr: +v('ovr') || null, off: +v('off') || null, def: +v('def') || null });
-  });
+  collectEdits();
+  Object.entries(teamEdits).forEach(([id, e]) => { const t = D.teams.find(x => x.id === id); if (!t) return;
+    Object.entries(e).forEach(([k, v]) => { t[k] = k === 'conf' && v === '__league' ? L().conference : ['ovr', 'off', 'def'].includes(k) ? +v || null : v; }); });
 }
 // The New Season form takes a season number; seasons are stored by key (first season + number - 1).
 const psKey = () => (L().firstSeason || 2026) + (+$('#psSeason').value) - 1;
@@ -1810,9 +1830,7 @@ function restartStepBody(k) {
   if (k === 'realign') return `<label class="row" style="margin:0"><input type="checkbox" data-act="rsCheck" data-k="realign" ${(R.checks || {}).realign ? 'checked' : ''} style="width:auto"> Done in the game</label>
     ${(() => { const ts = rsTeams(); return tierCfg().map(x => `<p class="small"><span class="crt-t t${x.t}">T${x.t}</span> <b>${esc(x.conf)}</b>: ${ts.filter(t => t.conf === x.conf).map(t => esc(t.name)).join(', ') || '<span class="muted">teams come from the draft</span>'}</p>`).join(''); })()}
     <p class="small muted">Check afterwards that every P4 conference has 9 teams and 8 conference games, and sim one week into the next season to be sure the schedules hold.</p>
-    <details class="fold-sec" style="margin-top:10px" ${L().fbs ? '' : 'open'}><summary><b>Every team's conference</b> <span class="muted small">${L().fbs ? `saved for ${esc(SN(L().fbs.season))} ✓` : 'not saved yet'}</span></summary>
-      <p class="small muted" style="margin:0 0 6px">One conference per line, as it is in the game after realignment: <code>ACC: Georgia Tech, Michigan, …</code>. The site uses it to mark coach vs CPU conference games on the schedules and to show each CPU team's conference.</p>
-      <textarea id="fbsText" rows="10" style="width:100%">${esc(fbsText())}</textarea><button class="gold" data-act="fbsSave" style="margin-top:6px">Check and save the conferences</button></details>`;
+    ${fbsEditor(!L().fbs)}`;
   if (k === 'apply') {
     const ds = draftState(), ok = ds && ds.done;
     return `<p class="small">${ok ? `${ds.made.length} drafted teams are ready to apply.` : 'Finish the draft first.'} Old teams keep their history; their coach is cleared so they show as CPU teams.</p><button data-act="rsApply" ${ok ? '' : 'disabled'}>Apply teams & turn on tiers</button>`;
@@ -2006,29 +2024,74 @@ function tieredPostView() {
       <div class="card"><label>Season notes for History (optional)</label><textarea id="sNotes" rows="2"></textarea></div>
       ${deskBlock()}<div class="card"><button data-act="finalize">Finalize ${SN(s)} & update History</button></div></details>`;
 }
-// New season, tiered: apply last season's promotion and relegation in one tap (the top finisher in each tier swaps
-// conferences with the last-place coach of the tier above), and move a coach who took another job. Both only change
-// the site: make the same moves at the game's realignment stage.
-function promoMoves(lg = L()) {
+// Next season's tiers, worked out from the season just finalized:
+//   1. promotion & relegation from the final standings (each Tier Champion up, each last place down);
+//   2. coaches who played outside the tiers (mid-season joiners) join the bottom tier;
+//   3. the tiers are evened out (tierSizes: extra spots go to the lowest tiers). A short tier takes the best finisher
+//      left in the tier below (its runner-up, since the champion already moved up); a crowded tier sends its last
+//      finisher left down. This runs from Tier 1 down. A coach who already moved this offseason doesn't move again.
+// Coaches who changed jobs count under their new team. Everything only changes the site: make the same moves at the
+// game's realignment stage.
+// Once the moves are applied, promotion isn't run again: a coach added later in the offseason still joins and evens out.
+const joinSkip = lg => ST.joinSkip || lg.promoSkip || [];
+function tierPlan(lg = L(), skip = new Set(joinSkip(lg))) {
   const prev = D.history.find(h => h.season === lg.season && tiered(h.season)); if (!prev || !Array.isArray(prev.moves)) return null;
-  const L0 = tierCfg(), out = [];
-  prev.moves.forEach(m => { const i = L0.findIndex(x => x.conf === m.conf);
-    if (m.upTeam && i > 0) out.push({ team: m.upTeam, coach: m.up, from: m.conf, to: L0[i - 1].conf, dir: 'up' });
-    if (m.downTeam && i >= 0 && i < L0.length - 1) out.push({ team: m.downTeam, coach: m.down, from: m.conf, to: L0[i + 1].conf, dir: 'down' }); });
-  return { season: prev.season, moves: out };
+  const T = tierCfg(), k = T.length, ci = c => canonCoach(c || '').toLowerCase();
+  // Last season's finish in each tier, best first, by coach (saved at finalize; worked out again for older seasons).
+  const fin = T.map(x => { const m = prev.moves.find(q => q.conf === x.conf) || {};
+    return (m.coaches && m.coaches.length ? m.coaches : orderGroup(leagueTeams(prev.season).filter(t => t.conf === x.conf).map(t => t.id), prev.season).map(id => team(id).coach)).map(ci); });
+  const lineup = T.map(x => D.teams.filter(t => isUserTeam(t) && !t.outside && t.conf === x.conf).map(t => t.id)), at = {};
+  lineup.forEach((ids, t) => ids.forEach(id => { at[id] = t; }));
+  const rank = id => { const t = at[id], i = t == null ? -1 : fin[t].indexOf(ci(team(id).coach)); return i < 0 ? 999 : i; };
+  const moves = [], moved = new Set();
+  const move = (id, from, to, why) => { if (from >= 0) lineup[from] = lineup[from].filter(x => x !== id); lineup[to].push(id); at[id] = to; if (why !== 'join') moved.add(id);
+    moves.push({ team: id, coach: team(id).coach, from: from >= 0 ? T[from].conf : (team(id).conf || 'outside the tiers'), to: T[to].conf, dir: why === 'join' ? 'join' : to < from ? 'up' : 'down', why }); };
+  // 1. Promotion & relegation.
+  const applied = lg.promoApplied === prev.season, pr = [];
+  if (applied) (lg.promoMoved || []).forEach(id => moved.add(id));
+  else prev.moves.forEach(m => { const i = T.findIndex(x => x.conf === m.conf); if (i < 0) return;
+    const find = (tid, c) => { const t = D.teams.find(x => x.id === tid && isUserTeam(x) && ci(x.coach) === ci(c)) || D.teams.find(x => isUserTeam(x) && !x.outside && ci(x.coach) === ci(c) && tierOfConf(x.conf)); return t && at[t.id] === i ? t.id : null; };
+    const up = m.up && i > 0 ? find(m.upTeam, m.up) : null, dn = m.down && i < k - 1 ? find(m.downTeam, m.down) : null;
+    if (up) pr.push([up, i, i - 1, 'promo']); if (dn) pr.push([dn, i, i + 1, 'promo']); });
+  pr.forEach(a => move(...a));
+  // 2. Coaches from outside the tiers join the bottom tier (unless the commissioner unticked them).
+  const outside = D.teams.filter(t => isUserTeam(t) && (t.outside || !tierOfConf(t.conf)));
+  outside.filter(t => !skip.has(t.id)).forEach(t => move(t.id, -1, k - 1, 'join'));
+  // 3. Even out the sizes.
+  const total = lineup.reduce((a, x) => a + x.length, 0), sizes = tierSizes(total, k);
+  for (let t = 0; t < k - 1; t++) {
+    while (lineup[t].length < sizes[t]) { const c = lineup[t + 1].filter(id => !moved.has(id)).sort((a, b) => rank(a) - rank(b))[0]; if (!c) break; move(c, t + 1, t, 'size'); }
+    while (lineup[t].length > sizes[t]) { const c = lineup[t].filter(id => !moved.has(id)).sort((a, b) => rank(b) - rank(a))[0]; if (!c) break; move(c, t, t + 1, 'size'); }
+  }
+  // The site's saved lineup after these moves: a P4 conference keeps 9 teams in the game, so one that gains a coach
+  // sends a CPU team out (and one that loses a coach takes one in).
+  const F = fbsWith(moves.map(m => [m.team, m.to])), off = F ? T.map(x => ({ conf: x.conf, n: (F.confs[x.conf] || []).length })).filter(x => x.n !== 9) : [];
+  return { season: prev.season, moves, sizes, total, outside, applied, off };
 }
+// Every FBS team's conference as it is in the game (Restart and New Season share it).
+const fbsEditor = (open = false) => `<details class="fold-sec" style="margin-top:10px" ${open ? 'open' : ''}><summary><b>Every team's conference</b> <span class="muted small">${L().fbs ? `saved for ${esc(SN(L().fbs.season))} ✓` : 'not saved yet'}</span></summary>
+      <p class="small muted" style="margin:0 0 6px">One conference per line, as it is in the game after realignment: <code>ACC: Georgia Tech, Michigan, …</code>. The site uses it to mark coach vs CPU conference games on the schedules and to show each CPU team's conference.</p>
+      <textarea id="fbsText" rows="10" style="width:100%">${esc(fbsText())}</textarea><button class="gold" data-act="fbsSave" style="margin-top:6px">Check and save the conferences</button></details>`;
 function promoCard(lg) {
   if (!lg.tiers || lg.phase !== PHASES.PRE) return '';
-  const pm = promoMoves(lg), done = pm && (lg.promoApplied === pm.season);
+  const pm = tierPlan(lg), T = tierCfg(), last = T[T.length - 1].conf, skip = joinSkip(lg);
   const coachOpts = userTeams().slice().sort((a, b) => a.coach.localeCompare(b.coach)).map(t => `<option value="${esc(t.id)}">${esc(t.coach)} (${esc(t.name)})</option>`).join('');
-  return `<div class="card"><h2>Promotion, relegation & job changes</h2>
-    ${!pm ? '<p class="muted small">Finalize the season first: the moves come from its final standings.</p>' : !pm.moves.length ? '<p class="muted small">No moves from last season.</p>' : `
-    <p class="muted small" style="margin-top:0">From ${SN(pm.season)}'s final standings. Make the same moves at the game's realignment stage.</p>
-    <ul class="small">${pm.moves.map(m => `<li>${m.dir === 'up' ? '▲' : '▼'} <b>${esc(m.coach)}</b> (${esc(team(m.team).name)}): ${esc(m.from)} → ${esc(m.to)}</li>`).join('')}</ul>
-    ${done ? '<p class="small">✓ Applied.</p>' : '<button class="gold" data-act="applyPromo">Apply promotion & relegation</button>'}`}
+  const why = m => m.why === 'join' ? 'new coach' : m.why === 'promo' ? (m.dir === 'up' ? 'Tier Champion' : 'last place') : m.dir === 'up' ? `next best finisher, fills the open ${esc(m.to)} spot` : `last finisher left, the ${esc(m.from)} has one too many`;
+  const icon = m => m.dir === 'join' ? '➕' : m.dir === 'up' ? '▲' : '▼';
+  const list = ms => ms.length ? `<ul class="small">${ms.map(m => `<li>${icon(m)} <b>${esc(m.coach)}</b> (${esc(team(m.team).name)}): ${esc(m.from)} → ${esc(m.to)} <span class="muted">· ${why(m)}</span></li>`).join('')}</ul>` : '';
+  const cpuNote = !pm || !pm.off.length ? '' : `<p class="small">Each tier conference has 9 teams in the game. ${pm.applied && !pm.moves.length ? 'Right now' : 'After these moves'}: ${pm.off.map(x => `the ${esc(x.conf)} has <b>${x.n}</b>, so move ${Math.abs(x.n - 9)} CPU team${Math.abs(x.n - 9) === 1 ? '' : 's'} ${x.n > 9 ? 'out' : 'in'}`).join('; ')}. Then match it under Every team's conference below.</p>`;
+  return `<div class="card"><h2>Promotion, relegation & tier sizes</h2>
+    ${!pm ? '<p class="muted small">Finalize the season first: the moves come from its final standings.</p>' : `
+    <p class="muted small" style="margin-top:0">${pm.applied ? 'Promotion and relegation are applied. A coach added since then joins here.' : `From ${SN(pm.season)}'s final standings: promotion and relegation first, then new coaches join the ${esc(last)}, then the tiers are evened out. Make the same moves at the game's realignment stage.`}</p>
+    ${pm.outside.length ? `<p class="small" style="margin-bottom:4px"><b>Joining the tiers from outside</b> <span class="muted">(untick anyone who isn't joining yet)</span></p>${pm.outside.map(t => `<label class="story-chk"><input type="checkbox" data-joinskip="${esc(t.id)}" ${skip.includes(t.id) ? '' : 'checked'}> ${esc(t.coach)} (${esc(t.name)})</label>`).join('')}` : '<p class="small muted">New coach joining? Add him first under Teams & Coaches → Add a coach from outside the tiers.</p>'}
+    <p class="small" style="margin:10px 0 4px"><b>${pm.total} coaches: ${pm.sizes.map((n, i) => `${esc(T[i].conf)} ${n}`).join(' · ')}</b></p>
+    ${list(pm.moves)}${cpuNote}
+    ${pm.moves.length ? '<button class="gold" data-act="applyPromo">Apply these moves</button>' : pm.applied ? '<p class="small">✓ Applied. Standings and schedules use the new conferences.</p>' : '<p class="muted small">No moves.</p>'}`}
     <h3>A coach took another job</h3><p class="muted small" style="margin-top:0">His new team takes his old team's place in his conference; the old team goes back to the CPU.</p>
-    <div class="row"><select id="jobFrom"><option value="">Coach…</option>${coachOpts}</select>${programSelect('id="jobTo" style="max-width:190px"', '')}<button class="ghost" data-act="jobChange">Move coach</button></div></div>`;
+    <div class="row"><select id="jobFrom"><option value="">Coach…</option>${coachOpts}</select>${programSelect('id="jobTo" style="max-width:190px"', '')}<button class="ghost" data-act="jobChange">Move coach</button></div>
+    ${pm ? fbsEditor() : ''}</div>`;
 }
+document.addEventListener('change', e => { const b = e.target.closest && e.target.closest('[data-joinskip]'); if (!b) return; const id = b.dataset.joinskip, s = new Set(joinSkip(L())); b.checked ? s.delete(id) : s.add(id); ST.joinSkip = [...s]; render(); });
 const drNight = () => ({ on: !!$('#drNightOn')?.checked, from: $('#drNightFrom')?.value || '00:00', to: $('#drNightTo')?.value || '09:00' });
 // A drafted coach with an account is linked to his team right away (the bot does the same for picks it records).
 async function linkPick(coach, teamId) {
@@ -2039,11 +2102,13 @@ async function linkPick(coach, teamId) {
 }
 Object.assign(ACT, {
   async applyPromo() {
-    const lg = L(), pm = promoMoves(lg); if (!pm || !pm.moves.length || lg.promoApplied === pm.season) return;
-    if (!confirm(`Move ${pm.moves.length} coaches between conferences?\n` + pm.moves.map(m => `${m.coach}: ${m.from} → ${m.to}`).join('\n'))) return;
-    const fb = fbsWith(pm.moves.map(m => [m.team, m.to]));
-    await batch([...pm.moves.map(m => ({ op: 'set', col: 'teams', id: m.team, data: { conf: m.to } })), { op: 'set', col: 'meta', id: 'league', data: { promoApplied: pm.season, ...(fb ? { fbs: fb } : {}) } }]);
-    flash('Promotion and relegation applied. Standings and schedules use the new conferences.');
+    const lg = L(), pm = tierPlan(lg); if (!pm || !pm.moves.length) return;
+    if (!confirm(`Move ${pm.moves.length} coach${pm.moves.length === 1 ? '' : 'es'}? Next season's tiers: ${pm.sizes.join('-')}.\n` + pm.moves.map(m => `${m.coach}: ${m.from} → ${m.to}`).join('\n'))) return;
+    // One final conference per team, whatever steps got it there.
+    const to = {}; pm.moves.forEach(m => { to[m.team] = m.to; }); const ids = Object.keys(to), fb = fbsWith(Object.entries(to));
+    const movedNow = [...new Set([...(pm.applied ? lg.promoMoved || [] : []), ...pm.moves.filter(m => m.why !== 'join').map(m => m.team)])];
+    await batch([...ids.map(id => ({ op: 'set', col: 'teams', id, data: { conf: to[id], outside: false } })), { op: 'set', col: 'meta', id: 'league', data: { promoApplied: pm.season, promoMoved: movedNow, promoSkip: joinSkip(lg).filter(id => !to[id]), ...(fb ? { fbs: fb } : {}) } }]);
+    dropTeamEdits(ids, ['conf', 'outside']); ST.joinSkip = null; flash(`Moves applied. Next season's tiers are ${pm.sizes.join('-')}.`);
   },
   async jobChange() {
     const from = $('#jobFrom').value, toName = $('#jobTo').value, to = toName ? slug(toName) : '', old = team(from); if (!from || !to) return flash('Pick the coach and his new team.');
@@ -2051,11 +2116,11 @@ Object.assign(ACT, {
     if (ex && isUserTeam(ex)) return flash(`${ex.name} already has a coach (${ex.coach}).`);
     const pr = progById(to) || {}, u = D.users.find(x => x.teamId === from || String(x.name).toLowerCase() === String(old.coach).toLowerCase());
     if (!confirm(`${old.coach} leaves ${old.name} for ${ex ? ex.name : toName} and keeps his spot in the ${old.conf}?`)) return;
-    const ops = [{ op: 'set', col: 'teams', id: to, data: { ...(ex ? {} : { name: toName, abbr: lookupAbbr(toName) || pr.abbr || '', color: lookupColor(toName) || '#777777', ovr: null, off: null, def: null, div: '' }), conf: old.conf, coach: old.coach, uid: old.uid || (u ? u.id : '') } },
+    const ops = [{ op: 'set', col: 'teams', id: to, data: { ...(ex ? {} : { name: toName, abbr: lookupAbbr(toName) || pr.abbr || '', color: lookupColor(toName) || '#777777', ovr: null, off: null, def: null, div: '' }), conf: old.conf, outside: false, coach: old.coach, uid: old.uid || (u ? u.id : '') } },
       { op: 'set', col: 'teams', id: from, data: { coach: '', uid: '', conf: '' } }];
     { const fb = fbsWith([[to, old.conf], [from, fbsConf(to)]]); if (fb) ops.push({ op: 'set', col: 'meta', id: 'league', data: { fbs: fb } }); }   // the two schools trade places
     if (u) ops.push({ op: 'set', col: 'users', id: u.id, data: { teamId: to } });
-    await batch(ops); flash(`${old.coach} moved to ${ex ? ex.name : toName}. Update the new team's ratings and playbooks below.`);
+    await batch(ops); dropTeamEdits([from, to], ['conf', 'outside', 'coach', 'uid']); flash(`${old.coach} moved to ${ex ? ex.name : toName}. Update the new team's ratings and playbooks below.`);
   },
   async rsStart() {
     const withTeam = D.users.filter(u => u.teamId && isUserTeam(team(u.teamId))).map(u => u.name), fresh = D.users.filter(u => !u.teamId).map(u => u.name);
@@ -2425,7 +2490,7 @@ function render() {
   $('#tabs').innerHTML = T.map(([k, l]) => `<a href="#" data-tab="${k}" class="${k === ST.tab ? 'on' : ''}">${l}</a>`).join(''); tabBadge();
   $('#sub').textContent = `${SN(L().season)} · ${weekLabel()}${DEMO ? ' · DEMO (changes are not saved)' : ''}`;
   $('#panel').innerHTML = (ST.msg ? `<div class="notice">${esc(ST.msg)}</div>` : '') + (['advance', 'games', 'betting'].includes(ST.tab) ? statusBar() : '') + views[ST.tab]();
-  nameFields($('#panel'));
+  nameFields($('#panel')); stampTeams();
   if (!ST.clear) KEEP.forEach(id => { const el = document.getElementById(id); if (el && kept[id] != null) el.value = kept[id]; });
   ST.msg = ''; ST.clear = false;
   saveView();
