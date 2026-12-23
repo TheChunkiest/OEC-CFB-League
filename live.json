@@ -1,5 +1,15 @@
 {
- "live": false,
+ "live": true,
+ "videoId": "GtF15eppHis",
+ "url": "https://www.youtube.com/watch?v=GtF15eppHis",
+ "title": "Bama @ Indiana",
+ "streams": [
+  {
+   "videoId": "GtF15eppHis",
+   "url": "https://www.youtube.com/watch?v=GtF15eppHis",
+   "title": "Bama @ Indiana"
+  }
+ ],
  "notified": "PhXLLReVAbY",
  "notifiedIds": [
   "4fkxNN88yoo",
@@ -12,5 +22,6 @@
   "OmB-h9jDlRA",
   "WTrw-qX5-Cw",
   "PhXLLReVAbY"
- ]
+ ],
+ "checkedAt": 1797996961576
 }
