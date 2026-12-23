@@ -6,7 +6,7 @@ import {
 , playbookOf, pbSeason, pbText
 , AWARD_DEFS, awardGames, awardGameLabel, awardCoaches
 , curWeek, wkShort, wkOf, phaseName, PICK_DEFS, picksOpen, pickAnswers, loadPicks, pickFacts, OPENER_BOOST, isOpener, coachEdge, canonCoach, plateInk, plateCss, plateColors, passStart, CHALLENGE_AMTS, altOdds, isAlt, marginSwing, ALT_STEPS, Phi, calib, SIG_TT, challengeOf, challengeResult, canChallenge, challengesFor, RECORDS, recordBook, lastMeeting, artifactPath, artifactSet, ARTIFACT_TIERS, potwCandidates, potwTally, potwWeek, potwLast, aiProvisional, sameName, rosterOf, rosterNew, reviewSide, coachReviews, coachReviewed, injuries, injuryOf, injText, isOut, INJ_TXT, rateBand, rateNum, fmtRate, rateLine, ratedOf, AI_VER, UNIT_OF, accolades, ACCOLADES, accVal
-, isConfGame, fbsConf, nameKey, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, promoOn, withPromo, boostPct, promoLast, legResults, tierSizes
+, isConfGame, fbsConf, nameKey, tiered, tierList, tierOfConf, tierOfTeam, tierZones, seasonOutcome, LEVEL_NAME, draftState, loadDraftOnce, isUU, isPost, postName, CFP_ROUNDS, progById, DRAFT_CLOCK, restartSeeds, RULEBOOK_S5, advanceDue, CCS_BOOST, RV_BOOST, tierFuturesBoard, teamColor2, promoOn, withPromo, boostPct, promoLast, legResults, tierSizes
 } from './core.js?v=195';
 import { lookupStadium, lookupProgram, programList } from './programs.js?v=5';
 
@@ -694,15 +694,16 @@ function wbwCard() {
   const segs = id => { const v = d.series[id], out = []; let cur = '';
     v.forEach((r, i) => { if (r == null) { if (cur) out.push(cur); cur = ''; return; } cur += `${cur ? 'L' : 'M'}${x(i).toFixed(1)},${y(r).toFixed(1)}`; }); if (cur) out.push(cur); return out.join(''); };
   const isU = id => conf || d.users.has(id);
-  // Others first, quiet; coaches' teams a step brighter in the Top 25; the followed team last, in its own color.
-  d.ids.filter(id => id !== pick).sort((a, b) => isU(a) - isU(b)).forEach(id => svg += `<path d="${segs(id)}" fill="none" stroke="${isU(id) ? '#7d6e72' : '#33292c'}" stroke-width="${isU(id) ? 2.2 : 1.2}" stroke-linejoin="round" stroke-linecap="round"/>`);
-  const col = liftColor(teamColor(team(pick))), pv = d.series[pick];
+  // Coaches' teams in color, the followed team last and thickest. In the Top 25, CPU teams stay a faint gray behind them.
+  const lc = lineColors(userTeams()), colOf = id => lc[id] || liftColor(teamColor(team(id)));
+  d.ids.filter(id => id !== pick).sort((a, b) => isU(a) - isU(b)).forEach(id => svg += `<path d="${segs(id)}" fill="none" stroke="${isU(id) ? colOf(id) : '#33292c'}" stroke-width="${isU(id) ? 2 : 1.2}" stroke-linejoin="round" stroke-linecap="round"/>`);
+  const col = colOf(pick), pv = d.series[pick];
   svg += `<path d="${segs(pick)}" fill="none" stroke="${col}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
   pv.forEach((r, i) => svg += r == null ? `<circle cx="${x(i)}" cy="${y(27)}" r="3.5" fill="none" stroke="${col}" stroke-width="1.5"/>` : `<circle cx="${x(i)}" cy="${y(r)}" r="4" fill="${col}" stroke="#1a1416" stroke-width="2"/>`);
   // Names at the right end, nudged apart where they would touch.
   const lastI = n - 1, ends = [...new Set([...d.labelled, pick])].filter(id => d.series[id][lastI] != null).map(id => ({ id, yy: y(d.series[id][lastI]) })).sort((a, b) => a.yy - b.yy);
   for (let i = 1; i < ends.length; i++) if (ends[i].yy - ends[i - 1].yy < 13) ends[i].yy = ends[i - 1].yy + 13;
-  ends.forEach(e => { const t = team(e.id), on = e.id === pick; svg += `<text x="${x(lastI) + 8}" y="${e.yy + 4}" fill="${on ? '#f3eeee' : '#a69a9c'}" font-size="12" font-weight="${on ? 800 : 600}" data-wbw-sel="${esc(e.id)}" style="cursor:pointer">${esc(t.abbr || t.name)}</text>`; });
+  ends.forEach(e => { const t = team(e.id), on = e.id === pick; svg += `<text x="${x(lastI) + 8}" y="${e.yy + 4}" fill="${on ? '#f3eeee' : colOf(e.id)}" font-size="12" font-weight="${on ? 800 : 600}" data-wbw-sel="${esc(e.id)}" style="cursor:pointer">${esc(t.abbr || t.name)}</text>`; });
   svg += `<g class="wbwx" style="display:none"><line y1="${P.t}" y2="${H - P.b}" stroke="#a69a9c" stroke-width="1"/><circle r="6" fill="none" stroke="#f3eeee" stroke-width="2"/></g>`;
   svg += `<rect x="${P.l - 10}" y="0" width="${W - P.l - P.r + 20}" height="${H}" fill="transparent" class="wbwhit"/>`;
   // Wide invisible strokes so a line is easy to tap.
@@ -711,7 +712,7 @@ function wbwCard() {
   const t = team(pick), coach = isU(pick) ? (teamIn(pick, s).coach || '') : '';
   const lastNote = d.notes[pick][lastI];
   const data = esc(JSON.stringify({ W, n, xs: d.weeks.map((_, i) => +x(i).toFixed(1)), ys: pv.map(r => +y(r == null ? 27 : r).toFixed(1)), notes: d.notes[pick] }));
-  const names = conf ? `<div class="wbw-names">${d.series[pick] && d.ids.slice().sort((a, b) => d.series[a][lastI] - d.series[b][lastI]).map(id => `<button class="fchip${id === pick ? ' on' : ''}" data-wbw-sel="${esc(id)}">${esc(team(id).abbr || team(id).name)}</button>`).join('')}</div>` : '';
+  const names = conf ? `<div class="wbw-names">${d.series[pick] && d.ids.slice().sort((a, b) => d.series[a][lastI] - d.series[b][lastI]).map(id => `<button class="fchip${id === pick ? ' on' : ''}" data-wbw-sel="${esc(id)}"><i class="sw" style="background:${colOf(id)};margin-right:6px"></i>${esc(team(id).abbr || team(id).name)}</button>`).join('')}</div>` : '';
   return head + `<div class="wbw-read"><i class="sw" style="background:${col}"></i><b>${esc(t.name)}</b>${coach ? `<span class="muted"> · ${esc(coach)}</span>` : ''}<div class="wbw-note" data-last="${esc(lastNote)}">${esc(lastNote)}</div></div>
     <div class="wbwwrap" data-wbw="${data}">${svg}</div><div class="muted small wbw-x">${conf ? 'Week' : 'Poll entering week'}</div>${names}</div>`;
 }
@@ -980,9 +981,12 @@ const PAGES = {
 
   betting() {
     const L = D.league, s = S(), me = auth.profile;
-    const bwks = [...new Set(D.games.filter(g => g.season === s && g.week >= L.week && !played(g) && !g.locked).map(g => g.week))].sort((a, b) => a - b);
+    // Only games someone can bet on: unplayed, not locked, and with a line (CPU games never have one). A week whose user
+    // games are all locked or final drops off, and the board opens on the next week that has any.
+    const bettable = D.games.filter(g => g.season === s && g.week >= L.week && !played(g) && !g.locked && lineOf(g));
+    const bwks = [...new Set(bettable.map(g => g.week))].sort((a, b) => a - b);
     const bw = bwks.includes(UI.betWeek) ? UI.betWeek : bwks[0];
-    const games = D.games.filter(g => g.season === s && g.week === bw && !played(g) && !g.locked);
+    const games = bettable.filter(g => g.week === bw); UI.boardWk = bw;
     const open = L.bettingOpen && L.phase !== PHASES.PRE && (L.phase !== PHASES.POST || D.games.some(g => g.season === L.season && g.type === 'bowl' && !played(g) && g.lines));
     const bk = me ? bankroll(me.id) : null;
     let html = bk ? bankStrip(me, s, bk) + artifactStrip(me.id, s) : '';
@@ -992,10 +996,10 @@ const PAGES = {
     if (open) html += promoBanner();
     html += !open ? `<div class="card empty">Betting is ${L.phase === PHASES.PRE ? 'closed until the season is published' : 'locked right now'}.</div>` :
       games.length ? `${bwks.length > 1 ? `<div class="weekpick"><span class="wp-lbl">WEEK</span><div class="wp-row">${bwks.map(w => `<button class="wp${w === bw ? ' on' : ''}${w === L.week ? ' now' : ''}" data-betwk="${w}" aria-label="${esc(wkName(w, s))}"${w === bw ? ' aria-current="true"' : ''}>${esc(((n) => n === 'League Title' ? 'Title' : n === 'Bowl Season' ? 'Bowls' : String(w))(wkName(w, s)))}</button>`).join('')}</div></div>` : ''}
-        <h2>${esc(wkName(bw, s))} Board</h2><p class="h2sub">${games.length} game${games.length === 1 ? '' : 's'} · ${bw === L.week ? 'tap a price to bet it' : 'early lines: they move after every advance, but your bet keeps the line you took'}</p>
+        <h2>${esc(wkName(bw, s))} Board</h2><p class="h2sub">${games.length} game${games.length === 1 ? '' : 's'} · ${bw === L.week ? 'tap a price to bet it' : (bwks.includes(L.week) ? '' : `betting on ${esc(wkName(L.week, s))} is done · `) + 'early lines: they move after every advance, but your bet keeps the line you took'}</p>
         <div class="betmode"><div class="fchips" role="group" aria-label="Bet type"><button data-mode="single" class="fchip${UI.mode === 'single' ? ' on' : ''}">Single bets</button><button data-mode="parlay" class="fchip${UI.mode === 'parlay' ? ' on' : ''}">Parlay</button></div>
         ${UI.mode === 'parlay' ? `<details class="parlayhelp"><summary>How parlays work</summary><p class="muted small">Tap 2–${MAX_LEGS} picks from any upcoming week, plus League Champion and ${winsLabel()} picks below. Per game: one side (spread or moneyline) and one points pick (game total, or a team total if you have no side on that game). Tapping another in the same group swaps it in. All must hit; payouts multiply. Once more than half the legs have won, you can cash out early for your stake plus ${Math.round(CASHOUT_SHARE * 100)}% of what the winning legs would pay.</p></details>` : ''}</div>
-        <div class="bboard">${games.slice().sort((x, y) => (y.id === gotwGameId()) - (x.id === gotwGameId()) || (kickoffOf(x) || 9e15) - (kickoffOf(y) || 9e15)).map(g => betRows(g)).join('')}</div>${bw === L.week ? `<div id="popular">${popularCard()}</div>` : ''}<div id="value">${valueCard(games)}</div>` : '<div class="card empty">No open games this week.</div>';
+        <div class="bboard">${games.slice().sort((x, y) => (y.id === gotwGameId()) - (x.id === gotwGameId()) || (kickoffOf(x) || 9e15) - (kickoffOf(y) || 9e15)).map(g => betRows(g)).join('')}</div><div id="popular">${popularCard()}</div><div id="value">${valueCard(games)}</div>` : '<div class="card empty">No open games this week.</div>';
     html += futuresSection();
     html += tierFuturesSection();
     html += winsSection();
@@ -1016,7 +1020,7 @@ const PAGES = {
     const wk = sortRows(D.wagers.filter(w => w.season === s && w.week === L.week), ws,
       { coach: w => (w.coach || '').toLowerCase(), bet: w => wagerLabel(w).toLowerCase(), ts: w => w.ts || 0, stake: w => w.stake, payout: payOf, status: w => STO[w.status] ?? 9 });
     const wkAll = UI.more?.wk || ws.key !== 'ts' || wk.length <= 8;
-    if (wk.length) html += `<h2>Bets Placed This Week</h2><p class="h2sub">Every bet the league has placed for ${esc(weekLabel())}.</p><div class="card"><div class="tablewrap"><table class="bets"><tr>${sortTh(ws, 'coach', 'Coach', '', 'wkSort')}${sortTh(ws, 'bet', 'Bet', '', 'wkSort')}${sortTh(ws, 'ts', 'Placed', 'hide-sm', 'wkSort')}${sortTh(ws, 'stake', 'Stake', 'num', 'wkSort')}${sortTh(ws, 'payout', 'Payout', 'num', 'wkSort')}${sortTh(ws, 'status', 'Status', 'num hide-xs', 'wkSort')}</tr>${(wkAll ? wk : wk.slice(0, 6)).map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${esc(wagerLabel(w))}${legsHtml(w)}${subSm(fmtTime(w.ts))}</td><td class="muted small hide-sm">${fmtTime(w.ts)}</td><td class="num">${(+w.stake || 0).toLocaleString()}</td><td class="num">${payCell(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div>${wkAll ? '' : `<button class="showall" data-more="wk">Show all ${wk.length} bets ›</button>`}</div>`;
+    if (wk.length) html += `<h2>Bets Placed This Week</h2><p class="h2sub">Every bet placed during ${esc(weekLabel())}, early bets on later weeks included.</p><div class="card"><div class="tablewrap"><table class="bets"><tr>${sortTh(ws, 'coach', 'Coach', '', 'wkSort')}${sortTh(ws, 'bet', 'Bet', '', 'wkSort')}${sortTh(ws, 'ts', 'Placed', 'hide-sm', 'wkSort')}${sortTh(ws, 'stake', 'Stake', 'num', 'wkSort')}${sortTh(ws, 'payout', 'Payout', 'num', 'wkSort')}${sortTh(ws, 'status', 'Status', 'num hide-xs', 'wkSort')}</tr>${(wkAll ? wk : wk.slice(0, 6)).map(w => `<tr><td>${coachCell(w)}</td><td class="wrap">${esc(wagerLabel(w))}${legsHtml(w)}${subSm(fmtTime(w.ts))}</td><td class="muted small hide-sm">${fmtTime(w.ts)}</td><td class="num">${(+w.stake || 0).toLocaleString()}</td><td class="num">${payCell(w)}</td><td class="num hide-xs">${statusPill(w)}</td></tr>`).join('')}</table></div>${wkAll ? '' : `<button class="showall" data-more="wk">Show all ${wk.length} bets ›</button>`}</div>`;
     return html;
   },
 
@@ -1473,35 +1477,33 @@ function regRec(tid) {
   return { w, l };
 }
 /* ---------- Most Popular Bet of the Week ---------- */
-function popularPick() {
-  const L = D.league, counts = {};
-  D.wagers.filter(w => w.season === L.season && w.week === L.week && w.status !== 'void').forEach(w => {
-    (w.market === 'parlay' ? (w.legs || []) : [w]).forEach(l => {
+// The most-bet pick on the games of the week the board is showing, whenever those bets were placed. (An early bet on a
+// Week 3 game counts toward Week 3, not the week it was made in.) Season-long bets aren't part of any week's board.
+function popularPick(wk = UI.boardWk ?? D.league.week) {
+  const L = D.league, counts = {}, on = new Map(D.games.filter(g => g.season === L.season && g.week === wk && !played(g) && !g.locked).map(g => [g.id, g]));
+  if (!L.bettingOpen) return null;
+  D.wagers.filter(w => w.season === L.season && !w.deleted && w.status !== 'void').forEach(w => {
+    (w.market === 'parlay' ? (w.legs || []) : [w]).filter(l => on.has(l.gameId)).forEach(l => {
       const k = selKey(l), c = counts[k] || (counts[k] = { k, leg: l, n: 0, coaches: new Set(), stake: 0 });
       c.n++; c.coaches.add(w.uid); c.stake += w.stake;
     });
   });
-  const live = Object.values(counts).map(c => ({ ...c, cur: legFor(c.leg.gameId, c.leg.market, c.leg.pick, c.leg.team) })).filter(c => {
-    if (!c.cur) return false;
-    if (c.leg.market === 'future') return champOpen() && futuresPosted();
-    if (c.leg.market === 'wins') return futuresOpen() && winsPosted();
-    const g = D.games.find(x => x.id === c.leg.gameId); return g && !played(g) && g.week >= L.week && L.bettingOpen;
-  });
+  const live = Object.values(counts).map(c => ({ ...c, cur: legFor(c.leg.gameId, c.leg.market, c.leg.pick, c.leg.team) })).filter(c => c.cur);
   live.sort((a, b) => b.n - a.n || b.coaches.size - a.coaches.size || b.stake - a.stake);
   return live[0] || null;
 }
 function popularCard() {
   const L = D.league;
   if (L.phase === PHASES.PRE || L.phase === PHASES.POST) return '';
-  const p = popularPick();
-  if (!p) return `<div class="card popular"><span class="ribbon">🔥 Most Popular Bet · ${esc(weekLabel())}</span><div class="muted">No bets placed yet this week. The most popular pick will show up here.</div></div>`;
+  const p = popularPick(), wl = wkName(UI.boardWk ?? L.week, L.season);
+  if (!p) return `<div class="card popular"><span class="ribbon">🔥 Most Popular Bet · ${esc(wl)}</span><div class="muted">No bets on ${esc(wl)} games yet. The most popular pick will show up here.</div></div>`;
   const row = slipRows({ ...p.cur, season: L.season })[0], inSlip = UI.mode === 'parlay' && UI.legs.some(x => selKey(x) === p.k);
   const mine = auth.profile && D.wagers.some(w => w.uid === auth.profile.id && w.status === 'open' && w.market !== 'parlay' && selKey(w) === p.k);
   const btn = ownLeg(p.cur) ? '<span class="pill">Your game · no betting</span>' : UI.mode === 'parlay' ? `<button class="${inSlip ? 'ghost' : 'gold'}" data-popular="1">${inSlip ? '✓ In your parlay' : '+ Add to parlay'}</button>`
     : mine ? '<span class="pill open">✓ You\'re on this</span>' : '<button class="gold" data-popular="1">Bet it</button>';
-  return `<div class="card popular"><span class="ribbon">🔥 Most Popular Bet · ${esc(weekLabel())}</span>
+  return `<div class="card popular"><span class="ribbon">🔥 Most Popular Bet · ${esc(wl)}</span>
     <div class="vtop"><div style="min-width:0"><div class="pop-title">${esc(row.t)}</div><div class="muted small">${esc(row.s)}</div></div><div class="big vodds">${fmtOdds(p.cur.odds)}</div></div>
-    <div class="vfoot"><div class="small" style="margin-right:auto"><b>${p.n}</b> bet${p.n === 1 ? '' : 's'} from <b>${p.coaches.size}</b> coach${p.coaches.size === 1 ? '' : 'es'} this week</div>${btn}</div></div>`;
+    <div class="vfoot"><div class="small" style="margin-right:auto"><b>${p.n}</b> bet${p.n === 1 ? '' : 's'} from <b>${p.coaches.size}</b> coach${p.coaches.size === 1 ? '' : 'es'}</div>${btn}</div></div>`;
 }
 /* ---- Hidden Value: an overlooked bet the scoring averages like better than the line does ----
    The lines come from the ratings model, so the second opinion is a plain scoring-average projection:
@@ -1831,7 +1833,11 @@ async function renderResult() {
     <div class="row" style="margin-top:12px"><button class="gold" data-act="saveSlip">⬇ Save image</button><a class="btn ghost" style="padding:8px 14px;border-radius:8px" href="#betting" data-close="1">My bets</a><button class="ghost" data-close="1">Close</button></div></div></div>`;
 }
 // ---- Tailing: every open bet has a link that loads the same picks into the viewer's slip at today's prices. ----
-const tailUrl = w => `${location.origin}${location.pathname}#tail/${w.id}`;
+// The bet goes in the ?query, not after a #: Discord (and some text apps) drop everything after # when they draw a preview card.
+const tailUrl = w => `${location.origin}${location.pathname.replace(/index\.html$/, '')}?tail=${encodeURIComponent(w.id)}`;
+// A bet someone chose to tail while logged out is remembered for half an hour and comes back once they're in.
+const holdTail = id => { try { id ? localStorage.setItem('oecTail', JSON.stringify([id, Date.now()])) : localStorage.removeItem('oecTail'); } catch (e) { /* ignore */ } };
+const heldTail = () => { try { const [id, at] = JSON.parse(localStorage.getItem('oecTail') || '[]'); return id && Date.now() - at < 18e5 ? id : ''; } catch (e) { return ''; } };
 const tailText = w => `I just placed a bet. Check it out and tail it here: ${tailUrl(w)}`;
 async function copyTail() {
   const w = UI.slipW; if (!w) return;
@@ -1840,6 +1846,11 @@ async function copyTail() {
 }
 function tailBet(id) {
   const w = D.wagers.find(x => x.id === id), me = auth.profile; if (!w) return;
+  if (w.market === 'tierfut') {
+    const r = tierFuturesBoard().find(y => y.conf === w.conf)?.rows.find(y => y.id === w.pick);
+    if (!futuresOpen() || !r || r.odds == null) return alert('This bet can\'t be tailed anymore: its odds are off the board.');
+    location.hash = '#betting'; setTimeout(() => showTierFutureSlip(w.conf + '|' + w.pick), 50); return;
+  }
   const legs = (w.market === 'parlay' ? w.legs : [w]).map(l => legFor(l.gameId || '', l.market, l.pick, l.team, l.alt ? l.line : undefined)).filter(Boolean);
   const ok = legs.filter(l => !ownLeg(l, me)), dropped = legs.length - ok.length;
   if (!ok.length) return alert(dropped ? OWN_BET_MSG : 'This bet can\'t be tailed anymore: its games have started or its lines are off the board.');
@@ -1861,11 +1872,11 @@ const coachCell = w => `${esc(w.coach || '')}${canTail(w) ? `<div class="show-xs
 async function showTailModal(id) {
   const w = D.wagers.find(x => x.id === id);
   if (!w || w.deleted) { $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card" style="max-width:420px"><h2>Bet not found</h2><p class="muted">That bet isn't available anymore.</p><button class="ghost" data-close="1">Close</button></div></div>`; return; }
-  const c = await drawSlip(w), open = w.status === 'open' || !w.status, mine = auth.profile && w.uid === auth.profile.id;
-  $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card" style="max-width:460px;max-height:92vh;overflow:auto">
+  const c = await drawSlip(w), open = w.status === 'open' || !w.status, mine = auth.profile && w.uid === auth.profile.id, out = auth.ready && !auth.profile;
+  $('#modal').innerHTML = `<div class="modal" data-close="1" data-tailid="${esc(w.id)}"><div class="card" style="max-width:460px;max-height:92vh;overflow:auto">
     <h2>${mine ? 'Your bet' : `${esc(w.coach || 'A coach')}'s bet`}</h2><img src="${c.toDataURL('image/png')}" alt="Bet slip" style="width:100%;border-radius:10px;display:block">
-    <div class="row" style="margin-top:12px">${open && !mine ? `<button class="gold" data-tailgo="${esc(w.id)}">Tail this bet →</button>` : ''}<button class="ghost" data-close="1">${open && !mine ? 'Not now' : 'Close'}</button></div>
-    <p class="muted small" style="margin-bottom:0">${!open ? 'This bet is already settled.' : mine ? 'Share this slip so others can tail it.' : 'Tailing loads the same picks into your slip at today\'s prices. You pick your own stake.'}</p></div></div>`;
+    <div class="row" style="margin-top:12px">${open && !mine ? `<button class="gold" data-tailgo="${esc(w.id)}">${out ? 'Log in to tail this bet →' : 'Tail this bet →'}</button>` : ''}<button class="ghost" data-close="1">${open && !mine ? 'Not now' : 'Close'}</button></div>
+    <p class="muted small" style="margin-bottom:0">${!open ? 'This bet is already settled.' : mine ? 'This is your own bet, so there\'s nothing to tail. Anyone else who opens the link can.' : out ? 'Log in with your coach account and this bet comes right back.' : 'Tailing loads the same picks into your slip at today\'s prices. You pick your own stake.'}</p></div></div>`;
 }
 function showPlacedSlip() { const w = UI.placed; UI.placed = null; if (w) showSlipImage(w); }
 async function saveSlip() {
@@ -2473,6 +2484,33 @@ async function kickAction(t) {
 
 /* ---------- Win-chance chart (game preview) ---------- */
 // Team colors can be very dark on our dark cards; lift them until the line reads.
+// ---------- Line-chart colors ----------
+// Every coach gets a color on the league charts. It comes from his school's two colors, in the shade that sits furthest
+// from the coaches already placed (the league has a lot of red teams). The whole league is always colored together, in a
+// fixed order, so a coach keeps the same color on every chart, whatever is sorted or filtered.
+const okOf = hex => { const n = parseInt(String(hex).replace('#', '').replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3'), 16) || 0, f = v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+  const r = f(n >> 16 & 255), g = f(n >> 8 & 255), b = f(n & 255), l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b), m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b), q = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+  return [.2104542553 * l + .793617785 * m - .0040720468 * q, 1.9779984951 * l - 2.428592205 * m + .4505937099 * q, .0259040371 * l + .7827717662 * m - .808675766 * q]; };
+const okHex = (L, a, b) => { for (let k = 1; k >= 0; k -= .05) { const A = a * k, B = b * k, l = (L + .3963377774 * A + .2158037573 * B) ** 3, m = (L - .1055613458 * A - .0638541728 * B) ** 3, q = (L - .0894841775 * A - 1.291485548 * B) ** 3;
+    const c = [4.0767416621 * l - 3.3077115913 * m + .2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * q, -.0041960863 * l - .7034186147 * m + 1.707614701 * q];
+    if (c.every(v => v > -.002 && v < 1.002)) return '#' + c.map(v => { v = Math.max(0, Math.min(1, v)); return Math.round((v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055) * 255).toString(16).padStart(2, '0'); }).join(''); } return '#cccccc'; };
+const okGap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+const _lc = new Map();
+function lineColors(teams, taken = {}) {   // taken: colors already given out ({id: hex}), to stay clear of
+  const list = teams.slice().sort((a, b) => String(a.id).localeCompare(String(b.id))), key = list.map(t => t.id + teamColor(t) + teamColor2(t)).join('|') + '#' + Object.values(taken).join();
+  if (_lc.has(key)) return _lc.get(key);
+  // Shades to choose from: the main color, then the second one, each at a few brightnesses that show on the dark card.
+  // Grays are skipped, since a gray line looks switched off.
+  const shades = t => [teamColor(t), teamColor2(t)].flatMap((hex, k) => { const [L, a, b] = okOf(hex), ch = Math.hypot(a, b);
+    if (ch < .04) return L > .8 ? [{ hex: '#ffffff', w: .05 }] : [];
+    const up = Math.max(1, .11 / ch);   // very dark or dull colors get enough color to be told apart
+    return [.6, .68, .76, .85].map(l => ({ hex: okHex(l, a * up, b * up), w: k * .03 + Math.abs(l - Math.max(.6, Math.min(.85, L))) * .1 })); });
+  const extra = [0, 40, 75, 110, 145, 180, 215, 250, 285, 320].flatMap(h => [.68, .82].map(l => ({ hex: okHex(l, .14 * Math.cos(h * Math.PI / 180), .14 * Math.sin(h * Math.PI / 180)), w: .14 })));
+  const cand = list.map(t => [...shades(t), ...extra].map(c => ({ ...c, ok: okOf(c.hex) }))), at = [], used = Object.values(taken).map(okOf);
+  const pick = i => cand[i].reduce((best, c) => { const near = Math.min(.14, ...used.map(u => okGap(u, c.ok)), ...at.map((x, j) => x && j !== i ? okGap(x.ok, c.ok) : 9)), v = near - c.w * .5; return !best || v > best.v ? { ...c, v } : best; }, null);
+  for (let pass = 0; pass < 4; pass++) list.forEach((_, i) => at[i] = pick(i));
+  const out = Object.fromEntries(list.map((t, i) => [t.id, at[i].hex])); _lc.set(key, out); return out;
+}
 function liftColor(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#9a9a9a';
   let [r, g, b] = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16));
@@ -2551,10 +2589,9 @@ function trendChart(hist) {
   const maxY = isW ? Math.max(1, ...teams.map(t => hist[0].sim[t.id]?.gp || 0)) : Math.min(1, Math.max(.25, Math.ceil(top * 1.08 * 4) / 4));
   const x = i => P.l + (n === 1 ? (W - P.l - P.r) / 2 : i * (W - P.l - P.r) / (n - 1)), y = v => P.t + (1 - v / maxY) * (H - P.t - P.b);
   const val = (t, i) => hist[i].sim[t.id] ? hist[i].sim[t.id][k] : 0;
-  // League view: only the top three and your own team get their color; the rest stay a quiet gray, so the
-  // chart reads at a glance. Following one coach works as before.
+  // League view: every coach has a color; the top three and your own team are drawn thicker, on top.
   const meId = myTeam()?.id, hi = new Set([...[...teams].sort((p, q) => val(q, n - 1) - val(p, n - 1)).slice(0, 3).map(t => t.id), meId]);
-  const col = Object.fromEntries(teams.map(t => [t.id, one || hi.has(t.id) ? liftColor(teamColor(t)) : '#5d5054']));
+  const col = lineColors(teams);
   const ticks = isW ? [...Array(maxY + 1).keys()].filter(v => v % Math.ceil(maxY / 5) === 0) : maxY <= .5 ? [0, .1, .2, .3, .4, .5].filter(v => v <= maxY + 1e-9) : [0, .25, .5, .75, 1].filter(v => v <= maxY + 1e-9);
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Coach odds week over week" class="trsvg">`;
   ticks.forEach(v => svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="#2b2024"/><text x="${P.l - 6}" y="${y(v) + 4}" fill="#a69a9c" font-size="11" text-anchor="end">${isW ? v : Math.round(v * 100) + '%'}</text>`);
@@ -2564,7 +2601,7 @@ function trendChart(hist) {
   const order = one ? [...teams.filter(t => t.id !== sel), teams.find(t => t.id === sel)] : teams;
   (one ? order : [...teams.filter(t => !hi.has(t.id)), ...teams.filter(t => hi.has(t.id))]).forEach(t => {
     const me = t.id === sel;
-    svg += one && !me ? line(t, `stroke="#6f6266" stroke-width="1.2" opacity=".35"`) : line(t, `stroke="${col[t.id]}" stroke-width="${me ? 3 : hi.has(t.id) ? 2.4 : 1.4}"`);
+    svg += one && !me ? line(t, `stroke="${col[t.id]}" stroke-width="1.2" opacity=".3"`) : line(t, `stroke="${col[t.id]}" stroke-width="${me ? 3 : hi.has(t.id) ? 3 : 1.6}"`);
     if (me) hist.forEach((_, i) => svg += `<circle cx="${x(i)}" cy="${y(val(t, i))}" r="3.5" fill="${col[t.id]}" stroke="#1a1416" stroke-width="1.5"/>`);
   });
   // Direct labels at the right end (all coaches in League view, just the pick otherwise), nudged apart.
@@ -3271,12 +3308,14 @@ function coachTrend(se, key, label, better, coaches) {
   let minY = pct ? 0 : Math.min(0, ...all), maxY = pct ? 1 : Math.max(1, ...all);
   if (!pct) { const span = maxY - minY, stepN = span <= 5 ? 1 : span <= 12 ? 2 : span <= 30 ? 5 : span <= 60 ? 10 : 20; maxY = Math.ceil(maxY / stepN) * stepN; minY = Math.floor(minY / stepN) * stepN; }
   const label0 = p => p.ccg ? `S${seasonNum(p.s)} Title` : p.bowl ? `S${seasonNum(p.s)} Bowls` : `S${seasonNum(p.s)} Wk${p.w}`;
-  const series = coaches.map((c, i) => ({ id: c.n, ab: c.n, c: liftColor(c.col), v: _cbt.v[i].v, f: _cbt.v[i].f }));
+  const now = userTeams(), league = lineColors(now), teamOf = c => now.find(x => canonCoach(x.coach || '') === canonCoach(c.n));
+  const past = lineColors(coaches.filter(c => !teamOf(c)).map(c => ({ id: c.n, name: '', color: c.col, color2: c.col })), league), colOf = c => { const t = teamOf(c); return t ? league[t.id] : past[c.n]; };
+  const top = new Set();
+  const series = coaches.map((c, i) => ({ id: c.n, ab: c.n, c: colOf(c), v: _cbt.v[i].v, f: _cbt.v[i].f }));
   const sel = series.some(t => t.id === UI.cbTrend) ? UI.cbTrend : 'all', one = sel !== 'all';
-  { // League view: color for the top three and you, gray for the rest (same as the odds chart).
+  { // The top three and you are drawn thicker, on top (same as the odds chart).
     const lv = t => { for (let j = t.v.length - 1; j >= 0; j--) if (t.v[j] != null) return t.v[j]; return null; }, meN = myTeam()?.coach ? canonCoach(myTeam().coach) : '';
-    const top = new Set(series.filter(t => lv(t) != null).sort((a, b) => (lv(b) - lv(a)) * (better || 1)).slice(0, 3).map(t => t.id));
-    if (!one) series.forEach(t => { if (!top.has(t.id) && t.id !== meN) t.c = '#5d5054'; }); }
+    series.filter(t => lv(t) != null).sort((a, b) => (lv(b) - lv(a)) * (better || 1)).slice(0, 3).forEach(t => top.add(t.id)); if (meN) top.add(meN); }
   const narrow = innerWidth < 640, W = narrow ? 360 : 860, H = narrow ? 220 : 280, P = { l: narrow ? 34 : 42, r: narrow ? 58 : 70, t: 12, b: 26 }, n = pts.length;
   const x = i => P.l + i * (W - P.l - P.r) / (n - 1), y = v => P.t + (1 - (v - minY) / (maxY - minY)) * (H - P.t - P.b);
   const tickStep = pct ? .25 : (maxY - minY) / 4, ticks = [...Array(5).keys()].map(i => minY + i * tickStep);
@@ -3287,8 +3326,8 @@ function coachTrend(se, key, label, better, coaches) {
   const marks = se == null ? pts.map((p, i) => i === 0 || p.s !== pts[i - 1].s ? i : -1).filter(i => i >= 0) : pts.map((_, i) => i).filter(i => i % Math.max(1, Math.ceil(n / (narrow ? 5 : 9))) === 0);
   marks.forEach(i => { if (se == null && i > 0) svg += `<line x1="${x(i)}" x2="${x(i)}" y1="${P.t}" y2="${H - P.b}" stroke="#3a2c30" stroke-dasharray="3 4"/>`; svg += `<text x="${x(i)}" y="${H - 7}" fill="#a69a9c" font-size="11" text-anchor="${i === 0 ? 'start' : 'middle'}">${esc(se == null ? 'S' + seasonNum(pts[i].s) : 'Wk' + pts[i].w)}</text>`; });
   const path = t => { let d = '', pen = false; t.v.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); pen = true; }); return d; };
-  const order = one ? [...series.filter(t => t.id !== sel), series.find(t => t.id === sel)] : series;
-  order.forEach(t => { const me = t.id === sel; svg += `<path fill="none" d="${path(t)}" stroke-linejoin="round" ${one && !me ? 'stroke="#6f6266" stroke-width="1.2" opacity=".35"' : `stroke="${t.c}" stroke-width="${me ? 3 : 1.8}"`}/>`; });
+  const order = one ? [...series.filter(t => t.id !== sel), series.find(t => t.id === sel)] : [...series.filter(t => !top.has(t.id)), ...series.filter(t => top.has(t.id))];
+  order.forEach(t => { const me = t.id === sel; svg += `<path fill="none" d="${path(t)}" stroke-linejoin="round" ${one && !me ? `stroke="${t.c}" stroke-width="1.2" opacity=".3"` : `stroke="${t.c}" stroke-width="${me || top.has(t.id) ? 3 : 1.6}"`}/>`; });
   const lastV = t => t.v[n - 1];
   const ends = (one ? series.filter(t => t.id === sel) : [...series].filter(t => lastV(t) != null).sort((a, b) => (lastV(b) - lastV(a)) * better).slice(0, 3)).filter(t => lastV(t) != null).map(t => ({ t, yy: y(lastV(t)) })).sort((a, b) => a.yy - b.yy);
   for (let i = 1; i < ends.length; i++) if (ends[i].yy - ends[i - 1].yy < 12) ends[i].yy = ends[i - 1].yy + 12;
@@ -3879,10 +3918,12 @@ function nameFields(root) {
 window.nameFields = nameFields;
 function route() {
   // A shared tail link (#tail/<betId>) opens the sportsbook with that bet's slip in a pop-up, not a separate page.
-  if (location.hash.startsWith('#tail/')) {
-    const id = decodeURIComponent(location.hash.slice(6));
-    history.replaceState(null, '', location.pathname + location.search + '#betting');
-    route(); showTailModal(id); return;
+  // Links now carry it as ?tail=<betId>; the older #tail/ links still work.
+  const q = new URLSearchParams(location.search), tid = q.get('tail') || (location.hash.startsWith('#tail/') ? decodeURIComponent(location.hash.slice(6)) : '');
+  if (tid) {
+    q.delete('tail'); const rest = q.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + '#betting');
+    UI.tail = tid; route(); showTailModal(tid); return;
   }
   let [page, arg] = (location.hash.slice(1) || 'home').split('/');
   if (page === 'league') page = 'schedule';   // the League tab opens on its first page, the Schedule
@@ -3907,7 +3948,7 @@ function route() {
   header();
   try { $('#view').innerHTML = (PAGES[page] || PAGES.home)(decodeURIComponent(arg || '')); parlayBar(); nameFields($('#view')); }
   catch (e) { console.error(e); $('#view').innerHTML = `<div class="card err">Something went wrong rendering this page: ${esc(e.message)}</div>`; }
-  promoPopup(); awardsPopup(); artifactPopup();
+  if (!UI.tail && !heldTail()) { promoPopup(); awardsPopup(); artifactPopup(); }   // a shared bet comes first; these wait for the next page
   // New page: start at the top, or at the row a storyline pointed to.
   if (route.last !== location.hash) {
     // Going back (the hash two steps ago) returns to where you were on that page; anything else starts at the top.
@@ -4086,7 +4127,7 @@ document.addEventListener('click', async e => {
   const pr = e.target.closest('[data-potwpick]');
   if (pr && !e.target.closest('a')) { const sel = $('#potwSel'); if (!sel || sel.disabled) return; const k = pr.dataset.potwpick;
     if ([...sel.options].some(o => o.value === k)) { sel.value = k; potwSync(); } return; }
-  const tg = e.target.closest('[data-tailgo]'); if (tg) { $('#modal').innerHTML = ''; if (!auth.profile) { location.hash = '#account'; return; } tailBet(tg.dataset.tailgo); return; }
+  const tg = e.target.closest('[data-tailgo]'); if (tg) { $('#modal').innerHTML = ''; UI.tail = 'done'; if (!auth.profile) { holdTail(tg.dataset.tailgo); location.hash = '#account'; return; } tailBet(tg.dataset.tailgo); return; }
   const bfl = e.target.closest('[data-bfilter]'); if (bfl) { UI.betFilter = bfl.dataset.bfilter; route(); return; }
   const rdv = e.target.closest('[data-racediv]');
   if (rdv) { UI.raceDiv = UI.raceDiv === rdv.dataset.racediv ? null : rdv.dataset.racediv; const box = $('#race'); if (box) box.innerHTML = raceSection(); return; }
@@ -4145,7 +4186,7 @@ document.addEventListener('click', async e => {
   else if (t.dataset.mode) { UI.mode = t.dataset.mode; route(); }
   else if (t.dataset.betwk) { UI.betWeek = +t.dataset.betwk; route(); }
   else if (t.dataset.stake) { $('#stake').value = t.dataset.stake; updToWin(); }
-  else if (t.dataset.close && e.target === t) $('#modal').innerHTML = '';
+  else if (t.dataset.close && e.target === t) { $('#modal').innerHTML = ''; UI.tail = ''; }
   else if (t.dataset.cashout) {
     const w = D.wagers.find(x => x.id === t.dataset.cashout), co = cashOutValue(w);
     if (!co) { alert('This parlay can no longer be cashed out.'); return; }
@@ -4376,13 +4417,17 @@ let loadWatch = setTimeout(function stuck() {
     await loadAll();
     clearTimeout(loadWatch);
     pullToRefresh();
-    window.addEventListener('hashchange', route);
+    window.addEventListener('hashchange', () => { if (UI.tail && !/^#(betting|account)/.test(location.hash)) UI.tail = ''; route(); });
     route(); hideSplash();
     checkVersion(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
     loadVideos().then(() => { if (VIDS && /^#(game|schedule|home|team)/.test(location.hash || '#home')) route(); });
     loadMoments();
     checkLive();
-    await watchAuth(async () => { if (D.league.awards?.open && auth.user) await loadBallots(false); if (picksOpen() && auth.user) await loadPicks(); try { await ensureFutures(); } catch (e) { console.warn('futures post failed', e); } route(); showResultsPopup(); });
+    await watchAuth(async () => { if (D.league.awards?.open && auth.user) await loadBallots(false); if (picksOpen() && auth.user) await loadPicks(); try { await ensureFutures(); } catch (e) { console.warn('futures post failed', e); } route();
+      // A shared bet was opened before the login check finished, or was waiting on a login: show it (again) as this coach.
+      const held = auth.profile && heldTail(), id = held || (UI.tail && UI.tail !== 'done' && ($('#modal [data-tailid]') || !$('#modal').innerHTML.trim()) ? UI.tail : '');
+      if (held) holdTail('');
+      if (id) { UI.tail = id; showTailModal(id); } else showResultsPopup(); });
   } catch (e) {
     clearTimeout(loadWatch); console.error(e); hideSplash();
     $('#view').innerHTML = `<div class="card"><b>Couldn't load league data.</b><p class="muted">${esc(e.message)}. If you opened index.html straight from your computer, publish it with GitHub Pages (or run a local server).</p></div>`;
