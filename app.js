@@ -3109,7 +3109,7 @@ function statsBoard(s) {
       <td class="hide-sm muted small">${rec(records(s)[l.t.id])}</td><td class="num tsv"><b>${l.x.f}</b>${w ? `<i style="width:${w.toFixed(0)}%;background:${esc(liftColor(teamColor(l.t)))}"></i>` : ''}</td></tr>`; }).join('');
   return `<h2>${SN(s)} Stats</h2><div class="card"><div class="row" style="gap:6px;flex-direction:column;align-items:center;text-align:center"><select data-tstat aria-label="Stat">${opts.map(([g, rows]) => `<optgroup label="${g}">${rows.map(([k, l]) => `<option value="${k}" ${k === key ? 'selected' : ''}>${l}</option>`).join('')}</optgroup>`).join('')}</select>
     ${tip ? `<span class="muted small">${esc(tip)}</span>` : ''}</div>
-    ${tierPick}${byTier && tierSum ? tierSum : `<div class="tablewrap" style="margin-top:8px"><table class="tsboard"><tr><th>#</th><th>Team</th><th class="hide-sm">Record</th><th class="num sortable" data-tsflip="1">${esc(label)} ${UI.tsFlip ? '▲' : '▼'}</th></tr>${rows}</table></div>`}${seasonTrend(s, key, label, dir0)}</div>`;
+    ${tierPick}${byTier && tierSum ? tierSum : `<div class="tablewrap" style="margin-top:8px"><table class="tsboard"><tr><th>#</th><th>Team</th><th class="hide-sm">Record</th><th class="num sortable" data-tsflip="1">${esc(label)} ${UI.tsFlip ? '▲' : '▼'}</th></tr>${rows}</table></div>`}${seasonTrend(s, key, label, dir0, UI.tsTier, TL)}</div>`;
 }
 // Player ratings leaders (Stats page, and the top 5 on Home): every rated player this season from the published
 // broadcast ratings, with his average, best game and games rated.
@@ -3161,11 +3161,16 @@ const UNIT_D = { DL: 'D', DE: 'D', DT: 'D', LB: 'D', CB: 'D', S: 'D', FS: 'D', S
 // once two weeks have scores and redraws after every advance. Ratings, schedule strength, power rank and odds aren't
 // tracked week to week, so those stats skip the graph (title odds have their own chart on Odds & Trends).
 const TREND_OF = { rec: 'rec', ppg: 'ppg', papg: 'papg', diff: 'diff', home: 'home', away: 'away', close: 'close', ats: 'ats', fav: 'fav', dog: 'dog' };
-function seasonTrend(s, key, label, dir0) {
+// It follows the tier buttons above it: the whole league, one tier's coaches, or (By tier) one line per tier, worked out
+// the same way as the table (records add up, everything else is the tier's average).
+const TIER_LINE = ['#f5b82e', '#5aa9ff', '#ff7f5c', '#45c98a'];
+function seasonTrend(s, key, label, dir0, tier = '', TL = []) {
   const ck = TREND_OF[key];
   if (!ck) return `<p class="muted small" style="margin:10px 0 0;text-align:center">${key === 'title' ? 'Title odds over time are on <a href="#odds">Odds &amp; Trends</a>.' : 'This stat has no week-by-week graph. Pick a result, scoring or betting stat to see one.'}</p>`;
-  const coaches = leagueTeams().filter(isUserTeam).map(t => ({ n: t.coach, col: teamColor(t) }));
-  return coachTrend(s, ck, label, dir0 || 1, coaches) || `<p class="muted small" style="margin:10px 0 0;text-align:center">📈 A week-by-week graph of this stat shows up here once two weeks of games are in.</p>`;
+  const lt = TL.length ? leagueTeams(s).filter(t => t.coach) : leagueTeams().filter(isUserTeam), row = t => ({ n: t.coach, col: teamColor(t) });
+  const coaches = lt.filter(t => !tier || tier === '*' || t.conf === tier).map(row);
+  const opt = tier === '*' ? { all: 'All tiers', sub: 'by tier', noun: 'tiers', groups: TL.map((x, i) => ({ n: x.conf, c: TIER_LINE[i % 4], who: lt.filter(t => t.conf === x.conf).map(t => t.coach) })) } : tier ? { all: tier, sub: tier } : {};
+  return coachTrend(s, ck, label, dir0 || 1, coaches, opt) || `<p class="muted small" style="margin:10px 0 0;text-align:center">📈 A week-by-week graph of this stat shows up here once two weeks of games are in.</p>`;
 }
 function teamStatsCard(tid, s) {
   // Past seasons rank against that season's league members (teams a league coach ran that year).
@@ -3309,21 +3314,28 @@ function withLiveChamp() {
 // Same look and touch behaviour as the Coach Odds Trend chart on the Odds page.
 const CB_PCT = new Set(['rec', 'vsc', 'home', 'away', 'close', 'tg', 'ats', 'fav', 'dog']);
 let _cbt = { k: '', v: null };
-function coachTrend(se, key, label, better, coaches) {
+// opt.groups draws one combined line per group of coaches (tiers); opt.all names the show-everything button.
+function coachTrend(se, key, label, better, coaches, opt = {}) {
   if (!coaches.length) return '';
   const pts = [...new Map(D.games.filter(g => played(g) && (se == null || g.season === se)).sort((a, b) => a.season - b.season || a.week - b.week)
     .map(g => [g.season + '|' + g.week, { s: g.season, w: g.week, ccg: g.type === 'ccg', bowl: g.type === 'bowl' }])).values()];
   if (pts.length < 2) return '';
   const ck = [se, key, D.games.filter(played).length, coaches.map(c => c.n).join(',')].join('|');
   if (_cbt.k !== ck) _cbt = { k: ck, v: coaches.map(c => { const v = [], f = []; pts.forEach(p => { const r = coachCareerLine(c.n, se, p), x = r[key], none = r.rec.f === '0-0'; v.push(none ? null : x.v); f.push(none ? '–' : x.f); }); return { v, f }; }) };
-  const pct = CB_PCT.has(key), all = _cbt.v.flatMap(x => x.v).filter(v => v != null);
+  const G = opt.groups, data0 = !G ? _cbt.v : G.map(g => { const idx = coaches.map((c, i) => g.who.includes(c.n) ? i : -1).filter(i => i >= 0), v = [], f = [];
+    pts.forEach((_, j) => { const xs = idx.filter(i => _cbt.v[i].v[j] != null).map(i => ({ v: _cbt.v[i].v[j], f: String(_cbt.v[i].f[j]) })), m = xs.map(x => x.f.match(/^(\d+)-(\d+)(?:-(\d+))?$/));
+      if (!xs.length) { v.push(null); f.push('–'); return; }
+      if (m.every(Boolean)) { const [w, l, t] = [1, 2, 3].map(k => m.reduce((a, q) => a + +(q[k] || 0), 0)); v.push(w + l ? w / (w + l) : null); f.push(`${w}-${l}${t ? '-' + t : ''}`); return; }
+      const a = xs.reduce((n, x) => n + x.v, 0) / xs.length; v.push(a); f.push((a > 0 && xs.some(x => /^[+-]/.test(x.f)) ? '+' : '') + a.toFixed(1)); });
+    return { v, f }; });
+  const pct = CB_PCT.has(key), all = data0.flatMap(x => x.v).filter(v => v != null);
   let minY = pct ? 0 : Math.min(0, ...all), maxY = pct ? 1 : Math.max(1, ...all);
   if (!pct) { const span = maxY - minY, stepN = span <= 5 ? 1 : span <= 12 ? 2 : span <= 30 ? 5 : span <= 60 ? 10 : 20; maxY = Math.ceil(maxY / stepN) * stepN; minY = Math.floor(minY / stepN) * stepN; }
   const label0 = p => p.ccg ? `S${seasonNum(p.s)} Title` : p.bowl ? `S${seasonNum(p.s)} Bowls` : `S${seasonNum(p.s)} Wk${p.w}`;
   const now = userTeams(), league = lineColors(now), teamOf = c => now.find(x => canonCoach(x.coach || '') === canonCoach(c.n));
   const past = lineColors(coaches.filter(c => !teamOf(c)).map(c => ({ id: c.n, name: '', color: c.col, color2: c.col })), league), colOf = c => { const t = teamOf(c); return t ? league[t.id] : past[c.n]; };
   const top = new Set();
-  const series = coaches.map((c, i) => ({ id: c.n, ab: c.n, c: colOf(c), v: _cbt.v[i].v, f: _cbt.v[i].f }));
+  const series = (G || coaches).map((c, i) => ({ id: c.n, ab: c.n, c: G ? c.c : colOf(c), v: data0[i].v, f: data0[i].f })), few = series.length <= 6;   // few enough lines to name every one
   const sel = series.some(t => t.id === UI.cbTrend) ? UI.cbTrend : 'all', one = sel !== 'all';
   { // The top three and you are drawn thicker, on top (same as the odds chart).
     const lv = t => { for (let j = t.v.length - 1; j >= 0; j--) if (t.v[j] != null) return t.v[j]; return null; }, meN = myTeam()?.coach ? canonCoach(myTeam().coach) : '';
@@ -3339,18 +3351,19 @@ function coachTrend(se, key, label, better, coaches) {
   marks.forEach(i => { if (se == null && i > 0) svg += `<line x1="${x(i)}" x2="${x(i)}" y1="${P.t}" y2="${H - P.b}" stroke="#3a2c30" stroke-dasharray="3 4"/>`; svg += `<text x="${x(i)}" y="${H - 7}" fill="#a69a9c" font-size="11" text-anchor="${i === 0 ? 'start' : 'middle'}">${esc(se == null ? 'S' + seasonNum(pts[i].s) : 'Wk' + pts[i].w)}</text>`; });
   const path = t => { let d = '', pen = false; t.v.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); pen = true; }); return d; };
   const order = one ? [...series.filter(t => t.id !== sel), series.find(t => t.id === sel)] : [...series.filter(t => !top.has(t.id)), ...series.filter(t => top.has(t.id))];
-  order.forEach(t => { const me = t.id === sel; svg += `<path fill="none" d="${path(t)}" stroke-linejoin="round" ${one && !me ? `stroke="${t.c}" stroke-width="1.2" opacity=".3"` : `stroke="${t.c}" stroke-width="${me || top.has(t.id) ? 3 : 1.6}"`}/>`; });
+  order.forEach(t => { const me = t.id === sel; svg += `<path fill="none" d="${path(t)}" stroke-linejoin="round" ${one && !me ? `stroke="${t.c}" stroke-width="1.2" opacity=".3"` : `stroke="${t.c}" stroke-width="${me || few || top.has(t.id) ? 3 : 1.6}"`}/>`; });
   const lastV = t => t.v[n - 1];
-  const ends = (one ? series.filter(t => t.id === sel) : [...series].filter(t => lastV(t) != null).sort((a, b) => (lastV(b) - lastV(a)) * better).slice(0, 3)).filter(t => lastV(t) != null).map(t => ({ t, yy: y(lastV(t)) })).sort((a, b) => a.yy - b.yy);
+  const ends = (one ? series.filter(t => t.id === sel) : [...series].filter(t => lastV(t) != null).sort((a, b) => (lastV(b) - lastV(a)) * better).slice(0, few ? 6 : 3)).filter(t => lastV(t) != null).map(t => ({ t, yy: y(lastV(t)) })).sort((a, b) => a.yy - b.yy);
   for (let i = 1; i < ends.length; i++) if (ends[i].yy - ends[i - 1].yy < 12) ends[i].yy = ends[i - 1].yy + 12;
+  for (let i = ends.length - 1; i >= 0; i--) { const lim = i === ends.length - 1 ? H - P.b : ends[i + 1].yy - 12; if (ends[i].yy > lim) ends[i].yy = lim; }
   ends.forEach(e => svg += `<text x="${x(n - 1) + 7}" y="${e.yy + 4}" fill="#f3eeee" font-size="${one ? 12 : 10.5}" font-weight="800">${esc(e.t.ab.slice(0, 8))}</text>`);
   svg += `<g class="trx" style="display:none"><line y1="${P.t}" y2="${H - P.b}" stroke="#a69a9c" stroke-width="1"/>${(one ? series.filter(t => t.id === sel) : series).map(t => `<circle r="${one ? 5 : 3.5}" fill="${t.c}" stroke="#1a1416" stroke-width="1.5" data-tid="${esc(t.id)}"/>`).join('')}</g>`;
   svg += `<rect x="${P.l}" y="0" width="${W - P.l - P.r}" height="${H}" fill="transparent"/></svg>`;
-  const data = { kind: 'cb', W, H, P, n, minY, maxY, one, sel, better, stat: label, labels: pts.map(label0), teams: series };
-  const picker = `<div class="trpick"><button data-cbtrend="all" class="${one ? '' : 'on'}">League</button>${series.map(t => `<button data-cbtrend="${esc(t.id)}" class="${sel === t.id ? 'on' : ''}"><i class="sw" style="background:${t.c}"></i>${esc(t.ab)}</button>`).join('')}</div>`;
-  return `<details class="cbtrendbox" ${UI.cbTrendOpen === false ? '' : 'open'}><summary><b>📈 ${esc(label)} over time</b> <span class="muted small">${se == null ? 'every season' : 'Season ' + seasonNum(se)}</span></summary>
+  const data = { kind: 'cb', noun: opt.noun || 'coaches', W, H, P, n, minY, maxY, one, sel, better, stat: label, labels: pts.map(label0), teams: series };
+  const picker = `<div class="trpick"><button data-cbtrend="all" class="${one ? '' : 'on'}">${esc(opt.all || 'League')}</button>${series.map(t => `<button data-cbtrend="${esc(t.id)}" class="${sel === t.id ? 'on' : ''}"><i class="sw" style="background:${t.c}"></i>${esc(t.ab)}</button>`).join('')}</div>`;
+  return `<details class="cbtrendbox" ${UI.cbTrendOpen === false ? '' : 'open'}><summary><b>📈 ${esc(label)} over time</b> <span class="muted small">${se == null ? 'every season' : 'Season ' + seasonNum(se)}${opt.sub ? ' · ' + esc(opt.sub) : ''}</span></summary>
     ${picker}<div class="trchart" data-tr="${esc(JSON.stringify(data))}"><div class="trread">${cbReadout(data, n - 1)}</div><div class="trwrap">${svg}</div></div>
-    <p class="muted small" style="margin:6px 0 0">Updates after every advance. Touch or hover to see any week; tap a coach above to follow just them.</p></details>`;
+    <p class="muted small" style="margin:6px 0 0">Updates after every advance. Touch or hover to see any week; tap a ${G ? 'tier' : 'coach'} above to follow just ${G ? 'that one' : 'them'}.</p></details>`;
 }
 function cbReadout(D0, i) {
   const when = 'After ' + D0.labels[i].replace(/^S(\d+) Wk(\d+)$/, 'Season $1, Week $2').replace(/^S(\d+) (Title|Bowls)$/, (m, a, b) => `Season ${a}, ${b === 'Title' ? 'the title game' : 'bowl season'}`);
@@ -3358,7 +3371,7 @@ function cbReadout(D0, i) {
   if (D0.one) {
     const t = D0.teams.find(x => x.id === D0.sel), r = t.v[i] == null ? null : live.findIndex(x => x.id === t.id) + 1;
     return `<div class="trone"><div><span class="muted small">${esc(when)}</span><div class="trbig"><i class="sw" style="background:${t.c}"></i>${esc(t.ab)} <b>${esc(t.f[i])}</b></div></div>
-      <div class="trstats"><span>${r ? `<b>#${r}</b> <em>of ${live.length} coaches</em>` : '<em>Not in the league yet</em>'}</span><span><em>${esc(D0.stat)}</em></span></div></div>`;
+      <div class="trstats"><span>${r ? `<b>#${r}</b> <em>of ${live.length} ${D0.noun || 'coaches'}</em>` : '<em>Not in the league yet</em>'}</span><span><em>${esc(D0.stat)}</em></span></div></div>`;
   }
   return `<div class="muted small" style="margin-bottom:6px">${esc(when)} · ${esc(D0.stat)}</div><ol class="trlist" style="grid-template-rows:repeat(${Math.ceil(live.length / 2)},auto)">${live.map(t => `<li data-cbtrend="${esc(t.id)}"><i class="sw" style="background:${t.c}"></i><span class="ab">${esc(t.ab)}</span><b>${esc(t.f[i])}</b></li>`).join('')}</ol>`;
 }
