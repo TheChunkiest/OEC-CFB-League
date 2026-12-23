@@ -1801,7 +1801,7 @@ async function showSlipImage(w) {
   $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card" style="max-width:460px;max-height:92vh;overflow:auto">
     <h2>${w.status === 'open' || !w.status ? 'Bet placed!' : w.status === 'won' ? '🎉 Winner!' : 'Bet slip'}</h2><img src="${url}" alt="Bet slip" style="width:100%;border-radius:10px;display:block">
     ${tailable ? `<div class="taillink"><div class="muted small">Let the league tail it:</div><div class="tailurl">${esc(tailText(w))}</div></div>` : ''}
-    <div class="row" style="margin-top:12px"><button class="gold" data-act="saveSlip">${tailable ? '📤 Share slip + link' : '⬇ Save image'}</button>${tailable ? '<button class="ghost" data-act="copyTail">Copy link</button>' : ''}<button class="ghost" data-close="1">Done</button></div>
+    <div class="row" style="margin-top:12px"><button class="gold" data-act="saveSlip">${tailable ? '📤 Share slip + link' : canShareImg() ? '📤 Share slip' : '⬇ Save image'}</button>${tailable ? '<button class="ghost" data-act="copyTail">Copy link</button>' : ''}<button class="ghost" data-close="1">Done</button></div>
     <p class="muted small">On iPhone, you can also press and hold the image → <b>Save to Photos</b>.</p></div></div>`;
 }
 /* ---------- "You won!" results pop-up after an advance ---------- */
@@ -1823,14 +1823,14 @@ async function showResultsPopup() {
 }
 async function renderResult() {
   const R = UI.results, w = R.wins[R.i], total = R.wins.reduce((a, x) => a + (x.payout || 0), 0);
-  const c = await drawSlip(w); UI.slipCanvas = c;
+  const c = await drawSlip(w); UI.slipCanvas = c; UI.slipW = w;
   const lost = R.others.filter(x => x.status === 'lost').length, ref = R.others.filter(x => x.status === 'push' || x.status === 'void').length;
   $('#modal').innerHTML = `<div class="modal" data-close="1"><div class="card" style="max-width:460px;max-height:92vh;overflow:auto">
     <h2>🎉 ${R.wins.length === 1 ? 'Your bet cashed!' : `${R.wins.length} bets cashed!`}</h2>
     <p style="margin-top:0">You won <b class="win">+${total.toLocaleString()} Crackers</b> since your last visit.${lost || ref ? ` <span class="muted small">Also settled: ${[lost ? lost + ' lost' : '', ref ? ref + ' refunded' : ''].filter(Boolean).join(', ')}.</span>` : ''}</p>
     <img src="${c.toDataURL('image/png')}" alt="Winning bet slip" style="width:100%;border-radius:10px;display:block">
     ${R.wins.length > 1 ? `<div class="row spread" style="margin-top:10px"><button class="sm ghost" data-res="-1" ${R.i === 0 ? 'disabled' : ''}>‹ Prev</button><span class="muted small">${R.i + 1} of ${R.wins.length}</span><button class="sm ghost" data-res="1" ${R.i === R.wins.length - 1 ? 'disabled' : ''}>Next ›</button></div>` : ''}
-    <div class="row" style="margin-top:12px"><button class="gold" data-act="saveSlip">⬇ Save image</button><a class="btn ghost" style="padding:8px 14px;border-radius:8px" href="#betting" data-close="1">My bets</a><button class="ghost" data-close="1">Close</button></div></div></div>`;
+    <div class="row" style="margin-top:12px"><button class="gold" data-act="saveSlip">${canShareImg() ? '📤 Share slip' : '⬇ Save image'}</button><a class="btn ghost" style="padding:8px 14px;border-radius:8px" href="#betting" data-close="1">My bets</a><button class="ghost" data-close="1">Close</button></div></div></div>`;
 }
 // ---- Tailing: every open bet has a link that loads the same picks into the viewer's slip at today's prices. ----
 // The bet goes in the ?query, not after a #: Discord (and some text apps) drop everything after # when they draw a preview card.
@@ -1879,13 +1879,25 @@ async function showTailModal(id) {
     <p class="muted small" style="margin-bottom:0">${!open ? 'This bet is already settled.' : mine ? 'This is your own bet, so there\'s nothing to tail. Anyone else who opens the link can.' : out ? 'Log in with your coach account and this bet comes right back.' : 'Tailing loads the same picks into your slip at today\'s prices. You pick your own stake.'}</p></div></div>`;
 }
 function showPlacedSlip() { const w = UI.placed; UI.placed = null; if (w) showSlipImage(w); }
+// The message that goes out with a slip: an open bet carries its tail link, a finished one says how it turned out.
+function slipText(w) {
+  if (!w || !w.id) return 'OEC bet slip';
+  if (w.status === 'open' || !w.status) return tailText(w);
+  const mine = auth.profile && w.uid === auth.profile.id, who = mine ? 'I' : w.coach || 'A coach', bet = wagerLabel(w).replace(' — ', ', ');
+  const cr = n => `${(+n || 0).toLocaleString()} Crackers`, legs = w.market === 'parlay' ? legResults(w) : [], hit = legs.filter(l => l.result === 'won').length;
+  const up = w.boost ? ` (+${boostPct(w.boost)}% boost included)` : '';
+  if (w.status === 'won') return `🎉 ${who} cashed ${legs.length ? 'a ' : ''}${bet}: +${cr(w.payout)} on a ${(+w.stake || 0).toLocaleString()}-Cracker bet${up}.`;
+  if (w.status === 'cashed') return `💰 ${who} cashed out early on ${legs.length ? 'a ' : ''}${bet}: +${cr(w.payout)} on a ${(+w.stake || 0).toLocaleString()}-Cracker bet.`;
+  if (w.status === 'lost') return `❌ ${who} lost ${cr(w.stake)} on ${legs.length ? 'a ' : ''}${bet}.${hit ? ` ${hit} of ${legs.length} legs hit.` : ''}`;
+  return `➖ ${who} got ${cr(w.stake)} back: ${bet} ${w.status === 'push' ? 'pushed' : 'was voided'}.`;
+}
+const canShareImg = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] })); } catch (e) { return false; } };
 async function saveSlip() {
   const c = UI.slipCanvas; if (!c) return;
   const blob = await new Promise(r => c.toBlob(r, 'image/png')), name = 'oec-bet-slip.png';
   try {
     const file = new File([blob], name, { type: 'image/png' });
-    const w = UI.slipW, text = w && w.id && (w.status === 'open' || !w.status) ? tailText(w) : '';
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'OEC bet slip', ...(text ? { text } : {}) }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: slipText(UI.slipW) }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
 }
