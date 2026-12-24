@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "yWUdYhRfX20",
- "url": "https://www.youtube.com/watch?v=yWUdYhRfX20",
- "title": "Texas A&M VS Arkansas",
- "streams": [
-  {
-   "videoId": "yWUdYhRfX20",
-   "url": "https://www.youtube.com/watch?v=yWUdYhRfX20",
-   "title": "Texas A&M VS Arkansas"
-  }
- ],
+ "live": false,
  "notified": "yWUdYhRfX20",
  "notifiedIds": [
   "hGGpGWeUogg",
@@ -22,6 +12,5 @@
   "PhXLLReVAbY",
   "GtF15eppHis",
   "yWUdYhRfX20"
- ],
- "checkedAt": 1798064592644
+ ]
 }
