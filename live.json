@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "SBd0gTK8jbQ",
- "url": "https://www.youtube.com/watch?v=SBd0gTK8jbQ",
- "title": "OEC CFB League S5 Week 3 #4 Texas Tech #16 Tennesse",
- "streams": [
-  {
-   "videoId": "SBd0gTK8jbQ",
-   "url": "https://www.youtube.com/watch?v=SBd0gTK8jbQ",
-   "title": "OEC CFB League S5 Week 3 #4 Texas Tech #16 Tennesse"
-  }
- ],
+ "live": false,
  "notified": "SBd0gTK8jbQ",
  "notifiedIds": [
   "z1G2kHn6-p4",
@@ -22,6 +12,5 @@
   "GtF15eppHis",
   "yWUdYhRfX20",
   "SBd0gTK8jbQ"
- ],
- "checkedAt": 1798387923628
+ ]
 }
