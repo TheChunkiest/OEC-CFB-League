@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "CIr-6pV8lsE",
- "url": "https://www.youtube.com/watch?v=CIr-6pV8lsE",
- "title": "S5, W4: #9 MICH @ #19 TENN",
- "streams": [
-  {
-   "videoId": "CIr-6pV8lsE",
-   "url": "https://www.youtube.com/watch?v=CIr-6pV8lsE",
-   "title": "S5, W4: #9 MICH @ #19 TENN"
-  }
- ],
+ "live": false,
  "notified": "CIr-6pV8lsE",
  "notifiedIds": [
   "MYNu4PFqqFE",
@@ -22,6 +12,5 @@
   "SBd0gTK8jbQ",
   "XUcmQZXe7qc",
   "CIr-6pV8lsE"
- ],
- "checkedAt": 1798474203522
+ ]
 }
