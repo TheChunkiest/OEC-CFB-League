@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "XUcmQZXe7qc",
- "url": "https://www.youtube.com/watch?v=XUcmQZXe7qc",
- "title": "Texas A&M VS Baylor",
- "streams": [
-  {
-   "videoId": "XUcmQZXe7qc",
-   "url": "https://www.youtube.com/watch?v=XUcmQZXe7qc",
-   "title": "Texas A&M VS Baylor"
-  }
- ],
+ "live": false,
  "notified": "XUcmQZXe7qc",
  "notifiedIds": [
   "t51BErCkMMA",
@@ -22,6 +12,5 @@
   "yWUdYhRfX20",
   "SBd0gTK8jbQ",
   "XUcmQZXe7qc"
- ],
- "checkedAt": 1798416894851
+ ]
 }
