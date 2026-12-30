@@ -1,15 +1,5 @@
 {
- "live": true,
- "videoId": "fzr-Zi8A7GI",
- "url": "https://www.youtube.com/watch?v=fzr-Zi8A7GI",
- "title": "S5,W1- SC vs. BAMA",
- "streams": [
-  {
-   "videoId": "fzr-Zi8A7GI",
-   "url": "https://www.youtube.com/watch?v=fzr-Zi8A7GI",
-   "title": "S5,W1- SC vs. BAMA"
-  }
- ],
+ "live": false,
  "notified": "fzr-Zi8A7GI",
  "notifiedIds": [
   "mkCaSCKTYpg",
@@ -22,6 +12,5 @@
   "XUcmQZXe7qc",
   "CIr-6pV8lsE",
   "fzr-Zi8A7GI"
- ],
- "checkedAt": 1798582801718
+ ]
 }
